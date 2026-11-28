@@ -179,6 +179,18 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a call site, such as one outside development while `verbose_query_logs` is off, or for a query that
   no application code ran, as in a migration, then names Active Support's file and line. Outside development, set
   `config.semantic_logger.call_site_level = :debug` to record the call site of each query.
+- `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
+  8.1+, `ActionDispatch.verbose_redirect_logs` record each entry's call site, at any level, instead
+  of adding `source` to its payload, now that Semantic Logger v6 records a call site that a log call
+  supplies whatever `call_site_level` is. **Log output change:** the text formatters write the call
+  site after the thread, such as `[1234:puma 1 user.rb:12 User.recent]`, the `:json` formatter as
+  `file`, `line`, and `method`, and the OpenTelemetry formatter as `code.file.path`,
+  `code.line.number`, and `code.function.name`, where the payload had
+  `source: "app/models/user.rb:12:in 'User.recent'"`. A query or job with no application code
+  behind it before Rails took over, as when Rails renders an action's template once the action has
+  returned, or performs a job from its queue, no longer names the application code further out,
+  such as an `around_action`, that did not cause it: the query records no call site, and the job
+  its `#perform`.
 
 ## [Unreleased]
 

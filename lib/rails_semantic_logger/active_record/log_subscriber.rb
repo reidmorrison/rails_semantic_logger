@@ -13,9 +13,9 @@
 # each debug line, and a `:nodoc:` comment. Rails 7.2 and 8.0 walk `Thread.each_caller_location`
 # with the backtrace cleaner's `clean_frame`, and 8.1 calls the cleaner's `first_clean_frame`, which
 # does the same. This subscriber walks the frames with `RailsSemanticLogger::ApplicationFrame`, as
-# 7.2 and 8.0 do, on every version, and adds the source to the payload. The same frame is the entry's
-# call site (see SemanticLogger.call_site_level). As a result no version-specific behavior is
-# required here.
+# 7.2 and 8.0 do, on every version, and records the frame as the entry's call site rather than in
+# its payload: at any level while `verbose_query_logs` is on, and otherwise at and above
+# SemanticLogger.call_site_level. As a result no version-specific behavior is required here.
 #
 # As of Rails 8.1 there is also a parallel ActiveRecord::StructuredEventSubscriber (it emits
 # structured events to Rails.event rather than text to Rails.logger). It is the authoritative,
@@ -43,14 +43,11 @@ module RailsSemanticLogger
 
         log_payload = {owner: owner.name, association: reflection.name}
         log_payload[:class] = reflection.klass.name unless reflection.polymorphic?
-        frame                = application_frame
-        source               = frame&.source if ::ActiveRecord.verbose_query_logs
-        log_payload[:source] = source if source
 
         logger.debug(
           message:   reflection.strict_loading_violation_message(owner),
           payload:   log_payload,
-          call_site: frame&.call_site || false
+          call_site: call_site
         )
       end
 
@@ -69,32 +66,22 @@ module RailsSemanticLogger
           log_payload[:async]     = true
           log_payload[:lock_wait] = payload[:lock_wait] if payload[:lock_wait]
         end
-        frame                = application_frame
-        source               = frame&.source if ::ActiveRecord.verbose_query_logs
-        log_payload[:source] = source if source
 
-        log = {
-          message:   name,
-          payload:   log_payload,
-          duration:  event.duration,
-          # Where the query ran, the application code behind it. No call site when no application code
-          # ran the query, rather than Active Support's frame.
-          call_site: frame&.call_site || false
-        }
-
-        logger.debug(log)
+        logger.debug(message: name, payload: log_payload, duration: event.duration, call_site: call_site)
       end
 
       private
 
-      # Returns [ApplicationFrame|nil] the application code that ran the query, or that triggered the
-      # strict loading violation, when the entry needs it: as its source, which Rails logs as
-      # "↳ source" below the entry when `verbose_query_logs` is on, or as its call site. nil when it
-      # needs neither.
-      def application_frame
-        return unless ::ActiveRecord.verbose_query_logs || RailsSemanticLogger.call_site?(logger, :debug)
+      # Returns the call site of the entry: the application code that ran the query, or that triggered
+      # the strict loading violation. Semantic Logger records a call site supplied here at any level, so
+      # it is looked for while `verbose_query_logs` is on, which is where Rails logs its "↳ source"
+      # line, or the entry's level, :debug, is at or above SemanticLogger.call_site_level. Otherwise,
+      # and when no application code ran the query, false, so that the entry records no call site
+      # rather than Active Support's frame.
+      def call_site
+        return false unless ::ActiveRecord.verbose_query_logs || RailsSemanticLogger.call_site?(logger, :debug)
 
-        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner, for_source: ::ActiveRecord.verbose_query_logs)
+        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner).call_site || false
       end
 
       # When multiple values are received for a single bound field, it is converted into an array

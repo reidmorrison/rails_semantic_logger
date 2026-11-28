@@ -748,12 +748,16 @@ class ActiveJobTest < Minitest::Test
       end
 
       describe "verbose_enqueue_logs" do
+        # Call sites are off at :info and :error, so that only verbose_enqueue_logs records them, as
+        # it does outside development.
         before do
           @verbose_enqueue_logs           = ActiveJob.verbose_enqueue_logs
+          @call_site_level                = SemanticLogger.call_site_level
           ActiveJob.verbose_enqueue_logs  = true
+          SemanticLogger.call_site_level  = :fatal
           # The application's cleaner has no silencers in these tests (see test_helper.rb), and none at
-          # all when BACKTRACE is set. This one keeps only this file's frames, so that the source is the
-          # line in this file that enqueued the job.
+          # all when BACKTRACE is set. This one keeps only this file's frames, so that the call site is
+          # the line in this file that enqueued the job.
           subscriber.backtrace_cleaner = ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
             cleaner.remove_filters!
             cleaner.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
@@ -762,25 +766,28 @@ class ActiveJobTest < Minitest::Test
 
         after do
           ActiveJob.verbose_enqueue_logs = @verbose_enqueue_logs
+          SemanticLogger.call_site_level = @call_site_level
         end
 
         def new_event(name, payload)
           ActiveSupport::Notifications::Event.new(name, 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload)
         end
 
-        def assert_source(line, message)
-          assert_match(/\A#{Regexp.escape(__FILE__)}:#{line}:in /, message.payload[:source], message.payload)
+        # The entry records the line as its call site, rather than a source in its payload.
+        def assert_call_site(line, message)
+          assert_equal [__FILE__, line], [message.call_site&.path, message.call_site&.line], message.inspect
+          refute message.payload.key?(:source), message.payload
         end
 
-        it "logs the code that enqueued the job as the source of an enqueue" do
+        it "logs the code that enqueued the job as the call site of an enqueue" do
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(event) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the code that enqueued the job as the source of an enqueue_at" do
+        it "logs the code that enqueued the job as the call site of an enqueue_at" do
           event    = new_event("enqueue_at.active_job", payload)
           line     = __LINE__ + 2
           messages = job.stub(:scheduled_at, Time.zone.now.to_i) do
@@ -788,10 +795,10 @@ class ActiveJobTest < Minitest::Test
           end
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the code that enqueued the jobs as the source of an enqueue_all" do
+        it "logs the code that enqueued the jobs as the call site of an enqueue_all" do
           event = new_event(
             "enqueue_all.active_job",
             {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [MyJob.new("a")], enqueued_count: 1}
@@ -800,37 +807,38 @@ class ActiveJobTest < Minitest::Test
           messages = semantic_logger_events { subscriber.enqueue_all(event) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the source of a halted enqueue" do
+        it "logs the call site of a halted enqueue" do
           aborted  = new_event("enqueue.active_job", payload.merge(aborted: true))
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(aborted) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the source of an enqueue that failed with an error" do
+        it "logs the call site of an enqueue that failed with an error" do
           failed   = new_event("enqueue.active_job", payload.merge(exception_object: StandardError.new("boom")))
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(failed) }
 
           assert_equal 1, messages.count, messages
           assert_equal :error, messages[0].level
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
         # As for a job performed inline, such as with perform_now. A worker's call stack has no
-        # application frame outside the job, so its perform_start and perform entries get no source.
-        it "logs the code that performed the job inline as the source of a perform" do
+        # application frame outside the job, so its perform_start and perform entries get the job's
+        # #perform.
+        it "logs the code that performed the job inline as the call site of a perform" do
           started  = new_event("perform_start.active_job", payload)
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.perform_start(started) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
         describe "when the logger would not log the entry" do
@@ -847,7 +855,7 @@ class ActiveJobTest < Minitest::Test
 
           let(:failed) { new_event("enqueue.active_job", payload.merge(exception_object: StandardError.new("boom"))) }
 
-          it "does not look for the source of an info entry" do
+          it "does not look for the call site of an info entry" do
             frames = frames_cleaned do
               ActiveJob::Base.logger.stub(:info?, false) { subscriber.enqueue(event) }
             end
@@ -855,7 +863,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "does not look for the source of an enqueue_all" do
+          it "does not look for the call site of an enqueue_all" do
             event  = new_event(
               "enqueue_all.active_job",
               {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [MyJob.new("a")], enqueued_count: 1}
@@ -867,7 +875,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "does not look for the source of an error entry" do
+          it "does not look for the call site of an error entry" do
             frames = frames_cleaned do
               ActiveJob::Base.logger.stub(:error?, false) { subscriber.enqueue(failed) }
             end
@@ -875,24 +883,24 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "still logs the source of an error entry when only info is off" do
+          it "still logs the call site of an error entry when only info is off" do
             line     = __LINE__ + 2
             messages = ActiveJob::Base.logger.stub(:info?, false) do
               semantic_logger_events { subscriber.enqueue(failed) }
             end
 
             assert_equal 1, messages.count, messages
-            assert_source line, messages[0]
+            assert_call_site line, messages[0]
           end
         end
 
-        it "logs no source when it is off" do
+        it "records no call site when it is off" do
           ActiveJob.verbose_enqueue_logs = false
 
           messages = semantic_logger_events { subscriber.enqueue(event) }
 
           assert_equal 1, messages.count, messages
-          refute messages[0].payload.key?(:source), messages[0].payload
+          assert_nil messages[0].call_site
         end
       end
 

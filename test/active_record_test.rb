@@ -40,6 +40,10 @@ class ActiveRecordTest < Minitest::Test
         assert_instance_of Integer, messages[0].payload[:allocations]
       end
 
+      it "records no backtrace by default" do
+        assert_nil semantic_logger_events { Sample.first }.first.backtrace
+      end
+
       it "sql with query cache" do
         messages = semantic_logger_events do
           Sample.cache { 2.times { Sample.where(name: "foo").first } }

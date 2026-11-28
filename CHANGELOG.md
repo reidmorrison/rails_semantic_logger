@@ -175,8 +175,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the query ran, the file, line, and method of the application code that ran it. It carried that
   code's backtrace while `SemanticLogger.backtrace_level` was `:debug` or below, which Semantic
   Logger v6 deprecates and no longer sets by default. With the deprecated level set, the entry gets
-  the backtrace that Semantic Logger captures, which starts in Active Support. Outside development,
-  set `config.semantic_logger.call_site_level = :debug` to record the call site of each query.
+  the backtrace that Semantic Logger captures, which starts in Active Support, and an entry without
+  a call site, such as one outside development while `verbose_query_logs` is off, or for a query that
+  no application code ran, as in a migration, then names Active Support's file and line. Outside development, set
+  `config.semantic_logger.call_site_level = :debug` to record the call site of each query.
 
 ## [Unreleased]
 

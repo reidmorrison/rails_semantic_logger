@@ -351,7 +351,7 @@ class ActiveRecordTest < Minitest::Test
 
         assert_semantic_logger_event(
           messages[0],
-          level:            :debug,
+          level:            :warn,
           name:             "ActiveRecord::Base",
           payload_includes: {owner: "Article", association: :comments, class: "Comment"}
         )
@@ -376,6 +376,56 @@ class ActiveRecordTest < Minitest::Test
         assert_equal "Article", messages[0].payload[:owner]
         assert_equal :commentable, messages[0].payload[:association]
         refute messages[0].payload.key?(:class)
+      end
+
+      let(:polymorphic) do
+        Struct.new(:name) do
+          def polymorphic?
+            true
+          end
+
+          def strict_loading_violation_message(owner)
+            "`#{owner}` is marked for strict_loading."
+          end
+        end.new(:commentable)
+      end
+
+      it "records where the violation happened whatever call_site_level and verbose_query_logs are" do
+        subscriber      = RailsSemanticLogger::ActiveRecord::LogSubscriber
+        cleaner         = subscriber.backtrace_cleaner
+        call_site_level = SemanticLogger.call_site_level
+        verbose         = ActiveRecord.verbose_query_logs
+        subscriber.backtrace_cleaner = ActiveSupport::BacktraceCleaner.new.tap do |c|
+          c.remove_filters!
+          c.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
+        end
+        SemanticLogger.call_site_level  = nil
+        ActiveRecord.verbose_query_logs = false
+        line                            = __LINE__ + 2
+        messages                        = semantic_logger_events do
+          ActiveSupport::Notifications.instrument("strict_loading_violation.active_record",
+                                                  owner: owner, reflection: polymorphic)
+        end
+
+        assert_equal [__FILE__, line], [messages[0].call_site&.path, messages[0].call_site&.line]
+      ensure
+        subscriber.backtrace_cleaner    = cleaner
+        SemanticLogger.call_site_level  = call_site_level
+        ActiveRecord.verbose_query_logs = verbose
+      end
+
+      it "listens for violations while the logger logs :warn" do
+        subscriber = RailsSemanticLogger::ActiveRecord::LogSubscriber.new
+        level      = ActiveRecord::Base.logger.level
+
+        ActiveRecord::Base.logger.level = :warn
+
+        refute subscriber.silenced?("strict_loading_violation.active_record")
+        ActiveRecord::Base.logger.level = :error
+
+        assert subscriber.silenced?("strict_loading_violation.active_record")
+      ensure
+        ActiveRecord::Base.logger.level = level
       end
     end
 
@@ -468,7 +518,6 @@ class ActiveRecordTest < Minitest::Test
         subscriber.slow_query_duration = 500
 
         refute subscriber.new.silenced?("sql.active_record")
-        assert subscriber.new.silenced?("strict_loading_violation.active_record")
       end
 
       it "takes an ActiveSupport::Duration in milliseconds" do

@@ -55,6 +55,26 @@ module Metrics
           assert_in_delta 5, metric.value, 0.5
         end
 
+        it "records the queries the action sent to the database, without those from the query cache" do
+          metrics = record(:process_action, controller: "ArticlesController", action: "index", status: 200,
+                                            queries_count: 5, cached_queries_count: 2)
+
+          assert_metric(
+            metrics,
+            name:       "rails.action_controller.process_action.queries",
+            kind:       :histogram,
+            unit:       "{query}",
+            value:      3,
+            dimensions: {"code.function.name" => "ArticlesController#index"}
+          )
+        end
+
+        it "records no queries without Active Record's counts" do
+          metrics = record(:process_action, controller: "ArticlesController", action: "index", status: 200)
+
+          refute(metrics.any? { |metric| metric.name == "rails.action_controller.process_action.queries" })
+        end
+
         it "records the exception class and the status Rails renders for it" do
           # Rails sets the status that it renders for the exception before it instruments the event.
           metrics = record(

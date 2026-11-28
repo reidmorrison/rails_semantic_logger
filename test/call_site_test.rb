@@ -299,14 +299,17 @@ class CallSiteTest < ActiveSupport::TestCase
       assert_nil messages.first.call_site
     end
 
-    # The entry is logged at :debug, so the backtrace follows whether :debug is at or above the
-    # backtrace level, whatever the logger's own level, which in the dummy application is :trace.
-    it "logs the backtrace from the application code when the logger's level is below the entry's" do
-      messages = with_backtrace_level(:debug) do
-        semantic_logger_events { Sample.where(name: "call site").first }
+    # The deprecated backtrace_level captures a backtrace that starts in Active Support, which must
+    # not take the place of the application code that ran the query.
+    it "records the code that ran the query when the deprecated backtrace_level also captures a backtrace" do
+      line     = __LINE__ + 3
+      messages = with_call_sites do
+        with_cleaner(this_file_cleaner, subscriber) do
+          with_backtrace_level(:debug) { semantic_logger_events { Sample.where(name: "call site").first } }
+        end
       end
 
-      assert_includes messages.first.backtrace.first, __FILE__
+      assert_equal [__FILE__, line], call_site(messages.first)
     end
   end
 

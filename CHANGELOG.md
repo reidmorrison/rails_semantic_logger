@@ -197,7 +197,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
   least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`
   (`:info` and above), with its call site, whatever `verbose_query_logs` and `call_site_level` are.
-  Only a slow query looks for its call site. Its entry carries the SQL and binds, as at `:debug`:
+  A query that is not slow looks for its call site only while `verbose_query_logs` is on, or
+  `call_site_level` is `:debug` or below, as in development. Its entry carries the SQL and binds, as
+  at `:debug`:
   the bind values are filtered by `config.filter_parameters`, but values written into the SQL
   itself are not. Off by default.
 

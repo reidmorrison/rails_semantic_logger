@@ -410,7 +410,7 @@ class ActiveRecordTest < Minitest::Test
 
       after do
         subscriber.slow_query_duration  = nil
-        subscriber.slow_query_log_level = :warn
+        subscriber.slow_query_log_level = nil
         subscriber.backtrace_cleaner    = @backtrace_cleaner
         SemanticLogger.call_site_level  = @call_site_level
         ActiveRecord.verbose_query_logs = @verbose_query_logs
@@ -471,15 +471,37 @@ class ActiveRecordTest < Minitest::Test
         assert subscriber.new.silenced?("strict_loading_violation.active_record")
       end
 
+      it "takes an ActiveSupport::Duration in milliseconds" do
+        subscriber.slow_query_duration = 0.5.seconds
+
+        assert_in_delta 500.0, subscriber.slow_query_duration
+      end
+
       it "refuses a duration that is not a number of milliseconds" do
         [-1, "500", Float::INFINITY].each do |duration|
           assert_raises(ArgumentError, duration.inspect) { subscriber.slow_query_duration = duration }
         end
       end
 
-      it "refuses a level at or below :debug" do
-        assert_raises(ArgumentError) { subscriber.slow_query_log_level = :debug }
-        assert_raises(ArgumentError) { subscriber.slow_query_log_level = :trace }
+      it "refuses a level at or below :debug, or one that Semantic Logger does not know" do
+        %i[debug trace bogus].each do |level|
+          error = assert_raises(ArgumentError, level.inspect) { subscriber.slow_query_log_level = level }
+
+          assert_includes error.message, "slow_query_log_level must be one of", level.inspect
+        end
+      end
+
+      it "takes a level as Semantic Logger accepts one" do
+        subscriber.slow_query_log_level = "error"
+
+        assert_equal :error, subscriber.slow_query_log_level
+      end
+
+      it "goes back to its default level, :warn, for nil" do
+        subscriber.slow_query_log_level = :error
+        subscriber.slow_query_log_level = nil
+
+        assert_equal :warn, subscriber.slow_query_log_level
       end
     end
 

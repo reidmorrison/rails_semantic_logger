@@ -241,8 +241,10 @@ module RailsSemanticLogger
     config.after_initialize do
       options = Rails.application.config.rails_semantic_logger
       if options.semantic && defined?(::ActiveRecord)
-        RailsSemanticLogger::ActiveRecord::LogSubscriber.slow_query_duration  = options.slow_query_duration
-        RailsSemanticLogger::ActiveRecord::LogSubscriber.slow_query_log_level = options.slow_query_log_level
+        subscriber                      = RailsSemanticLogger::ActiveRecord::LogSubscriber
+        subscriber.slow_query_duration  = options.slow_query_duration
+        # nil, unless the application chose a level, gives the subscriber's own, :warn.
+        subscriber.slow_query_log_level = options.slow_query_log_level
       end
     end
 

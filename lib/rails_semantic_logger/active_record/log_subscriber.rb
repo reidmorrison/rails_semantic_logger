@@ -42,30 +42,43 @@ module RailsSemanticLogger
         # at slow_query_log_level, with where it ran, rather than at :debug. nil: no query is slow.
         attr_reader :slow_query_duration
 
-        # [Symbol] The level a slow query is logged at, :info or above.
+        # [Symbol] The level a slow query is logged at, :info or above: :warn unless another is set.
         attr_reader :slow_query_log_level
 
+        # An ActiveSupport::Duration, such as 0.5.seconds, is taken in milliseconds.
         def slow_query_duration=(duration)
-          unless duration.nil? || (duration.is_a?(Numeric) && duration.real? && duration.finite? && !duration.negative?)
-            raise(ArgumentError, "slow_query_duration must be nil or a number of milliseconds, not #{duration.inspect}")
+          ms = duration.is_a?(::ActiveSupport::Duration) ? duration.in_milliseconds : duration
+          unless ms.nil? || (ms.is_a?(Numeric) && ms.real? && ms.finite? && !ms.negative?)
+            raise(ArgumentError, "slow_query_duration must be nil, an ActiveSupport::Duration, or a number of " \
+                                 "milliseconds, zero or more, not #{duration.inspect}")
           end
 
-          @slow_query_duration = duration
+          @slow_query_duration = ms
         end
 
+        # nil sets the default level, :warn.
         def slow_query_log_level=(level)
-          level = SemanticLogger.normalize_level(level)
-          unless SLOW_QUERY_LOG_LEVELS.include?(level)
+          normalized = level.nil? ? :warn : known_level(level)
+          unless SLOW_QUERY_LOG_LEVELS.include?(normalized)
             raise(ArgumentError,
                   "slow_query_log_level must be one of #{SLOW_QUERY_LOG_LEVELS.inspect}, not #{level.inspect}")
           end
 
-          @slow_query_log_level = level
+          @slow_query_log_level = normalized
+        end
+
+        private
+
+        # The level as a Symbol, or nil for one that Semantic Logger does not know.
+        def known_level(level)
+          SemanticLogger.normalize_level(level)
+        rescue ArgumentError
+          nil
         end
       end
 
       self.slow_query_duration  = nil
-      self.slow_query_log_level = :warn
+      self.slow_query_log_level = nil
 
       def strict_loading_violation(event)
         return unless logger.debug?

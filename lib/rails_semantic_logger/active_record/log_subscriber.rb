@@ -77,15 +77,10 @@ module RailsSemanticLogger
           message:   name,
           payload:   log_payload,
           duration:  event.duration,
-          # No call site when no application code ran the query, rather than Active Support's frame.
+          # Where the query ran, the application code behind it. No call site when no application code
+          # ran the query, rather than Active Support's frame.
           call_site: frame&.call_site || false
         }
-
-        # Log the location of the query itself, from the application code that ran it. The entry is
-        # logged at :debug, so that is the level to ask about, rather than the logger's own level.
-        # Without application code on the stack, as in a migration, there is none, and the entry gets
-        # the backtrace that Semantic Logger captures for any entry at the backtrace_level.
-        log[:backtrace] = SemanticLogger.application_backtrace if SemanticLogger.backtrace?(:debug)
 
         logger.debug(log)
       end

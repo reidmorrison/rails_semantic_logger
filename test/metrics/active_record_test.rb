@@ -23,7 +23,18 @@ module Metrics
       end
 
       describe "strict loading violations" do
-        let(:reflection) { Struct.new(:name).new(:comments) }
+        # As Active Record's own, so that the log subscriber, which also listens for the event, logs it.
+        let(:reflection) do
+          Struct.new(:name) do
+            def polymorphic?
+              true
+            end
+
+            def strict_loading_violation_message(owner)
+              "`#{owner}` is marked for strict_loading."
+            end
+          end.new(:comments)
+        end
 
         def violation_metrics(owner)
           semantic_logger_metrics do

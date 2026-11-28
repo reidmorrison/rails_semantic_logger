@@ -33,7 +33,8 @@ module RailsSemanticLogger
     # method of the code behind it. Assigned before the application's configuration is read, so that
     # the application can choose another level, or turn it off, with
     # `config.semantic_logger.call_site_level = nil` in config/application.rb,
-    # config/environments/development.rb, or an initializer.
+    # config/environments/development.rb, or an initializer. Rails' verbose_*_logs options, which a
+    # new application turns on in development, still record the call sites of their entries.
     config.before_configuration do
       ::SemanticLogger.backtrace_cleaner = ::Rails.backtrace_cleaner
       RailsSemanticLogger.record_call_sites_in_development(::Rails.env)

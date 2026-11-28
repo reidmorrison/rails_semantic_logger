@@ -186,11 +186,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   site after the thread, such as `[1234:puma 1 user.rb:12 User.recent]`, the `:json` formatter as
   `file`, `line`, and `method`, and the OpenTelemetry formatter as `code.file.path`,
   `code.line.number`, and `code.function.name`, where the payload had
-  `source: "app/models/user.rb:12:in 'User.recent'"`. A query or job with no application code
+  `source: "app/models/user.rb:12:in 'User.recent'"`. The `file` is the full path, as for every call
+  site, where `source` was relative to `Rails.root`. A query or job with no application code
   behind it before Rails took over, as when Rails renders an action's template once the action has
   returned, or performs a job from its queue, no longer names the application code further out,
   such as an `around_action`, that did not cause it: the query records no call site, and the job
-  its `#perform`.
+  its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
+  an option off to leave its call sites out.
 
 ## [Unreleased]
 

@@ -91,6 +91,40 @@ class ActionControllerTest < Minitest::Test
           metric:  :nil
         )
       end
+
+      it "does not look for the call site with verbose_redirect_logs while the logger does not log :info" do
+        skip "verbose_redirect_logs added in Rails 8.1" unless ActionDispatch.respond_to?(:verbose_redirect_logs)
+
+        verbose = ActionDispatch.verbose_redirect_logs
+        cleaner = RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner
+        frames  = 0
+        begin
+          ActionDispatch.verbose_redirect_logs = true
+          RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner =
+            ActiveSupport::BacktraceCleaner.new.tap do |c|
+              c.add_silencer do
+                frames += 1
+                false
+              end
+            end
+          event = ActiveSupport::Notifications::Event.new(
+            "redirect_to.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+            {location: "https://example.com/", request: nil}
+          )
+
+          ActionController::Base.logger.stub(:info?, false) { subscriber.redirect_to(event) }
+
+          assert_equal 0, frames
+
+          # It does while the logger logs :info.
+          semantic_logger_events { subscriber.redirect_to(event) }
+
+          assert_operator frames, :>, 0
+        ensure
+          ActionDispatch.verbose_redirect_logs                                   = verbose
+          RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner = cleaner
+        end
+      end
     end
 
     describe ".backtrace_cleaner" do

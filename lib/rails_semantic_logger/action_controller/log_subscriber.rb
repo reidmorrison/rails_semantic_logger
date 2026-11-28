@@ -238,10 +238,11 @@ module RailsSemanticLogger
       # action once the action has returned. False when neither is known, so that the entry records
       # no call site rather than Active Support's frame.
       #
-      # With always, it is found at any level, which Semantic Logger records for a call site supplied
-      # here, rather than only at and above SemanticLogger.call_site_level.
+      # With always, it is found at any level that the logger logs, which Semantic Logger records for a
+      # call site supplied here, rather than only at and above SemanticLogger.call_site_level.
       def call_site(event, logger, level, from_stack: true, always: false)
-        return unless logger && (always || RailsSemanticLogger.call_site?(logger, level))
+        return unless logger
+        return unless always ? logger.public_send(:"#{level}?") : RailsSemanticLogger.call_site?(logger, level)
 
         frame = RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if from_stack
         frame&.call_site || action_call_site(event.payload) || false

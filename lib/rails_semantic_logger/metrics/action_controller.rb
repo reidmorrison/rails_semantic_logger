@@ -30,7 +30,7 @@ module RailsSemanticLogger
         failure                                 = raised_error_type(payload)
         dimensions["error.type"]                = failure if failure
         time("rails.action_controller.process_action.duration", event, dimensions)
-        record_queries(payload)
+        record_queries(payload, dimensions.slice("code.function.name"))
       end
 
       def halted_callback(event)
@@ -121,18 +121,17 @@ module RailsSemanticLogger
 
       # Records how many queries the action sent to the database, from the counts that Active Record
       # adds to the event's payload on Rails 7.2+, in the histogram
-      # `rails.action_controller.process_action.queries`, by the action. Queries served from the query
-      # cache never reach the database, so they are left out, as db.client.operation.duration leaves
-      # them out. A high count for an action is the sign of an N+1 query. Nothing is recorded without
-      # Active Record.
-      def record_queries(payload)
+      # `rails.action_controller.process_action.queries`, by the action (`code.function.name`). Rails counts
+      # every query but its schema and transaction statements, until the action returns, so the
+      # queries of a body streamed after it are not counted. Those served from the query cache never
+      # reach the database, so they are left out. A high count for an action is the sign of an N+1
+      # query. Nothing is recorded without Active Record.
+      def record_queries(payload, dimensions)
         count = payload[:queries_count]
         return unless count.is_a?(Integer)
 
-        dimensions = {}
-        dimensions["code.function.name"] = "#{payload[:controller]}##{payload[:action]}" if payload[:controller]
-        record("rails.action_controller.process_action.queries", count - payload[:cached_queries_count].to_i,
-               "{query}", dimensions)
+        record_value("rails.action_controller.process_action.queries", count - payload[:cached_queries_count].to_i,
+                     "{query}", dimensions)
       end
     end
   end

@@ -6,13 +6,13 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
     # Active Record adds its query counts to the action's payload, so that a request records the
     # queries it sent to the database.
-    it "records the queries the action sent to the database" do
-      metrics = semantic_logger_metrics { get article_url(:new) }
+    it "records the queries the action sent to the database, without those the query cache served" do
+      metrics = semantic_logger_metrics { get queried_articles_url }
       queries = metrics.find { |metric| metric.name == "rails.action_controller.process_action.queries" }
 
       assert queries, metrics.map(&:name)
-      assert_equal 0, queries.value
-      assert_equal({"code.function.name" => "ArticlesController#new"}, queries.dimensions)
+      assert_equal 2, queries.value
+      assert_equal({"code.function.name" => "ArticlesController#queried"}, queries.dimensions)
     end
 
     describe "#new" do

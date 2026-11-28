@@ -99,7 +99,7 @@ module RailsSemanticLogger
 
       # Records `value` in the histogram `name`, of what is counted or measured in `unit`, in the notation
       # of OpenTelemetry (UCUM), such as "{query}".
-      def record(name, value, unit, dimensions = nil)
+      def record_value(name, value, unit, dimensions = nil)
         self.class.logger.record(name, value, unit: unit, dimensions: dimensions)
       end
 

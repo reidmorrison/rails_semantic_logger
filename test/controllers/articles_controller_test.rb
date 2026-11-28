@@ -295,14 +295,18 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         assert_equal article_url(:new), redirect.payload[:location]
       end
 
-      it "logs the redirect source when verbose_redirect_logs is enabled" do
+      # Call sites are off at :info, as they are outside development, so that only
+      # verbose_redirect_logs records it.
+      it "records the redirect's call site when verbose_redirect_logs is enabled" do
         skip "verbose_redirect_logs added in Rails 8.1" unless ActionDispatch.respond_to?(:verbose_redirect_logs)
 
-        old        = ActionDispatch.verbose_redirect_logs
-        subscriber = RailsSemanticLogger::ActionController::LogSubscriber
-        cleaner    = subscriber.backtrace_cleaner
+        old             = ActionDispatch.verbose_redirect_logs
+        call_site_level = SemanticLogger.call_site_level
+        subscriber      = RailsSemanticLogger::ActionController::LogSubscriber
+        cleaner         = subscriber.backtrace_cleaner
         begin
           ActionDispatch.verbose_redirect_logs = true
+          SemanticLogger.call_site_level       = :error
           # The application's cleaner has no silencers in these tests (see test_helper.rb).
           subscriber.backtrace_cleaner = Rails::BacktraceCleaner.new
           messages                     = semantic_logger_events do
@@ -312,13 +316,16 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           redirect = messages.find { |m| m.message == "Redirected to" }
 
           assert redirect, messages
-          assert_kind_of String, redirect.payload[:source], redirect.payload
+          refute redirect.payload.key?(:source), redirect.payload
+          assert redirect.call_site, redirect.inspect
           # Rails does not clean backtraces when BACKTRACE is set.
           unless ENV["BACKTRACE"]
-            assert redirect.payload[:source].start_with?("app/controllers/articles_controller.rb:"), redirect.payload
+            assert_equal Rails.root.join("app/controllers/articles_controller.rb").to_s, redirect.call_site.path
+            assert_match(/redirector\z/, redirect.call_site.label)
           end
         ensure
           ActionDispatch.verbose_redirect_logs = old
+          SemanticLogger.call_site_level       = call_site_level
           subscriber.backtrace_cleaner         = cleaner
         end
       end

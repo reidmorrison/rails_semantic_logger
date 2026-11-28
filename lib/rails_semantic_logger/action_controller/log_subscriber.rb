@@ -135,20 +135,14 @@ module RailsSemanticLogger
                      call_site: call_site(event, logger, :info))
       end
 
+      # Rails 8.1+ logs the source location of the redirect, a "↳ source" line, when
+      # ActionDispatch.verbose_redirect_logs is on. The entry records its call site instead, at any
+      # level, as it does at and above SemanticLogger.call_site_level.
       def redirect_to(event)
-        payload = {location: event.payload[:location]}
-
-        # Rails 8.1+ optionally logs the source location of the redirect when
-        # ActionDispatch.verbose_redirect_logs is enabled. The same frame is the entry's call site.
-        if ActionDispatch.respond_to?(:verbose_redirect_logs) && ActionDispatch.verbose_redirect_logs
-          frame            = RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner, for_source: true)
-          source           = frame.source
-          payload[:source] = source if source
-        end
-
-        logger = controller_logger(event)
-        logger&.info(message: "Redirected to", payload: payload,
-                     call_site: call_site(event, logger, :info, frame: frame))
+        logger  = controller_logger(event)
+        verbose = ActionDispatch.respond_to?(:verbose_redirect_logs) && ActionDispatch.verbose_redirect_logs
+        logger&.info(message: "Redirected to", payload: {location: event.payload[:location]},
+                     call_site: call_site(event, logger, :info, always: verbose))
       end
 
       # Rails 8.1+ emits this event for a redirect to another host when
@@ -244,12 +238,13 @@ module RailsSemanticLogger
       # action once the action has returned. False when neither is known, so that the entry records
       # no call site rather than Active Support's frame.
       #
-      # The frame, a RailsSemanticLogger::ApplicationFrame, is the one already found for the entry's
-      # source, if any.
-      def call_site(event, logger, level, from_stack: true, frame: nil)
-        return unless logger && RailsSemanticLogger.call_site?(logger, level)
+      # With always, it is found at any level that the logger logs, which Semantic Logger records for a
+      # call site supplied here, rather than only at and above SemanticLogger.call_site_level.
+      def call_site(event, logger, level, from_stack: true, always: false)
+        return unless logger
+        return unless always ? logger.public_send(:"#{level}?") : RailsSemanticLogger.call_site?(logger, level)
 
-        frame ||= RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if from_stack
+        frame = RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if from_stack
         frame&.call_site || action_call_site(event.payload) || false
       end
 

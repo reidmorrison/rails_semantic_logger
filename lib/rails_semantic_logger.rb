@@ -95,7 +95,8 @@ module RailsSemanticLogger
   # initializer can choose another level, or turn it off with
   # `config.semantic_logger.call_site_level = nil`. It replaces a level set before then, such as by a
   # gem or above the application's class in config/application.rb. Other environments keep Semantic
-  # Logger's level.
+  # Logger's level. Rails' verbose_query_logs, verbose_enqueue_logs and verbose_redirect_logs record
+  # the call sites of their entries whatever the level, even nil.
   def self.record_call_sites_in_development(env)
     SemanticLogger.call_site_level = :trace if env.development?
   end

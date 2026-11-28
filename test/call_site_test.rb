@@ -131,7 +131,6 @@ class CallSiteTest < ActiveSupport::TestCase
       frame = RailsSemanticLogger::ApplicationFrame.on_stack(keep_all_cleaner)
 
       assert_equal [__FILE__, line], [frame.call_site.path, frame.call_site.lineno]
-      assert_match(/\A#{Regexp.escape(__FILE__)}:#{line}:/, frame.source)
     end
 
     it "skips the frames of this gem's own code" do
@@ -148,26 +147,20 @@ class CallSiteTest < ActiveSupport::TestCase
       assert_equal ["/app/lib/rails_semantic_logger/fake.rb", 1], [frame.call_site.path, frame.call_site.lineno]
     end
 
-    it "is the call site, and the source, of the application frame" do
+    it "is the call site of the application frame" do
       location = caller_locations(0, 1).first
-      frame    = RailsSemanticLogger::ApplicationFrame.new(keep_all_cleaner, location)
 
-      assert_same location, frame.call_site
-      assert_equal location.to_s, frame.source
+      assert_same location, RailsSemanticLogger::ApplicationFrame.new(location).call_site
     end
 
-    it "is not the call site when Rails took over before it, but is still the source" do
-      location = caller_locations(0, 1).first
-      frame    = RailsSemanticLogger::ApplicationFrame.new(keep_all_cleaner, location, took_over: true)
-
-      assert_nil frame.call_site
-      assert_equal location.to_s, frame.source
+    it "is no call site without an application frame" do
+      assert_nil RailsSemanticLogger::ApplicationFrame.new(nil).call_site
     end
 
     it "leaves out the label of a compiled template's method, which changes on every boot" do
       method   = "_app_views_orders_show_html_erb__1935574751676049736_7680"
       location = BacktraceFrame.new("/app/views/orders/show.html.erb", 3, method)
-      site     = RailsSemanticLogger::ApplicationFrame.new(keep_all_cleaner, location).call_site
+      site     = RailsSemanticLogger::ApplicationFrame.new(location).call_site
 
       assert_equal ["/app/views/orders/show.html.erb", 3], site.file_name_and_line
       assert_nil site.label

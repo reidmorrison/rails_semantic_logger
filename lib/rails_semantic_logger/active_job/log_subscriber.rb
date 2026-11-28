@@ -19,11 +19,12 @@ require "active_job"
 #
 # When `verbose_enqueue_logs` is on, Rails logs a "↳ source" line, the first frame of the call stack
 # that the backtrace cleaner keeps, after every info and error line of its subscriber. This
-# subscriber adds it to the payload of the same entries, as `source`. For an enqueue it is the code
-# that enqueued the job. A job performed by a worker has no application frame on its call stack
-# outside the job itself, so its perform entries get none, while its Continuation step entries
-# (Rails 8.1+), instrumented inside the job's own perform, get the job's line. A job performed
-# inline, such as with `perform_now`, gets the code that performed it.
+# subscriber records the same entries' call site instead, at any level, as it does at and above
+# SemanticLogger.call_site_level. For an enqueue it is the code that enqueued the job. A job
+# performed by a worker has no application frame on its call stack outside the job itself, so its
+# perform entries get the job's #perform, while its Continuation step entries (Rails 8.1+),
+# instrumented inside the job's own perform, get the job's line. A job performed inline, such as with
+# `perform_now`, gets the code that performed it.
 #
 module RailsSemanticLogger
   module ActiveJob
@@ -259,11 +260,8 @@ module RailsSemanticLogger
           total_count:    jobs.size,
           job_classes:    jobs.map { |job| job.class.name }.tally
         }
-        frame            = application_frame(:info)
-        source           = frame&.source if enqueue_source?(:info)
-        payload[:source] = source if source
         # No call site when no application code enqueued the jobs, rather than Active Support's frame.
-        call_site        = frame&.call_site || false if RailsSemanticLogger.call_site?(logger, :info)
+        call_site = application_frame(:info)&.call_site || false
 
         logger.info(message: message, payload: payload, call_site: call_site)
       end
@@ -377,9 +375,7 @@ module RailsSemanticLogger
         fmt   = EventFormatter.new(**kw_args)
         msg   = yield fmt
         extra = msg.delete(:payload) || {}
-        frame  = application_frame(level)
-        source = frame&.source if enqueue_source?(level)
-        extra  = extra.merge(source: source) if source
+        frame = application_frame(level)
         logger.public_send(
           level,
           **msg,
@@ -389,18 +385,19 @@ module RailsSemanticLogger
       end
 
       # Returns [ApplicationFrame|nil] the application code behind an entry logged at the level, such as
-      # the code that enqueued or performed the job, when the entry needs it: as its source when
-      # `verbose_enqueue_logs` is on, or as its call site. nil when it needs neither.
+      # the code that enqueued or performed the job, when the entry records a call site. nil when it
+      # records none.
       def application_frame(level)
-        return unless enqueue_source?(level) || RailsSemanticLogger.call_site?(logger, level)
-
-        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner, for_source: enqueue_source?(level))
+        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if call_site?(level)
       end
 
-      # Whether an entry logged at the level has a source: `verbose_enqueue_logs` is on, and Rails logs
-      # its "↳ source" below the entry, which it does for info and error lines, and the logger logs it.
-      def enqueue_source?(level)
-        ::ActiveJob.verbose_enqueue_logs && %i[info error].include?(level) && logger.public_send(:"#{level}?")
+      # Whether an entry logged at the level records a call site. Semantic Logger records a call site
+      # supplied here at any level, so it does while `verbose_enqueue_logs` is on, for the info and
+      # error entries, after which Rails logs its "↳ source" line, and otherwise at and above
+      # SemanticLogger.call_site_level, while the logger logs at the level.
+      def call_site?(level)
+        verbose = ::ActiveJob.verbose_enqueue_logs && %i[info error].include?(level) && logger.public_send(:"#{level}?")
+        verbose || RailsSemanticLogger.call_site?(logger, level)
       end
 
       # Returns the call site of an entry logged at the level about the event's job, or nil when it
@@ -408,7 +405,7 @@ module RailsSemanticLogger
       # the job's #perform, as for a job performed from its queue, else false, so that the entry records
       # no call site rather than Active Support's frame.
       def call_site(frame, event, level)
-        return unless RailsSemanticLogger.call_site?(logger, level)
+        return unless call_site?(level)
 
         job = event.payload[:job]
         frame&.call_site || (job && RailsSemanticLogger.method_call_site(job.class, :perform)) || false

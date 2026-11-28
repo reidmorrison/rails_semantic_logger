@@ -25,6 +25,23 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.rendered = false
   #
+  # * Log each query that takes at least this many milliseconds at :warn, with where it ran (the file,
+  #   line, and method of the application code that ran it), even where :debug, at which Active
+  #   Record's queries are logged, is not, as in production. nil, the default, logs no query as slow.
+  #
+  #     Rails Semantic Logger -- Sample Load -- { :sql => "SELECT ...", :binds => { :id => 1 } } (612.4ms)
+  #
+  #     config.rails_semantic_logger.slow_query_duration = 500
+  #
+  #   Its entry carries the query's SQL, as at :debug. Bind values are filtered by
+  #   `config.filter_parameters`, as Active Record filters them, but values written into the SQL
+  #   itself, such as `where("email = 'user@example.com'")`, are not: pass values as binds, such as
+  #   `where(email: email)`, in code whose queries may be slow.
+  #
+  #   The level a slow query is logged at, :info, :warn (the default), :error, or :fatal:
+  #
+  #     config.rails_semantic_logger.slow_query_log_level = :info
+  #
   # * Where logs go
   #
   #     Unless the application declares its own appenders (see #appenders), Rails Semantic Logger
@@ -109,6 +126,7 @@ module RailsSemanticLogger
     # changing them after the application has booted has no effect.
     POST_INIT_SETTINGS = %i[
       started processing rendered quiet_assets action_message_format redact_filter_parameters
+      slow_query_duration slow_query_log_level
     ].freeze
 
     attr_reader(*LOGGER_INIT_SETTINGS, *POST_INIT_SETTINGS)
@@ -162,6 +180,8 @@ module RailsSemanticLogger
       @replace_sidekiq_logger     = true
       @replace_solid_queue_logger = true
       @redact_filter_parameters   = true
+      @slow_query_duration        = nil
+      @slow_query_log_level       = :warn
     end
 
     # Declare the appenders for Rails Semantic Logger to create, replacing the

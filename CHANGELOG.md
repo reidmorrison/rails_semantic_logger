@@ -193,6 +193,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   such as an `around_action`, that did not cause it: the query records no call site, and the job
   its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
   an option off to leave its call sites out.
+- Active Record: log slow queries where `:debug` is not logged, as in production, with
+  `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
+  least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`
+  (`:info` and above), with its call site, whatever `verbose_query_logs` and `call_site_level` are.
+  Only a slow query looks for its call site. Its entry carries the SQL and binds, as at `:debug`:
+  the bind values are filtered by `config.filter_parameters`, but values written into the SQL
+  itself are not. Off by default.
 
 ## [Unreleased]
 

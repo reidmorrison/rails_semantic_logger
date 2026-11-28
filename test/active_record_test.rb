@@ -385,6 +385,104 @@ class ActiveRecordTest < Minitest::Test
       end
     end
 
+    describe "slow queries" do
+      let(:subscriber) { RailsSemanticLogger::ActiveRecord::LogSubscriber }
+      # Keeps only this file's frames, so that the call site is the line in this file that ran the
+      # query.
+      let(:cleaner) do
+        ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
+          cleaner.remove_filters!
+          cleaner.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
+        end
+      end
+
+      # Call sites are off at :debug and verbose_query_logs is off, as they are in production, so that
+      # only a slow query records where it ran.
+      before do
+        @backtrace_cleaner      = subscriber.backtrace_cleaner
+        @call_site_level        = SemanticLogger.call_site_level
+        @verbose_query_logs     = ActiveRecord.verbose_query_logs
+        @logger_level           = ActiveRecord::Base.logger.level
+        subscriber.backtrace_cleaner    = cleaner
+        SemanticLogger.call_site_level  = :error
+        ActiveRecord.verbose_query_logs = false
+      end
+
+      after do
+        subscriber.slow_query_duration  = nil
+        subscriber.slow_query_log_level = :warn
+        subscriber.backtrace_cleaner    = @backtrace_cleaner
+        SemanticLogger.call_site_level  = @call_site_level
+        ActiveRecord.verbose_query_logs = @verbose_query_logs
+        ActiveRecord::Base.logger.level = @logger_level
+      end
+
+      it "logs a query that takes at least slow_query_duration at :warn, with where it ran" do
+        subscriber.slow_query_duration = 0
+        line                           = __LINE__ + 1
+        messages                       = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :warn, messages[0].level
+        assert_equal "Sample Load", messages[0].message
+        assert_equal [__FILE__, line], [messages[0].call_site&.path, messages[0].call_site&.line]
+      end
+
+      it "logs a slow query while the logger does not log :debug, as in production" do
+        subscriber.slow_query_duration  = 0
+        ActiveRecord::Base.logger.level = :info
+        messages                        = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :warn, messages[0].level
+      end
+
+      it "logs a query that is not slow at :debug, without where it ran" do
+        subscriber.slow_query_duration = 1_000_000
+        messages                       = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :debug, messages[0].level
+        assert_nil messages[0].call_site
+      end
+
+      it "logs no query that is not slow while the logger does not log :debug" do
+        subscriber.slow_query_duration  = 1_000_000
+        ActiveRecord::Base.logger.level = :info
+
+        assert_empty(semantic_logger_events { Sample.first })
+      end
+
+      it "logs a slow query at slow_query_log_level" do
+        subscriber.slow_query_duration  = 0
+        subscriber.slow_query_log_level = :info
+        messages                        = semantic_logger_events { Sample.first }
+
+        assert_equal :info, messages[0].level
+      end
+
+      it "listens for queries below :debug only while slow_query_duration is set" do
+        ActiveRecord::Base.logger.level = :info
+
+        assert subscriber.new.silenced?("sql.active_record")
+        subscriber.slow_query_duration = 500
+
+        refute subscriber.new.silenced?("sql.active_record")
+        assert subscriber.new.silenced?("strict_loading_violation.active_record")
+      end
+
+      it "refuses a duration that is not a number of milliseconds" do
+        [-1, "500", Float::INFINITY].each do |duration|
+          assert_raises(ArgumentError, duration.inspect) { subscriber.slow_query_duration = duration }
+        end
+      end
+
+      it "refuses a level at or below :debug" do
+        assert_raises(ArgumentError) { subscriber.slow_query_log_level = :debug }
+        assert_raises(ArgumentError) { subscriber.slow_query_log_level = :trace }
+      end
+    end
+
     describe "verbose_query_logs" do
       # The application's cleaner has no silencers in these tests (see test_helper.rb), and none at all
       # when BACKTRACE is set. This one keeps only this file's frames, so that the call site is the line

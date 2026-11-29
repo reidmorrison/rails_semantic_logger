@@ -338,26 +338,7 @@ module RailsSemanticLogger
           if defined?(job.class.log_arguments?) && !job.class.log_arguments?
             ""
           else
-            JSON.pretty_generate(job.arguments.map { |arg| format(arg) })
-          end
-        end
-
-        def format(arg)
-          case arg
-          when String
-            arg.encode("UTF-8", invalid: :replace, undef: :replace)
-          when Hash
-            arg.transform_values { |value| format(value) }
-          when Array
-            arg.map { |value| format(value) }
-          when GlobalID::Identification
-            begin
-              arg.to_global_id
-            rescue StandardError
-              arg
-            end
-          else
-            arg
+            RailsSemanticLogger::LoggedArguments.json(job.arguments)
           end
         end
 

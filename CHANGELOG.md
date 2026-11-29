@@ -194,8 +194,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
   an option off to leave its call sites out.
 - Action Mailer: a mail whose arguments include a String that is not valid UTF-8, such as the bytes of
-  an attachment, is logged with those bytes replaced, as Active Job's arguments are. Its entries were
-  left out, with Active Support's "Could not log" error, since JSON could not be generated from it.
+  an attachment, is logged with those bytes replaced. Its entries were left out, with Active Support's
+  "Could not log" error, since JSON could not be generated from it. For both a mail's `args` and a
+  job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read with
+  `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F, and a
+  Hash key that is not valid UTF-8 is made valid as its values are.
 
 ## [Unreleased]
 

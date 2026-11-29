@@ -240,10 +240,10 @@ class ActionMailerTest < Minitest::Test
           end
 
           describe "with a String that is not valid UTF-8" do
-            let(:payload) { {mailer: "MyMailer", args: ["\xFF".b, {"name" => "caf\xC3".b}]} }
+            let(:payload) { {mailer: "MyMailer", args: ["\xFF".b, {"name" => "caf\xC3".b}, "café".b]} }
 
-            it "replaces the bytes that are not UTF-8, rather than raising" do
-              assert_equal ["\uFFFD", {"name" => "caf\uFFFD"}], JSON.parse(formatter.payload[:args])
+            it "replaces only the bytes that are not UTF-8, rather than raising" do
+              assert_equal ["\uFFFD", {"name" => "caf\uFFFD"}, "café"], JSON.parse(formatter.payload[:args])
             end
           end
 

@@ -69,6 +69,11 @@ module RailsSemanticLogger
           payload[:path]   = extract_path(payload[:path]) if payload.key?(:path)
 
           exception = payload.delete(:exception)
+          # Rails' Completed line does not name the exception either. ActionDispatch::DebugExceptions logs
+          # it on its own entry when it renders it, so not when it raises it again (`show_exceptions` is
+          # :none, or :rescuable for an exception that is not), nor for a rescued response with
+          # `config.action_dispatch.log_rescued_responses = false`.
+          payload.delete(:exception_object)
           if payload[:status].nil? && exception.present?
             exception_class_name = exception.first
             payload[:status]     = ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
@@ -220,7 +225,11 @@ module RailsSemanticLogger
             return unless ::ActionController::Base.enable_fragment_cache_logging
             logger = controller_logger(event)
             logger&.info(call_site: call_site(event, logger, :info)) do
-              key_or_path = event.payload[:key] || event.payload[:path]
+              # A fragment's key expanded, as in Rails' log, such as "views/pages/home:5f66.../home-orders".
+              # A page, cached by actionpack-page_caching, has a path instead, which is logged as it is,
+              # since expanding it would prefix ENV["RAILS_CACHE_ID"] or ENV["RAILS_APP_VERSION"].
+              payload     = event.payload
+              key_or_path = payload.key?(:key) ? ::ActiveSupport::Cache.expand_cache_key(payload[:key]) : payload[:path]
               {message: "#{method.to_s.humanize} \#{key_or_path}", duration: event.duration}
             end
           end

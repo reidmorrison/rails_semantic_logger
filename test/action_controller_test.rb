@@ -69,6 +69,87 @@ class ActionControllerTest < Minitest::Test
       end
     end
 
+    # The exception is logged on its own entry by ActionDispatch::DebugExceptions, and Rails' own
+    # Completed line does not name it either.
+    describe "#process_action of an action that raised" do
+      it "does not log the exception in its payload" do
+        error = ActiveRecord::RecordNotFound.new("Couldn't find Article")
+        event = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {
+            controller:       "ArticlesController",
+            action:           "show",
+            exception:        [error.class.name, error.message],
+            exception_object: error
+          }
+        )
+
+        messages = semantic_logger_events { subscriber.process_action(event) }
+
+        assert_equal 1, messages.count, messages
+        refute_includes messages[0].payload, :exception_object
+        refute_includes messages[0].payload, :exception
+        assert_equal 404, messages[0].payload[:status]
+      end
+    end
+
+    describe "fragment cache events" do
+      before do
+        @fragment_cache_logging = ActionController::Base.enable_fragment_cache_logging
+        ActionController::Base.enable_fragment_cache_logging = true
+      end
+
+      after { ActionController::Base.enable_fragment_cache_logging = @fragment_cache_logging }
+
+      def cache_event(name, payload)
+        ActiveSupport::Notifications::Event.new(
+          "#{name}.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+          {controller: "articles", action: "index"}.merge(payload)
+        )
+      end
+
+      # expand_cache_key prefixes ENV["RAILS_CACHE_ID"], or else ENV["RAILS_APP_VERSION"].
+      def with_cache_id(cache_id)
+        saved = %w[RAILS_CACHE_ID RAILS_APP_VERSION].to_h { |name| [name, ENV.fetch(name, nil)] }
+        ENV["RAILS_CACHE_ID"]    = cache_id
+        ENV["RAILS_APP_VERSION"] = nil
+        yield
+      ensure
+        saved.each { |name, value| ENV[name] = value }
+      end
+
+      it "logs the key expanded, as Rails' log does" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id(nil) { semantic_logger_events { subscriber.read_fragment(event) } }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+      end
+
+      it "logs the key with the cache id that Rails prefixes" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id("abc") { semantic_logger_events { subscriber.read_fragment(event) } }
+
+        assert_equal "Read fragment abc/views/articles/index:5f66/list", messages[0].message
+      end
+
+      # expand_cache_key would prefix ENV["RAILS_APP_VERSION"] to a page's path.
+      it "logs the path of a cached page as it is" do
+        app_version = ENV.fetch("RAILS_APP_VERSION", nil)
+        ENV["RAILS_APP_VERSION"] = "1.2.3"
+        path     = "/var/app/public/articles.html"
+        messages = semantic_logger_events { subscriber.write_page(cache_event("write_page", path: path)) }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Write page #{path}", messages[0].message
+      ensure
+        ENV["RAILS_APP_VERSION"] = app_version
+      end
+    end
+
     describe "#redirect_to" do
       it "logs the redirect without a metric" do
         event = ActiveSupport::Notifications::Event.new(

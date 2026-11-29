@@ -25,6 +25,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
   it records a `metric:` at every log level once a metric appender is added, and its metric
   appenders send a snapshot each interval.
+- A declared appender option that Semantic Logger refuses, such as a misspelled one, raises
+  `ArgumentError` and stops the boot, as does one that the internal logger refuses: a configuration
+  error is fatal. Rails Semantic Logger used to rescue it, raise the log level to `:warn` and write
+  the logs to `$stderr` only, so that the application started with most of its logging lost. A log
+  file that cannot be opened still falls back to `$stderr`.
 - Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
   log file (the default one, or the first declared file appender) at `:warn` and above only, set
   with Semantic Logger v6's `SemanticLogger.set_internal_logger`. They were logged at the

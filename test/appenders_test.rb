@@ -482,7 +482,7 @@ class AppendersTest < Minitest::Test
       SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
     end
 
-    it "creates the directory of a declared log file, as it does for the default log file" do
+    it "has Semantic Logger create the directory of a declared log file, once its directives are applied" do
       dir  = Dir.mktmpdir
       path = File.join(dir, "log", "custom.log")
 
@@ -494,6 +494,22 @@ class AppendersTest < Minitest::Test
 
       assert File.directory?(File.join(dir, "log"))
       assert_equal path, added.file_name
+    ensure
+      SemanticLogger.remove_appender(added) if added
+      FileUtils.remove_entry(dir) if dir
+    end
+
+    it "creates no directory named after the directives of a declared log file" do
+      dir  = Dir.mktmpdir
+      path = File.join(dir, "log", "%Y", "custom.log")
+
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: path, formatter: :default)
+
+      SemanticLogger.stub(:set_internal_logger, ->(**) {}) { RailsSemanticLogger.add_appenders(appenders) }
+      added = SemanticLogger.appenders.to_a.last
+
+      assert_equal [Time.now.year.to_s], Dir.children(File.join(dir, "log"))
     ensure
       SemanticLogger.remove_appender(added) if added
       FileUtils.remove_entry(dir) if dir

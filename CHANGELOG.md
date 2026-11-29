@@ -37,6 +37,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   root, such as `../../shared/log/production.log` in a release directory. A directive that the
   application set in its log path, such as `config.paths["log"] = "log/app-%p.log"`, still expands. The appenders block that
   `rails_semantic_logger:install` writes names its log file the same way.
+- The log directories are created by Semantic Logger's file appender, once a file name's directives
+  are applied, rather than by Rails Semantic Logger from the file name as declared: a declared
+  `file_name: "log/%Y/app.log"` gets `log/2026/`, not a directory named `%Y`, and a new one on each
+  reopen that changes it.
 - Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
   log file at `:warn` and above only: the default one, or the first file declared with
   `appenders.add(file_name: ...)`, with its reopen, retry and permission options, and in its format

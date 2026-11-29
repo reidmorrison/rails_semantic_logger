@@ -50,11 +50,11 @@ module RailsSemanticLogger
   #     the screen under `rails server`, Sidekiq in server mode, and `rails console`.
   #
   #     Note:
-  #       When Semantic Logger fails to log to an appender it logs the error to an internal logger:
-  #       the default log file, or, when the application declares its own appenders, its first file
-  #       appender, else STDERR.
-  #       Example, change the default internal logger to log to stdout:
-  #         SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new($stdout, level: :warn)
+  #       When Semantic Logger fails to log to an appender it logs the error, at :warn and above, to
+  #       its internal logger: the default log file, or, when the application declares its own
+  #       appenders, the first file declared with `appenders.add(file_name: ...)`, else STDERR.
+  #       Example, send those reports to stdout instead, from an initializer:
+  #         SemanticLogger.set_internal_logger(io: $stdout)
   #
   # * Do not record the Rails metrics, such as `http.server.request.duration`, nor the Sidekiq job
   #   metrics (`sidekiq.queue.duration` and `messaging.process.duration`).

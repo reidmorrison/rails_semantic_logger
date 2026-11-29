@@ -378,46 +378,141 @@ class AppendersTest < Minitest::Test
   end
 
   describe ".add_appenders" do
-    it "creates each declared appender and uses the first file appender as the internal logger" do
-      io                = StringIO.new
-      dir               = Dir.mktmpdir
-      path              = File.join(dir, "custom.log")
-      original_internal = SemanticLogger.internal_logger
-      original_count    = SemanticLogger.appenders.size
+    it "creates each declared appender and reports to the file of the first file appender, in its format" do
+      io             = StringIO.new
+      dir            = Dir.mktmpdir
+      path           = File.join(dir, "custom.log")
+      other_path     = File.join(dir, "other.log")
+      original_count = SemanticLogger.appenders.size
 
       appenders = RailsSemanticLogger::Appenders.new
       appenders.add(io: io, formatter: :json)
-      appenders.add(file_name: path, formatter: :default)
+      appenders.add(file_name: path, formatter: :default, async: true)
+      appenders.add(file_name: other_path, formatter: :json)
 
-      RailsSemanticLogger.add_appenders(appenders)
+      internal = []
+      SemanticLogger.stub(:set_internal_logger, ->(**args, &block) { internal << [args, block] }) do
+        RailsSemanticLogger.add_appenders(appenders)
+      end
 
-      added = SemanticLogger.appenders.to_a.last(2)
-
-      assert_equal 2, SemanticLogger.appenders.size - original_count
-      assert_kind_of SemanticLogger::Appender::File, SemanticLogger.internal_logger
-      assert_equal path, SemanticLogger.internal_logger.file_name
+      assert_equal 3, SemanticLogger.appenders.size - original_count
+      assert_equal [[{file_name: path, formatter: :default}, nil]], internal
     ensure
-      added&.each { |appender| SemanticLogger.remove_appender(appender) }
-      SemanticLogger.internal_logger = original_internal
+      SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
       FileUtils.remove_entry(dir) if dir
     end
 
-    it "creates the directory of a declared log file, as it does for the default log file" do
+    it "gives the internal logger the first file's reopen and retry options, but not append" do
+      dir            = Dir.mktmpdir
+      path           = File.join(dir, "custom.log")
+      original_count = SemanticLogger.appenders.size
+      options        = {reopen_period: "1d", reopen_count: 1_000, reopen_size: 1_000_000, retry_count: 3}
+
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: path, formatter: :json, append: false, level: :info, **options)
+
+      internal = []
+      SemanticLogger.stub(:set_internal_logger, ->(**args, &block) { internal << [args, block] }) do
+        RailsSemanticLogger.add_appenders(appenders)
+      end
+
+      assert_equal [[{file_name: path, formatter: :json, **options}, nil]], internal
+    ensure
+      SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
+      FileUtils.remove_entry(dir) if dir
+    end
+
+    {
+      "a block"   => [nil, ->(log, _logger) { log.message }],
+      "an object" => [SemanticLogger::Formatters::Json.new, nil],
+      "a Proc"    => [->(log, _logger) { log.message }, nil]
+    }.each do |what, (formatter, block)|
+      it "gives the internal logger the default formatter for #{what}, which is not shared" do
+        dir            = Dir.mktmpdir
+        path           = File.join(dir, "custom.log")
+        original_count = SemanticLogger.appenders.size
+
+        appenders = RailsSemanticLogger::Appenders.new
+        appenders.add(file_name: path, **{formatter: formatter}.compact, &block)
+
+        internal = []
+        SemanticLogger.stub(:set_internal_logger, ->(**args, &given) { internal << [args, given] }) do
+          RailsSemanticLogger.add_appenders(appenders)
+        end
+
+        assert_equal [[{file_name: path, formatter: nil}, nil]], internal
+      ensure
+        SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
+        FileUtils.remove_entry(dir) if dir
+      end
+    end
+
+    it "gives the internal logger a formatter declared as a Hash" do
+      dir            = Dir.mktmpdir
+      path           = File.join(dir, "custom.log")
+      original_count = SemanticLogger.appenders.size
+
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: path, formatter: {color: {ap: {multiline: false}}})
+
+      internal = []
+      SemanticLogger.stub(:set_internal_logger, ->(**args) { internal << args }) do
+        RailsSemanticLogger.add_appenders(appenders)
+      end
+
+      assert_equal [{file_name: path, formatter: {color: {ap: {multiline: false}}}}], internal
+    ensure
+      SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
+      FileUtils.remove_entry(dir) if dir
+    end
+
+    it "leaves the internal logger unchanged without a declared file appender" do
+      original_count = SemanticLogger.appenders.size
+
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(io: StringIO.new, formatter: :json)
+
+      internal = []
+      SemanticLogger.stub(:set_internal_logger, ->(**args) { internal << args }) do
+        RailsSemanticLogger.add_appenders(appenders)
+      end
+
+      assert_empty internal
+    ensure
+      SemanticLogger.appenders.to_a.drop(original_count).each { |appender| SemanticLogger.remove_appender(appender) }
+    end
+
+    it "has Semantic Logger create the directory of a declared log file, once its directives are applied" do
       dir  = Dir.mktmpdir
       path = File.join(dir, "log", "custom.log")
 
       appenders = RailsSemanticLogger::Appenders.new
       appenders.add(file_name: path, formatter: :default)
-      original_internal = SemanticLogger.internal_logger
 
-      RailsSemanticLogger.add_appenders(appenders)
+      SemanticLogger.stub(:set_internal_logger, ->(**) {}) { RailsSemanticLogger.add_appenders(appenders) }
       added = SemanticLogger.appenders.to_a.last
 
       assert File.directory?(File.join(dir, "log"))
       assert_equal path, added.file_name
     ensure
       SemanticLogger.remove_appender(added) if added
-      SemanticLogger.internal_logger = original_internal
+      FileUtils.remove_entry(dir) if dir
+    end
+
+    it "creates no directory named after the directives of a declared log file" do
+      dir  = Dir.mktmpdir
+      path = File.join(dir, "log", "%Y", "custom.log")
+
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: path, formatter: :default)
+
+      SemanticLogger.stub(:set_internal_logger, ->(**) {}) { RailsSemanticLogger.add_appenders(appenders) }
+      added = SemanticLogger.appenders.to_a.last
+
+      assert_equal [File.basename(File.dirname(added.current_file_name))], Dir.children(File.join(dir, "log"))
+      refute_equal "%Y", File.basename(File.dirname(added.current_file_name))
+    ensure
+      SemanticLogger.remove_appender(added) if added
       FileUtils.remove_entry(dir) if dir
     end
   end

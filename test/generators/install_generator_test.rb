@@ -101,7 +101,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
       assert_file "config/environments/#{environment}.rb" do |config|
         assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
         assert_includes config,
-                        "    appenders.add(file_name: config.paths[\"log\"].first, " \
+                        "    appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), " \
                         "formatter: {color: {ap: {multiline: false}}})\n"
         assert_includes config, "    appenders.add_server(io: $stdout, formatter: :color)\n"
         assert_includes config, "    appenders.add_console(io: $stderr, formatter: :color)\n"
@@ -198,14 +198,14 @@ class InstallGeneratorTest < Rails::Generators::TestCase
       refute_includes config, "rails_semantic_logger"
       assert_match(/class Application < Rails::Application\n    config.load_defaults/, config)
     end
-    development = "appenders.add(file_name: config.paths[\"log\"].first, " \
+    development = "appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), " \
                   "formatter: {color: {ap: {multiline: true}}}, " \
                   "filter: /Healthcheck/)"
 
     assert_file "config/environments/development.rb", Regexp.new(Regexp.escape(development))
     assert_file "config/environments/production.rb" do |config|
-      assert_includes config, "    appenders.add(file_name: config.paths[\"log\"].first, formatter: :json, " \
-                              "filter: /Healthcheck/)\n"
+      assert_includes config, "    appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), " \
+                              "formatter: :json, filter: /Healthcheck/)\n"
       assert_includes config, "    # appenders.add_server(io: $stdout, formatter: :color)\n"
       assert_includes config, "    # appenders.add_console(io: $stderr, formatter: :color)\n"
       refute_includes config, "config.rails_semantic_logger.format"
@@ -218,7 +218,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     run_generator
 
-    assert_file "config/environments/test.rb", %r{    # appenders\.add\(file_name: config\.paths\["log"\]\.first}
+    assert_file "config/environments/test.rb",
+                %r{    # appenders\.add\(file_name: RailsSemanticLogger\.default_log_file_name\(config\)}
   end
 
   test "writes the log file as plain text when colorized logging is off" do
@@ -228,7 +229,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     run_generator
 
     assert_file "config/environments/development.rb",
-                /appenders\.add\(file_name: config\.paths\["log"\]\.first, formatter: :default\)/
+                /appenders\.add\(file_name: RailsSemanticLogger\.default_log_file_name\(config\), formatter: :default\)/
   end
 
   test "leaves alone an environment that declares its own appenders" do
@@ -321,7 +322,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     assert_file "config/environments/production.rb" do |config|
       refute_includes config, "config.semantic_logger.add_appender"
-      assert_includes config, "    # appenders.add(file_name: config.paths[\"log\"].first"
+      assert_includes config, "    # appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config)"
       assert_includes config, "    appenders.add(io: $stdout, formatter: :json)\n"
       assert_includes config, "    # appenders.add_server(io: $stdout, formatter: :color)\n"
       assert_valid_ruby config
@@ -748,7 +749,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     run_generator
 
     assert_file "config/application.rb", %r{config\.paths\["log"\] = "/var/log/shop\.log"}
-    assert_file "config/environments/production.rb", /appenders\.add\(file_name: config\.paths\["log"\]\.first, /
+    assert_file "config/environments/production.rb",
+                /appenders\.add\(file_name: RailsSemanticLogger\.default_log_file_name\(config\), /
   end
 
   test "leaves unchanged an environment that turns off both the log file and the screen" do

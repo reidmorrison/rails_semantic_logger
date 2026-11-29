@@ -25,6 +25,30 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
   it records a `metric:` at every log level once a metric appender is added, and its metric
   appenders send a snapshot each interval.
+- A declared appender option that Semantic Logger refuses, such as a misspelled one or one of the
+  wrong type, raises and stops the boot, as does one that the internal logger refuses: a
+  configuration error is fatal. Rails Semantic Logger used to rescue it, raise the log level to
+  `:warn` and write the logs to `$stderr` only, so that the application started with most of its
+  logging lost. A log file that cannot be opened or written still falls back to `$stderr`.
+- The default log file, `config.paths["log"].first`, is given to Semantic Logger with each `%` of
+  `config.root` doubled, through `RailsSemanticLogger.default_log_file_name(config)`, so that an
+  application under a directory such as `my%20app` boots and logs to that file: Semantic Logger
+  reads a `%` in a file name as a format directive. That includes a relative log path that leaves the
+  root, such as `../../shared/log/production.log` in a release directory. A directive that the
+  application set in its log path, such as `config.paths["log"] = "log/app-%p.log"`, still expands. The appenders block that
+  `rails_semantic_logger:install` writes names its log file the same way.
+- The log directories are created by Semantic Logger's file appender, once a file name's directives
+  are applied, rather than by Rails Semantic Logger from the file name as declared: a declared
+  `file_name: "log/%Y/app.log"` gets `log/2026/`, not a directory named `%Y`, and a new one on each
+  reopen that changes it.
+- Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
+  log file at `:warn` and above only: the default one, or the first file declared with
+  `appenders.add(file_name: ...)`, with its reopen, retry and permission options, and in its format
+  when that is a Symbol or Hash, set with Semantic Logger v6's `SemanticLogger.set_internal_logger`.
+  They were logged at the application's log level, so a log file at `:trace` also had Semantic
+  Logger's own entries, such as `Flushing appender`. To send them elsewhere, call
+  `SemanticLogger.set_internal_logger`, such as `SemanticLogger.set_internal_logger(io: $stdout)`,
+  from an initializer: Semantic Logger v6 removes `SemanticLogger.internal_logger=`.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,

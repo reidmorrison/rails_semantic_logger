@@ -84,49 +84,7 @@ module RailsSemanticLogger
 
       # Existing loggers are ignored because servers like trinidad supply their
       # own file loggers which would result in duplicate logging to the same log file
-      Rails.logger = config.logger =
-        begin
-          if config.rails_semantic_logger.appenders?
-            # The application declared its own appenders; create those and skip the default file appender.
-            RailsSemanticLogger.add_appenders(config.rails_semantic_logger.appenders)
-          else
-            # The default file appender, log/<environment>.log, in color unless the application turned
-            # colorized logging off.
-            path = config.paths["log"].first
-            FileUtils.mkdir_p(File.dirname(path))
-
-            formatter = RailsSemanticLogger.default_file_formatter(colorize: config.colorize_logging != false)
-
-            # Set internal logger to log to file only, in case another appender experiences errors during writes
-            appender                       = SemanticLogger::Appender::File.new(path, formatter: formatter)
-            appender.name                  = "SemanticLogger"
-            SemanticLogger.internal_logger = appender
-
-            SemanticLogger.add_appender(file_name: path, formatter: formatter)
-          end
-
-          SemanticLogger[Rails]
-        rescue StandardError => e
-          # If unable to create the appenders, log to standard error with warning level only
-          SemanticLogger.default_level = :warn
-
-          SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new($stderr)
-          SemanticLogger.add_appender(io: $stderr)
-
-          message =
-            if path
-              "Rails Error: Unable to access log file. Please ensure that #{path} exists and is chmod 0666."
-            else
-              "Rails Error: Unable to create the configured appenders."
-            end
-          logger = SemanticLogger[Rails]
-          logger.warn(
-            "#{message} The log level has been raised to WARN and the output directed to STDERR " \
-            "until the problem is fixed.",
-            e
-          )
-          logger
-        end
+      Rails.logger = config.logger = RailsSemanticLogger.create_logger(config)
 
       # Logger and init-time appenders are now built; settings read above no
       # longer take effect, so flag late changes (e.g. from config/initializers).

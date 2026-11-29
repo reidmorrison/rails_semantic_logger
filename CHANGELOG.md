@@ -199,6 +199,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read with
   `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F, and a
   Hash key that is not valid UTF-8 is made valid as its values are.
+- Active Job: messages name the queue as Rails' do: "Performing", "Performed" and "Error performing"
+  a job `from` its queue, such as `from Async(reports)`, rather than `to` it, and "Retrying",
+  "Stopped retrying", "Discarded", "Interrupted", "Resuming" and the Continuation step messages
+  name no queue.
 
 ## [Unreleased]
 

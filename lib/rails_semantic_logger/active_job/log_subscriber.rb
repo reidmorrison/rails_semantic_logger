@@ -48,17 +48,18 @@ module RailsSemanticLogger
         if ex
           log_with_formatter level: :error, event: event do |fmt|
             {
-              message:   "Failed enqueuing #{fmt.job_info}: #{ex.class} (#{ex.message})",
+              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info}, a before_enqueue callback halted the enqueuing execution."}
+            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
+                      "a before_enqueue callback halted the enqueuing execution."}
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info}"}
+            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name}"}
           end
         end
       end
@@ -69,24 +70,25 @@ module RailsSemanticLogger
         if ex
           log_with_formatter level: :error, event: event do |fmt|
             {
-              message:   "Failed enqueuing #{fmt.job_info}: #{ex.class} (#{ex.message})",
+              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info}, a before_enqueue callback halted the enqueuing execution."}
+            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
+                      "a before_enqueue callback halted the enqueuing execution."}
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info} at #{fmt.scheduled_at}"}
+            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name} at #{fmt.scheduled_at}"}
           end
         end
       end
 
       def perform_start(event)
         log_with_formatter event: event do |fmt|
-          {message: "Performing #{fmt.job_info}"}
+          {message: "Performing #{fmt.job_info} from #{fmt.queue_name}"}
         end
       end
 
@@ -95,18 +97,18 @@ module RailsSemanticLogger
         if ex
           log_with_formatter event: event, log_duration: true, level: :error do |fmt|
             {
-              message:   "Error performing #{fmt.job_info} in #{event.duration.round(2)}ms",
+              message:   "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter event: event, log_duration: true, level: :error do |fmt|
-            {message: "Error performing #{fmt.job_info} in #{event.duration.round(2)}ms: " \
+            {message: "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms: " \
                       "a before_perform callback halted the job execution"}
           end
         else
           log_with_formatter event: event, log_duration: true do |fmt|
-            {message: "Performed #{fmt.job_info} in #{event.duration.round(2)}ms"}
+            {message: "Performed #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms"}
           end
         end
       end
@@ -288,8 +290,10 @@ module RailsSemanticLogger
           @log_duration = log_duration
         end
 
+        # The job's class and id, such as "ReportJob (Job ID: 8c1e...)". Each message adds the queue
+        # where Rails' does: "to" it for an enqueue, "from" it for a perform, and none otherwise.
         def job_info
-          "#{job.class.name} (Job ID: #{job.job_id}) to #{queue_name}"
+          "#{job.class.name} (Job ID: #{job.job_id})"
         end
 
         # Standard payload shared by every event. enqueued_at, scheduled_at, and duration are

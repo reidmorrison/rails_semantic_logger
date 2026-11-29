@@ -210,6 +210,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its own entry when `ActionDispatch::DebugExceptions` renders it: not when it raises it again
   (`show_exceptions` is `:none`, or `:rescuable` for an exception that is not), nor for a rescued
   response with `config.action_dispatch.log_rescued_responses = false`.
+- Active Job: the `arguments` payload is JSON on one line, such as `[7]`, so that a text log entry
+  stays on one line. It was pretty-printed across several lines. Action Mailer's `args` likewise.
+- Active Job: the `scheduled_at` payload is to the nanosecond, as Active Job serializes it, so that a
+  text log no longer prints the fraction of a scheduled time as a Rational, such as
+  `2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC`.
+- Action Mailer: the payload leaves out the fields that the event lacks, rather than logging them as
+  `nil`, such as `subject` and `to` on the `processed outbound mail` entry.
 
 ## [Unreleased]
 

@@ -69,6 +69,9 @@ module RailsSemanticLogger
           @log_duration = log_duration
         end
 
+        # The fields that the event has: the process event names only the mailer, its action and its
+        # arguments, and the deliver event neither the action nor the arguments, so a field that the
+        # event lacks is left out, rather than logged as nil.
         def payload
           p = event.payload
           {}.tap do |h|
@@ -85,10 +88,10 @@ module RailsSemanticLogger
             h[:date]               = date
             # Rails dumps the full encoded message at debug level via `debug { event.payload[:mail] }`.
             # The `deliver` event is debug-gated, so include it here whenever it is present.
-            h[:mail]               = p[:mail] if p[:mail]
+            h[:mail]               = p[:mail]
             h[:duration]           = event.duration.round(2) if log_duration?
             h[:args]               = formatted_args
-          end
+          end.compact
         end
 
         def date

@@ -207,6 +207,16 @@ class ActionMailerTest < Minitest::Test
           end
         end
 
+        # Rails' process event names only the mailer, the action and its arguments.
+        describe "of a process event" do
+          let(:event_name) { "process.action_mailer" }
+          let(:payload) { {mailer: "MyMailer", action: :some_email, args: []} }
+
+          it "has only the fields that the event has" do
+            assert_equal %i[event_name mailer action duration], formatter.payload.keys
+          end
+        end
+
         describe "date" do
           it "is nil when the payload has no date" do
             assert_nil formatter.payload[:date]
@@ -236,6 +246,10 @@ class ActionMailerTest < Minitest::Test
 
             it "is JSON with the structure preserved" do
               assert_equal [{"a" => 1, "b" => [2, 3]}], JSON.parse(formatter.payload[:args])
+            end
+
+            it "is on one line, so that a text log entry stays on one line" do
+              assert_equal '[{"a":1,"b":[2,3]}]', formatter.payload[:args]
             end
           end
 

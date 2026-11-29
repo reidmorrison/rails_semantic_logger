@@ -1000,6 +1000,18 @@ class ActiveJobTest < Minitest::Test
                 assert_kind_of Time, formatter.payload[:scheduled_at]
               end
             end
+
+            # Active Job computes the time of a wait, such as `wait: 1.second`, as a Float, so its
+            # fraction is a Rational, which Time#inspect prints as such.
+            it "is to the nanosecond, as Active Job serializes it, so that a text log prints a decimal" do
+              time = Time.at(1_795_637_539.369309253).utc
+              job.stub(:scheduled_at, time) do
+                scheduled_at = formatter.payload[:scheduled_at]
+
+                assert_equal Time.iso8601(time.iso8601(9)), scheduled_at
+                assert_match(/\A2026-11-25 \d\d:\d\d:\d\d\.\d{9} UTC\z/, scheduled_at.inspect)
+              end
+            end
           end
 
           describe "enqueued_at" do
@@ -1021,17 +1033,8 @@ class ActiveJobTest < Minitest::Test
 
             specify do
               assert_equal("ActiveJobTest::MyJob", formatter.payload[:job_class])
-              arguments = <<~ARGS.chomp
-                [
-                  "gid://dummy/ActiveJobTest::TestModel/15",
-                  1,
-                  "string",
-                  {
-                    "foo": "bar"
-                  }
-                ]
-              ARGS
-              assert_equal(formatter.payload[:arguments], arguments)
+              assert_equal('["gid://dummy/ActiveJobTest::TestModel/15",1,"string",{"foo":"bar"}]',
+                           formatter.payload[:arguments])
             end
           end
 

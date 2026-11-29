@@ -318,8 +318,12 @@ module RailsSemanticLogger
           adapter_name + "(#{job.queue_name})"
         end
 
+        # To the nanosecond, as Active Job serializes it, so that the entries of the job's perform show
+        # the same time. The time that Active Job computes from a wait, such as `wait: 1.second`, has a
+        # Rational fraction that a text formatter prints as such, as in
+        # "2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC".
         def scheduled_at
-          Time.at(job.scheduled_at).utc
+          Time.at(job.scheduled_at).utc.floor(9)
         end
 
         def executions

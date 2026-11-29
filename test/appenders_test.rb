@@ -509,7 +509,8 @@ class AppendersTest < Minitest::Test
       SemanticLogger.stub(:set_internal_logger, ->(**) {}) { RailsSemanticLogger.add_appenders(appenders) }
       added = SemanticLogger.appenders.to_a.last
 
-      assert_equal [Time.now.year.to_s], Dir.children(File.join(dir, "log"))
+      assert_equal [File.basename(File.dirname(added.current_file_name))], Dir.children(File.join(dir, "log"))
+      refute_equal "%Y", File.basename(File.dirname(added.current_file_name))
     ensure
       SemanticLogger.remove_appender(added) if added
       FileUtils.remove_entry(dir) if dir

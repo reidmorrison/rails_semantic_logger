@@ -22,6 +22,44 @@ module Metrics
         refute metric.dimensions.key?("rails.active_record.query.name")
       end
 
+      describe "strict loading violations" do
+        # As Active Record's own, so that the log subscriber, which also listens for the event, logs it.
+        let(:reflection) do
+          Struct.new(:name) do
+            def polymorphic?
+              true
+            end
+
+            def strict_loading_violation_message(owner)
+              "`#{owner}` is marked for strict_loading."
+            end
+          end.new(:comments)
+        end
+
+        def violation_metrics(owner)
+          semantic_logger_metrics do
+            ActiveSupport::Notifications.instrument("strict_loading_violation.active_record", owner:, reflection:)
+          end
+        end
+
+        it "counts a violation by the model and its association" do
+          owner  = Class.new { def self.name = "Article" }
+          metric = assert_metric(violation_metrics(owner),
+                                 name: "rails.active_record.strict_loading_violations", kind: :counter,
+                                 unit: "{violation}")
+
+          assert_equal({"rails.active_record.association" => "comments", "rails.active_record.model" => "Article"},
+                       metric.dimensions)
+        end
+
+        it "counts a violation of an anonymous model without the model" do
+          metric = assert_metric(violation_metrics(Class.new),
+                                 name: "rails.active_record.strict_loading_violations", kind: :counter)
+
+          assert_equal({"rails.active_record.association" => "comments"}, metric.dimensions)
+        end
+      end
+
       it "leaves out queries served from the query cache" do
         metrics = semantic_logger_metrics do
           Sample.cache do

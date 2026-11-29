@@ -97,6 +97,12 @@ module RailsSemanticLogger
         payload[:exception] && (payload[:exception].first || "_OTHER")
       end
 
+      # Records `value` in the histogram `name`, of what is counted or measured in `unit`, in the notation
+      # of OpenTelemetry (UCUM), such as "{query}".
+      def record_value(name, value, unit, dimensions = nil)
+        self.class.logger.record(name, value, unit: unit, dimensions: dimensions)
+      end
+
       # Adds `amount`, one by default, to the counter `name`, of what is counted in `unit`, in the
       # notation of OpenTelemetry (UCUM), such as "{redirect}".
       def increment(name, unit, dimensions = nil, amount = 1)

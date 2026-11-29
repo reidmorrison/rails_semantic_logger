@@ -34,8 +34,58 @@ module RailsSemanticLogger
       # The application's, as Rails gives its own Active Record log subscriber for verbose_query_logs.
       class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
 
+      # The levels a slow query can be logged at: above :debug, where every query is logged.
+      SLOW_QUERY_LOG_LEVELS = %i[info warn error fatal].freeze
+
+      class << self
+        # [Numeric|nil] How long, in milliseconds, a query takes before it is slow: it is then logged
+        # at slow_query_log_level, with where it ran, rather than at :debug. nil: no query is slow.
+        attr_reader :slow_query_duration
+
+        # [Symbol] The level a slow query is logged at, :info or above: :warn unless another is set.
+        attr_reader :slow_query_log_level
+
+        # An ActiveSupport::Duration, such as 0.5.seconds, is taken in milliseconds.
+        def slow_query_duration=(duration)
+          ms = duration.is_a?(::ActiveSupport::Duration) ? duration.in_milliseconds : duration
+          unless ms.nil? || (ms.is_a?(Numeric) && ms.real? && ms.finite? && !ms.negative?)
+            raise(ArgumentError, "slow_query_duration must be nil, an ActiveSupport::Duration, or a number of " \
+                                 "milliseconds, zero or more, not #{duration.inspect}")
+          end
+
+          @slow_query_duration = ms
+        end
+
+        # nil sets the default level, :warn.
+        def slow_query_log_level=(level)
+          normalized = level.nil? ? :warn : known_level(level)
+          unless SLOW_QUERY_LOG_LEVELS.include?(normalized)
+            raise(ArgumentError,
+                  "slow_query_log_level must be one of #{SLOW_QUERY_LOG_LEVELS.inspect}, not #{level.inspect}")
+          end
+
+          @slow_query_log_level = normalized
+        end
+
+        private
+
+        # The level as a Symbol, or nil for one that Semantic Logger does not know.
+        def known_level(level)
+          SemanticLogger.normalize_level(level)
+        rescue ArgumentError
+          nil
+        end
+      end
+
+      self.slow_query_duration  = nil
+      self.slow_query_log_level = nil
+
+      # Logs a strict loading violation, which Active Record reports instead of raising while
+      # `action_on_strict_loading_violation` is :log, at :warn, with where it happened, whatever
+      # verbose_query_logs and SemanticLogger.call_site_level are. Rails' own subscriber logs it at
+      # :debug, which is not logged in production, where an N+1 query is most costly.
       def strict_loading_violation(event)
-        return unless logger.debug?
+        return unless logger.warn?
 
         payload    = event.payload
         owner      = payload[:owner]
@@ -44,15 +94,20 @@ module RailsSemanticLogger
         log_payload = {owner: owner.name, association: reflection.name}
         log_payload[:class] = reflection.klass.name unless reflection.polymorphic?
 
-        logger.debug(
+        logger.warn(
           message:   reflection.strict_loading_violation_message(owner),
           payload:   log_payload,
-          call_site: call_site
+          call_site: call_site(:warn, always: true)
         )
       end
 
+      # Logs a query at :debug, or a slow one at slow_query_log_level, with where it ran, whatever
+      # verbose_query_logs and SemanticLogger.call_site_level are, so that a slow query is found where
+      # :debug is not logged, as in production.
       def sql(event)
-        return unless logger.debug?
+        slow  = slow?(event)
+        level = slow ? self.class.slow_query_log_level : :debug
+        return unless logger.public_send(PREDICATES.fetch(level))
 
         payload = event.payload
         name    = payload[:name]
@@ -67,19 +122,31 @@ module RailsSemanticLogger
           log_payload[:lock_wait] = payload[:lock_wait] if payload[:lock_wait]
         end
 
-        logger.debug(message: name, payload: log_payload, duration: event.duration, call_site: call_site)
+        logger.public_send(
+          level,
+          message:   name,
+          payload:   log_payload,
+          duration:  event.duration,
+          call_site: call_site(level, always: slow)
+        )
       end
 
       private
 
+      # Whether the query took at least slow_query_duration.
+      def slow?(event)
+        duration = self.class.slow_query_duration
+        duration ? event.duration >= duration : false
+      end
+
       # Returns the call site of the entry: the application code that ran the query, or that triggered
       # the strict loading violation. Semantic Logger records a call site supplied here at any level, so
-      # it is looked for while `verbose_query_logs` is on, which is where Rails logs its "↳ source"
-      # line, or the entry's level, :debug, is at or above SemanticLogger.call_site_level. Otherwise,
-      # and when no application code ran the query, false, so that the entry records no call site
-      # rather than Active Support's frame.
-      def call_site
-        return false unless ::ActiveRecord.verbose_query_logs || RailsSemanticLogger.call_site?(logger, :debug)
+      # it is looked for always, as for a slow query or a strict loading violation, while
+      # `verbose_query_logs` is on, which is where Rails logs its "↳ source" line, or while the entry's
+      # level is at or above SemanticLogger.call_site_level. Otherwise, and when no application code
+      # ran the query, false, so that the entry records no call site rather than Active Support's frame.
+      def call_site(level = :debug, always: false)
+        return false unless always || ::ActiveRecord.verbose_query_logs || RailsSemanticLogger.call_site?(logger, level)
 
         RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner).call_site || false
       end
@@ -96,9 +163,12 @@ module RailsSemanticLogger
         ::ActiveRecord::Base.logger
       end
 
-      # Both of its events, a query and a strict loading violation, are logged at :debug only.
-      def log_level_of(_name)
-        :debug
+      # Queries are logged at :debug, and slow ones at slow_query_log_level, above :debug, while
+      # slow_query_duration is set. A strict loading violation is logged at :warn.
+      def log_level_of(name)
+        return :warn if name == "strict_loading_violation.active_record"
+
+        name == "sql.active_record" && self.class.slow_query_duration ? self.class.slow_query_log_level : :debug
       end
 
       def bind_values(payload)

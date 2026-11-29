@@ -19,9 +19,83 @@ class RailsTest < Minitest::Test
       end
     end
 
+    describe ".give_logger" do
+      def component(logger)
+        Class.new do
+          class << self
+            attr_accessor :logger
+          end
+          self.logger = logger
+        end
+      end
+
+      it "gives a component that has Rails' logger its own, as it loads, and keeps another" do
+        own      = SemanticLogger::Logger.new("Component")
+        defaults = component(Rails.logger)
+        chosen   = component(SemanticLogger::Logger.new("Chosen"))
+        before   = chosen.logger
+
+        RailsSemanticLogger.give_logger(:rails_semantic_logger_give_logger_test, own)
+        ActiveSupport.run_load_hooks(:rails_semantic_logger_give_logger_test, defaults)
+        ActiveSupport.run_load_hooks(:rails_semantic_logger_give_logger_test, chosen)
+
+        assert_same own, defaults.logger
+        assert_same before, chosen.logger
+      end
+
+      it "gives Action Controller and Active Job a logger of their own name" do
+        assert_equal "ActionController::Base", ActionController::Base.logger.name
+        assert_same ActionController::Base.logger, ActionController::API.logger
+        assert_equal "ActiveJob::Base", ActiveJob::Base.logger.name
+      end
+    end
+
+    describe "ActiveSupport::Cache::Store.logger" do
+      it "logs each cache operation at :trace, so not at :debug" do
+        logger = ActiveSupport::Cache::Store.logger
+        store  = ActiveSupport::Cache::MemoryStore.new
+        quiet  = logger.with_level(:debug) { semantic_logger_events { store.read("key") } }
+        traced = logger.with_level(:trace) { semantic_logger_events { store.read("key") } }
+        cache  = ->(logs) { logs.select { |log| log.name == "ActiveSupport::Cache::Store" } }
+
+        assert_kind_of SemanticLogger::DebugAsTraceLogger, logger
+        assert_empty cache.call(quiet)
+        assert_equal [:trace], cache.call(traced).map(&:level)
+        assert_match(/\ACache read: key/, cache.call(traced).first.message)
+      end
+    end
+
     describe "SemanticLogger.backtrace_cleaner" do
-      it "is the application's backtrace cleaner" do
-        assert_same Rails.backtrace_cleaner, SemanticLogger.backtrace_cleaner
+      let(:app_frame) { "#{Rails.root}/app/controllers/articles_controller.rb:5:in 'ArticlesController#show'" }
+      let(:gem_frame) { "#{Gem.path.first}/gems/actionpack-8.1.4/lib/action_controller/metal.rb:9:in 'dispatch'" }
+
+      it "keeps the application's frames, with the application's backtrace cleaner" do
+        assert_kind_of RailsSemanticLogger::BacktraceCleaner, SemanticLogger.backtrace_cleaner
+        assert_equal Rails.backtrace_cleaner.clean([app_frame, gem_frame]),
+                     SemanticLogger.backtrace_cleaner.clean([app_frame, gem_frame])
+      end
+
+      it "keeps the framework's frames, shortened, when the application has none, as Rails' log does" do
+        skip "BACKTRACE turns off Rails' backtrace filters" if ENV["BACKTRACE"]
+
+        assert_equal ["actionpack (8.1.4) lib/action_controller/metal.rb:9:in 'dispatch'"],
+                     SemanticLogger.backtrace_cleaner.clean([gem_frame])
+      end
+    end
+
+    describe "SemanticLogger.internal_logger" do
+      it "writes Semantic Logger's own problems to the default log file, at :warn and above" do
+        path     = Rails.application.config.paths["log"].first
+        marker   = "internal logger test #{SecureRandom.hex(8)}"
+        internal = SemanticLogger.internal_logger
+
+        internal.info("#{marker} info")
+        internal.warn("#{marker} warn")
+        lines = File.readlines(path).select { |line| line.include?(marker) }
+
+        assert_equal 1, lines.size
+        assert_includes lines.first, "#{marker} warn"
+        assert_includes lines.first, "SemanticLogger"
       end
     end
 

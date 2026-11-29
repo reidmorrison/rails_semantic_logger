@@ -1,6 +1,39 @@
 module RailsSemanticLogger
   module SolidQueue
     class LogSubscriber < ::ActiveSupport::LogSubscriber
+      include RailsSemanticLogger::SilencedBelowLevel
+
+      # The highest level at which each event can be logged, such as :warn for a process that failed
+      # to register, though it is logged at :debug otherwise.
+      LOG_LEVELS = {
+        "dispatch_scheduled.solid_queue"     => :debug,
+        "claim.solid_queue"                  => :debug,
+        "release_many_claimed.solid_queue"   => :info,
+        "fail_many_claimed.solid_queue"      => :warn,
+        "release_claimed.solid_queue"        => :info,
+        "retry_all.solid_queue"              => :debug,
+        "retry.solid_queue"                  => :debug,
+        "discard_all.solid_queue"            => :debug,
+        "discard.solid_queue"                => :debug,
+        "release_many_blocked.solid_queue"   => :debug,
+        "release_blocked.solid_queue"        => :debug,
+        "enqueue_recurring_task.solid_queue" => :error,
+        "start_process.solid_queue"          => :info,
+        "shutdown_process.solid_queue"       => :info,
+        "register_process.solid_queue"       => :warn,
+        "deregister_process.solid_queue"     => :warn,
+        "prune_processes.solid_queue"        => :debug,
+        "thread_error.solid_queue"           => :error,
+        "graceful_termination.solid_queue"   => :warn,
+        "immediate_termination.solid_queue"  => :info,
+        "unhandled_signal_error.solid_queue" => :error,
+        "replace_fork.solid_queue"           => :warn,
+        "fork_boot_timeout.solid_queue"      => :error,
+        "finish_batch.solid_queue"           => :error,
+        "sweep_stalled_batches.solid_queue"  => :debug,
+        "batch_progress_error.solid_queue"   => :error
+      }.freeze
+
       def dispatch_scheduled(event)
         log_event(event, :debug, "Dispatch scheduled jobs", **event.payload.slice(:batch_size, :size))
       end
@@ -206,15 +239,18 @@ module RailsSemanticLogger
         logger.public_send(level, call_site: false) do
           msg = {message: action, payload: attributes, duration: event.duration}
           msg[:exception] = exception if exception
-          # Emit a metric for every info/warn/error entry, named after the notification
-          # (e.g. "start_process.solid_queue" -> "rails.solid_queue.start_process"). Debug entries are excluded.
-          msg[:metric] = "rails.solid_queue.#{event.name.split('.').first}" unless level == :debug
           msg
         end
       end
 
+      # Solid Queue's logger, which the engine makes a Semantic Logger one, so that the level that an
+      # application sets on it applies here too, as it does to Solid Queue's own log entries.
       def logger
-        @logger ||= SemanticLogger[::SolidQueue]
+        ::SolidQueue.logger
+      end
+
+      def log_level_of(name)
+        LOG_LEVELS[name]
       end
     end
   end

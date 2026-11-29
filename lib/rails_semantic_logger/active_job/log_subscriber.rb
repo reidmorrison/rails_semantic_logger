@@ -19,17 +19,28 @@ require "active_job"
 #
 # When `verbose_enqueue_logs` is on, Rails logs a "↳ source" line, the first frame of the call stack
 # that the backtrace cleaner keeps, after every info and error line of its subscriber. This
-# subscriber adds it to the payload of the same entries, as `source`. For an enqueue it is the code
-# that enqueued the job. A job performed by a worker has no application frame on its call stack
-# outside the job itself, so its perform entries get none, while its Continuation step entries
-# (Rails 8.1+), instrumented inside the job's own perform, get the job's line. A job performed
-# inline, such as with `perform_now`, gets the code that performed it.
+# subscriber records the same entries' call site instead, at any level, as it does at and above
+# SemanticLogger.call_site_level. For an enqueue it is the code that enqueued the job. A job
+# performed by a worker has no application frame on its call stack outside the job itself, so its
+# perform entries get the job's #perform, while its Continuation step entries (Rails 8.1+),
+# instrumented inside the job's own perform, get the job's line. A job performed inline, such as with
+# `perform_now`, gets the code that performed it.
 #
 module RailsSemanticLogger
   module ActiveJob
     class LogSubscriber < ::ActiveSupport::LogSubscriber
+      include RailsSemanticLogger::SilencedBelowLevel
+
       # The application's, as Rails gives its own Active Job log subscriber.
       class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
+
+      # The highest level at which each event can be logged: :error for an event whose failure is
+      # logged as an error, such as a job that raised, though it is logged at :info otherwise. Rails
+      # silences some of these below :info, which drops their errors; this subscriber does not.
+      LOG_LEVELS = {
+        error: %w[enqueue enqueue_at perform retry_stopped discard step],
+        info:  %w[enqueue_all perform_start enqueue_retry interrupt resume step_skipped step_started]
+      }.flat_map { |level, events| events.map { |event| ["#{event}.active_job", level] } }.to_h.freeze
 
       def enqueue(event)
         ex = enqueue_error(event)
@@ -37,17 +48,18 @@ module RailsSemanticLogger
         if ex
           log_with_formatter level: :error, event: event do |fmt|
             {
-              message:   "Failed enqueuing #{fmt.job_info}: #{ex.class} (#{ex.message})",
+              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info}, a before_enqueue callback halted the enqueuing execution."}
+            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
+                      "a before_enqueue callback halted the enqueuing execution."}
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info}"}
+            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name}"}
           end
         end
       end
@@ -58,24 +70,25 @@ module RailsSemanticLogger
         if ex
           log_with_formatter level: :error, event: event do |fmt|
             {
-              message:   "Failed enqueuing #{fmt.job_info}: #{ex.class} (#{ex.message})",
+              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info}, a before_enqueue callback halted the enqueuing execution."}
+            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
+                      "a before_enqueue callback halted the enqueuing execution."}
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info} at #{fmt.scheduled_at}"}
+            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name} at #{fmt.scheduled_at}"}
           end
         end
       end
 
       def perform_start(event)
         log_with_formatter event: event do |fmt|
-          {message: "Performing #{fmt.job_info}"}
+          {message: "Performing #{fmt.job_info} from #{fmt.queue_name}"}
         end
       end
 
@@ -84,18 +97,18 @@ module RailsSemanticLogger
         if ex
           log_with_formatter event: event, log_duration: true, level: :error do |fmt|
             {
-              message:   "Error performing #{fmt.job_info} in #{event.duration.round(2)}ms",
+              message:   "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms",
               exception: ex
             }
           end
         elsif event.payload[:aborted]
           log_with_formatter event: event, log_duration: true, level: :error do |fmt|
-            {message: "Error performing #{fmt.job_info} in #{event.duration.round(2)}ms: " \
+            {message: "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms: " \
                       "a before_perform callback halted the job execution"}
           end
         else
           log_with_formatter event: event, log_duration: true do |fmt|
-            {message: "Performed #{fmt.job_info} in #{event.duration.round(2)}ms"}
+            {message: "Performed #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms"}
           end
         end
       end
@@ -249,13 +262,10 @@ module RailsSemanticLogger
           total_count:    jobs.size,
           job_classes:    jobs.map { |job| job.class.name }.tally
         }
-        frame            = application_frame(:info)
-        source           = frame&.source if enqueue_source?(:info)
-        payload[:source] = source if source
         # No call site when no application code enqueued the jobs, rather than Active Support's frame.
-        call_site        = frame&.call_site || false if RailsSemanticLogger.call_site?(logger, :info)
+        call_site = application_frame(:info)&.call_site || false
 
-        logger.info(message: message, metric: "rails.job.enqueue_all", payload: payload, call_site: call_site)
+        logger.info(message: message, payload: payload, call_site: call_site)
       end
 
       private
@@ -280,8 +290,10 @@ module RailsSemanticLogger
           @log_duration = log_duration
         end
 
+        # The job's class and id, such as "ReportJob (Job ID: 8c1e...)". Each message adds the queue
+        # where Rails' does: "to" it for an enqueue, "from" it for a perform, and none otherwise.
         def job_info
-          "#{job.class.name} (Job ID: #{job.job_id}) to #{queue_name}"
+          "#{job.class.name} (Job ID: #{job.job_id})"
         end
 
         # Standard payload shared by every event. enqueued_at, scheduled_at, and duration are
@@ -306,8 +318,12 @@ module RailsSemanticLogger
           adapter_name + "(#{job.queue_name})"
         end
 
+        # To the nanosecond, as Active Job serializes it, so that the entries of the job's perform show
+        # the same time. The time that Active Job computes from a wait, such as `wait: 1.second`, has a
+        # Rational fraction that a text formatter prints as such, as in
+        # "2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC".
         def scheduled_at
-          Time.at(job.scheduled_at).utc
+          Time.at(job.scheduled_at).utc.floor(9)
         end
 
         def executions
@@ -330,26 +346,7 @@ module RailsSemanticLogger
           if defined?(job.class.log_arguments?) && !job.class.log_arguments?
             ""
           else
-            JSON.pretty_generate(job.arguments.map { |arg| format(arg) })
-          end
-        end
-
-        def format(arg)
-          case arg
-          when String
-            arg.encode("UTF-8", invalid: :replace, undef: :replace)
-          when Hash
-            arg.transform_values { |value| format(value) }
-          when Array
-            arg.map { |value| format(value) }
-          when GlobalID::Identification
-            begin
-              arg.to_global_id
-            rescue StandardError
-              arg
-            end
-          else
-            arg
+            RailsSemanticLogger::LoggedArguments.json(job.arguments)
           end
         end
 
@@ -367,12 +364,7 @@ module RailsSemanticLogger
         fmt   = EventFormatter.new(**kw_args)
         msg   = yield fmt
         extra = msg.delete(:payload) || {}
-        # Emit a metric for every info/warn/error entry, named after the notification
-        # (e.g. "enqueue.active_job" -> "rails.job.enqueue"). Debug entries are excluded.
-        msg[:metric] ||= "rails.job.#{kw_args[:event].name.split('.').first}" unless level == :debug
-        frame  = application_frame(level)
-        source = frame&.source if enqueue_source?(level)
-        extra  = extra.merge(source: source) if source
+        frame = application_frame(level)
         logger.public_send(
           level,
           **msg,
@@ -382,18 +374,19 @@ module RailsSemanticLogger
       end
 
       # Returns [ApplicationFrame|nil] the application code behind an entry logged at the level, such as
-      # the code that enqueued or performed the job, when the entry needs it: as its source when
-      # `verbose_enqueue_logs` is on, or as its call site. nil when it needs neither.
+      # the code that enqueued or performed the job, when the entry records a call site. nil when it
+      # records none.
       def application_frame(level)
-        return unless enqueue_source?(level) || RailsSemanticLogger.call_site?(logger, level)
-
-        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner, for_source: enqueue_source?(level))
+        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if call_site?(level)
       end
 
-      # Whether an entry logged at the level has a source: `verbose_enqueue_logs` is on, and Rails logs
-      # its "↳ source" below the entry, which it does for info and error lines, and the logger logs it.
-      def enqueue_source?(level)
-        ::ActiveJob.verbose_enqueue_logs && %i[info error].include?(level) && logger.public_send(:"#{level}?")
+      # Whether an entry logged at the level records a call site. Semantic Logger records a call site
+      # supplied here at any level, so it does while `verbose_enqueue_logs` is on, for the info and
+      # error entries, after which Rails logs its "↳ source" line, and otherwise at and above
+      # SemanticLogger.call_site_level, while the logger logs at the level.
+      def call_site?(level)
+        verbose = ::ActiveJob.verbose_enqueue_logs && %i[info error].include?(level) && logger.public_send(:"#{level}?")
+        verbose || RailsSemanticLogger.call_site?(logger, level)
       end
 
       # Returns the call site of an entry logged at the level about the event's job, or nil when it
@@ -401,7 +394,7 @@ module RailsSemanticLogger
       # the job's #perform, as for a job performed from its queue, else false, so that the entry records
       # no call site rather than Active Support's frame.
       def call_site(frame, event, level)
-        return unless RailsSemanticLogger.call_site?(logger, level)
+        return unless call_site?(level)
 
         job = event.payload[:job]
         frame&.call_site || (job && RailsSemanticLogger.method_call_site(job.class, :perform)) || false
@@ -409,6 +402,10 @@ module RailsSemanticLogger
 
       def logger
         ::ActiveJob::Base.logger
+      end
+
+      def log_level_of(name)
+        LOG_LEVELS[name]
       end
     end
   end

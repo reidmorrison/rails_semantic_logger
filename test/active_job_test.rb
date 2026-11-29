@@ -130,9 +130,9 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :error,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Error performing ActiveJobTest::MyJob",
-            metric:           "rails.job.perform",
+            metric:           :nil,
             payload_includes: {
               job_class:  "ActiveJobTest::MyJob",
               queue:      "my_jobs",
@@ -169,9 +169,9 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :error,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Failed enqueuing ActiveJobTest::MyJob",
-            metric:           "rails.job.enqueue",
+            metric:           :nil,
             payload_includes: {
               job_class:  "ActiveJobTest::MyJob",
               queue:      "my_jobs",
@@ -210,7 +210,7 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :info,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Failed enqueuing ActiveJobTest::MyJob",
             payload_includes: {
               job_class:  "ActiveJobTest::MyJob",
@@ -245,9 +245,9 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :error,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Failed enqueuing ActiveJobTest::MyJob",
-            metric:           "rails.job.enqueue",
+            metric:           :nil,
             payload_includes: {
               job_class:  "ActiveJobTest::MyJob",
               queue:      "my_jobs",
@@ -286,7 +286,7 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :info,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Failed enqueuing ActiveJobTest::MyJob",
             payload_includes: {
               job_class:  "ActiveJobTest::MyJob",
@@ -331,9 +331,9 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :info,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Enqueued 2 jobs to Inline",
-            metric:           "rails.job.enqueue_all",
+            metric:           :nil,
             payload_includes: {
               adapter:        "Inline",
               enqueued_count: 2,
@@ -407,7 +407,7 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :info,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Retrying ActiveJobTest::MyJob"
           )
           assert_match(/in 5 seconds, due to a StandardError \(boom\)\./, messages[0].message)
@@ -438,7 +438,7 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :error,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Stopped retrying ActiveJobTest::MyJob"
           )
           assert_instance_of StandardError, messages[0].exception
@@ -467,10 +467,80 @@ class ActiveJobTest < Minitest::Test
           assert_semantic_logger_event(
             messages[0],
             level:            :error,
-            name:             "Rails",
+            name:             "ActiveJob::Base",
             message_includes: "Discarded ActiveJobTest::MyJob"
           )
           assert_instance_of StandardError, messages[0].exception
+        end
+      end
+
+      # Rails' messages name the queue "to" which a job is enqueued and "from" which it is performed,
+      # and name none for a retry, a discard, a retry that stopped, an interrupt, or a resume.
+      describe "the queue in each message" do
+        let(:job_info) { "ActiveJobTest::MyJob (Job ID: #{job.job_id})" }
+
+        def message_of(method, name, extra = {})
+          event = ActiveSupport::Notifications::Event.new(
+            "#{name}.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload.merge(extra)
+          )
+          messages = semantic_logger_events { subscriber.public_send(method, event) }
+
+          assert_equal 1, messages.count, messages
+          messages[0].message
+        end
+
+        it "is the one a job is enqueued to" do
+          assert_equal "Enqueued #{job_info} to Inline(my_jobs)", message_of(:enqueue, "enqueue")
+        end
+
+        it "is the one a job is scheduled to" do
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal "Enqueued #{job_info} to Inline(my_jobs) at 2026-11-25 20:12:05 UTC",
+                         message_of(:enqueue_at, "enqueue_at")
+          end
+        end
+
+        it "is the one a job failed to be enqueued to" do
+          assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+                       message_of(:enqueue, "enqueue", exception_object: StandardError.new("boom"))
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+                         message_of(:enqueue_at, "enqueue_at", exception_object: StandardError.new("boom"))
+          end
+        end
+
+        it "is the one a callback stopped a job from being enqueued to" do
+          halted = "Failed enqueuing #{job_info} to Inline(my_jobs), " \
+                   "a before_enqueue callback halted the enqueuing execution."
+
+          assert_equal halted, message_of(:enqueue, "enqueue", aborted: true)
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal halted, message_of(:enqueue_at, "enqueue_at", aborted: true)
+          end
+        end
+
+        it "is the one a job is performed from" do
+          assert_equal "Performing #{job_info} from Inline(my_jobs)", message_of(:perform_start, "perform_start")
+          assert_match(/\APerformed #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
+                       message_of(:perform, "perform"))
+          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
+                       message_of(:perform, "perform", exception_object: StandardError.new("boom")))
+          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms: a before/,
+                       message_of(:perform, "perform", aborted: true))
+        end
+
+        it "is not named for a retry, a discard, a retry that stopped, an interrupt, or a resume" do
+          error = StandardError.new("boom")
+          [
+            message_of(:enqueue_retry, "enqueue_retry", error: error, wait: 1),
+            message_of(:retry_stopped, "retry_stopped", error: error),
+            message_of(:discard, "discard", error: error),
+            message_of(:interrupt, "interrupt", description: "at step 'one'", reason: :stopping),
+            message_of(:resume, "resume", description: "from step 'one'")
+          ].each do |message|
+            assert_includes message, job_info
+            refute_includes message, "Inline(", message
+          end
         end
       end
 
@@ -748,12 +818,16 @@ class ActiveJobTest < Minitest::Test
       end
 
       describe "verbose_enqueue_logs" do
+        # Call sites are off at :info and :error, so that only verbose_enqueue_logs records them, as
+        # it does outside development.
         before do
           @verbose_enqueue_logs           = ActiveJob.verbose_enqueue_logs
+          @call_site_level                = SemanticLogger.call_site_level
           ActiveJob.verbose_enqueue_logs  = true
+          SemanticLogger.call_site_level  = :fatal
           # The application's cleaner has no silencers in these tests (see test_helper.rb), and none at
-          # all when BACKTRACE is set. This one keeps only this file's frames, so that the source is the
-          # line in this file that enqueued the job.
+          # all when BACKTRACE is set. This one keeps only this file's frames, so that the call site is
+          # the line in this file that enqueued the job.
           subscriber.backtrace_cleaner = ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
             cleaner.remove_filters!
             cleaner.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
@@ -762,25 +836,28 @@ class ActiveJobTest < Minitest::Test
 
         after do
           ActiveJob.verbose_enqueue_logs = @verbose_enqueue_logs
+          SemanticLogger.call_site_level = @call_site_level
         end
 
         def new_event(name, payload)
           ActiveSupport::Notifications::Event.new(name, 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload)
         end
 
-        def assert_source(line, message)
-          assert_match(/\A#{Regexp.escape(__FILE__)}:#{line}:in /, message.payload[:source], message.payload)
+        # The entry records the line as its call site, rather than a source in its payload.
+        def assert_call_site(line, message)
+          assert_equal [__FILE__, line], [message.call_site&.path, message.call_site&.line], message.inspect
+          refute message.payload.key?(:source), message.payload
         end
 
-        it "logs the code that enqueued the job as the source of an enqueue" do
+        it "logs the code that enqueued the job as the call site of an enqueue" do
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(event) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the code that enqueued the job as the source of an enqueue_at" do
+        it "logs the code that enqueued the job as the call site of an enqueue_at" do
           event    = new_event("enqueue_at.active_job", payload)
           line     = __LINE__ + 2
           messages = job.stub(:scheduled_at, Time.zone.now.to_i) do
@@ -788,10 +865,10 @@ class ActiveJobTest < Minitest::Test
           end
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the code that enqueued the jobs as the source of an enqueue_all" do
+        it "logs the code that enqueued the jobs as the call site of an enqueue_all" do
           event = new_event(
             "enqueue_all.active_job",
             {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [MyJob.new("a")], enqueued_count: 1}
@@ -800,37 +877,38 @@ class ActiveJobTest < Minitest::Test
           messages = semantic_logger_events { subscriber.enqueue_all(event) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the source of a halted enqueue" do
+        it "logs the call site of a halted enqueue" do
           aborted  = new_event("enqueue.active_job", payload.merge(aborted: true))
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(aborted) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
-        it "logs the source of an enqueue that failed with an error" do
+        it "logs the call site of an enqueue that failed with an error" do
           failed   = new_event("enqueue.active_job", payload.merge(exception_object: StandardError.new("boom")))
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.enqueue(failed) }
 
           assert_equal 1, messages.count, messages
           assert_equal :error, messages[0].level
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
         # As for a job performed inline, such as with perform_now. A worker's call stack has no
-        # application frame outside the job, so its perform_start and perform entries get no source.
-        it "logs the code that performed the job inline as the source of a perform" do
+        # application frame outside the job, so its perform_start and perform entries get the job's
+        # #perform.
+        it "logs the code that performed the job inline as the call site of a perform" do
           started  = new_event("perform_start.active_job", payload)
           line     = __LINE__ + 1
           messages = semantic_logger_events { subscriber.perform_start(started) }
 
           assert_equal 1, messages.count, messages
-          assert_source line, messages[0]
+          assert_call_site line, messages[0]
         end
 
         describe "when the logger would not log the entry" do
@@ -847,7 +925,7 @@ class ActiveJobTest < Minitest::Test
 
           let(:failed) { new_event("enqueue.active_job", payload.merge(exception_object: StandardError.new("boom"))) }
 
-          it "does not look for the source of an info entry" do
+          it "does not look for the call site of an info entry" do
             frames = frames_cleaned do
               ActiveJob::Base.logger.stub(:info?, false) { subscriber.enqueue(event) }
             end
@@ -855,7 +933,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "does not look for the source of an enqueue_all" do
+          it "does not look for the call site of an enqueue_all" do
             event  = new_event(
               "enqueue_all.active_job",
               {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [MyJob.new("a")], enqueued_count: 1}
@@ -867,7 +945,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "does not look for the source of an error entry" do
+          it "does not look for the call site of an error entry" do
             frames = frames_cleaned do
               ActiveJob::Base.logger.stub(:error?, false) { subscriber.enqueue(failed) }
             end
@@ -875,24 +953,24 @@ class ActiveJobTest < Minitest::Test
             assert_equal 0, frames
           end
 
-          it "still logs the source of an error entry when only info is off" do
+          it "still logs the call site of an error entry when only info is off" do
             line     = __LINE__ + 2
             messages = ActiveJob::Base.logger.stub(:info?, false) do
               semantic_logger_events { subscriber.enqueue(failed) }
             end
 
             assert_equal 1, messages.count, messages
-            assert_source line, messages[0]
+            assert_call_site line, messages[0]
           end
         end
 
-        it "logs no source when it is off" do
+        it "records no call site when it is off" do
           ActiveJob.verbose_enqueue_logs = false
 
           messages = semantic_logger_events { subscriber.enqueue(event) }
 
           assert_equal 1, messages.count, messages
-          refute messages[0].payload.key?(:source), messages[0].payload
+          assert_nil messages[0].call_site
         end
       end
 
@@ -922,6 +1000,18 @@ class ActiveJobTest < Minitest::Test
                 assert_kind_of Time, formatter.payload[:scheduled_at]
               end
             end
+
+            # The time that Active Job computes from a wait, such as `wait: 1.second`, can have a
+            # Rational fraction of a second, which Time#inspect prints as such.
+            it "is to the nanosecond, as Active Job serializes it, so that a text log prints a decimal" do
+              time = Time.at(1_795_637_539.369309253).utc
+              job.stub(:scheduled_at, time) do
+                scheduled_at = formatter.payload[:scheduled_at]
+
+                assert_equal Time.iso8601(time.iso8601(9)), scheduled_at
+                assert_match(/\A2026-11-25 \d\d:\d\d:\d\d\.\d{1,9} UTC\z/, scheduled_at.inspect)
+              end
+            end
           end
 
           describe "enqueued_at" do
@@ -943,17 +1033,8 @@ class ActiveJobTest < Minitest::Test
 
             specify do
               assert_equal("ActiveJobTest::MyJob", formatter.payload[:job_class])
-              arguments = <<~ARGS.chomp
-                [
-                  "gid://dummy/ActiveJobTest::TestModel/15",
-                  1,
-                  "string",
-                  {
-                    "foo": "bar"
-                  }
-                ]
-              ARGS
-              assert_equal(formatter.payload[:arguments], arguments)
+              assert_equal('["gid://dummy/ActiveJobTest::TestModel/15",1,"string",{"foo":"bar"}]',
+                           formatter.payload[:arguments])
             end
           end
 
@@ -971,7 +1052,7 @@ class ActiveJobTest < Minitest::Test
 
         describe "#job_info" do
           specify do
-            assert_match(/^ActiveJobTest::MyJob \(Job ID: [a-z\-0-9]+\) to Inline\(my_jobs\)$/, formatter.job_info)
+            assert_match(/\AActiveJobTest::MyJob \(Job ID: [a-z\-0-9]+\)\z/, formatter.job_info)
           end
         end
 

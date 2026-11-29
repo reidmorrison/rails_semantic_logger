@@ -6,7 +6,12 @@ module RailsSemanticLogger
       DEFAULT_LOGGED_JOB_ATTRIBUTES = %w[bid tags].freeze
 
       class << self
-        attr_writer :perform_messages
+        attr_writer :perform_messages, :metrics
+
+        # Whether to record the job metrics. The engine sets it from config.rails_semantic_logger.metrics.
+        def metrics
+          instance_variable_defined?(:@metrics) ? @metrics : true
+        end
 
         def perform_messages
           instance_variable_defined?(:@perform_messages) ? @perform_messages : true
@@ -18,34 +23,31 @@ module RailsSemanticLogger
         @config = arg if arg.respond_to?(:[])
       end
 
+      # How long a job waited in its queue, from when it was enqueued until it started: no OpenTelemetry
+      # semantic convention covers it, so it is named after the system, Sidekiq.
+      QUEUE_DURATION = "sidekiq.queue.duration".freeze
+
+      # How long a job ran: OpenTelemetry's messaging convention for processing a message.
+      PROCESS_DURATION = "messaging.process.duration".freeze
+
+      # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
+      DIMENSION_KEYS = %w[
+        messaging.system.name messaging.destination.name messaging.operation.name messaging.sidekiq.job.class
+        error.type
+      ].freeze
+
       def call(item, queue, &block)
         klass  = item["wrapped"] || item["class"]
         logger = klass ? SemanticLogger[klass] : ::Sidekiq.logger
 
         SemanticLogger.tagged(queue: queue) do
-          if perform_messages_enabled?
-            # Latency is the time between when the job was enqueued and when it started executing.
-            logger.info(
-              "Start #perform",
-              metric:        "sidekiq.queue.latency",
-              metric_amount: job_latency_ms(item),
-              call_site:     false
-            )
-          end
+          # Nil while no metric appender collects the metrics, so that the job's metrics cost nothing.
+          dimensions = {"messaging.system.name" => "sidekiq", "messaging.destination.name" => queue} if record_metrics?
+          latency    = job_latency_ms(item) if dimensions
+          metrics_logger.time(QUEUE_DURATION, duration: latency, dimensions: dimensions) if latency
+          logger.info("Start #perform", call_site: false) if perform_messages_enabled?
 
-          # Measure the duration of running the job
-          if perform_messages_enabled?
-            logger.measure_info(
-              "Completed #perform",
-              on_exception_level: :error,
-              log_exception:      :full,
-              metric:             "sidekiq.job.perform",
-              call_site:          false,
-              &block
-            )
-          elsif block_given?
-            yield
-          end
+          process(logger, klass, dimensions, &block)
         end
       end
 
@@ -61,6 +63,68 @@ module RailsSemanticLogger
       end
 
       private
+
+      # Runs the job, and records how long it ran whether or not it is logged: the settings that turn
+      # off the perform messages are about logging. Records nothing when the dimensions are nil: no
+      # metric was collected when the job started, which decides for the whole job.
+      #
+      # Sidekiq's logger times the job, and asks for its dimensions once it has ended, with the
+      # exception it raised, if any.
+      def process(logger, klass, dimensions, &block)
+        return perform(logger, &block) unless dimensions
+
+        metrics_logger.time(
+          PROCESS_DURATION,
+          dimensions: ->(_result, error) { process_dimensions(dimensions, klass, error) }
+        ) { perform(logger, &block) }
+      end
+
+      # Runs the job, logging it unless perform messages are turned off.
+      def perform(logger, &block)
+        if perform_messages_enabled?
+          logger.measure_info(
+            "Completed #perform",
+            on_exception_level: :error,
+            log_exception:      :full,
+            call_site:          false,
+            &block
+          )
+        elsif block
+          yield
+        end
+      end
+
+      # OpenTelemetry names a system-specific attribute after its system, as `messaging.sidekiq.*`.
+      #
+      # Gives the error.type itself, which Semantic Logger keeps: for a job that Sidekiq will retry, the
+      # exception that ends the block is Sidekiq::JobRetry::Handled, not the one the job raised.
+      def process_dimensions(dimensions, klass, error)
+        process = dimensions.merge("messaging.operation.name" => "process")
+        process["messaging.sidekiq.job.class"] = klass if klass
+        # An anonymous exception class has no name: OpenTelemetry's fallback for an unknown error.
+        process["error.type"]                  = job_error(error).class.name || "_OTHER" if error
+        process
+      end
+
+      # The exception the job raised. When Sidekiq will retry the job, its retrier catches that exception
+      # and raises Sidekiq::JobRetry::Handled in its place, from the rescue, so it is the cause.
+      def job_error(error)
+        handled = defined?(::Sidekiq::JobRetry::Handled) && error.is_a?(::Sidekiq::JobRetry::Handled)
+        handled && error.cause ? error.cause : error
+      end
+
+      # The logger that records the job metrics: Sidekiq's, the instance that the engine gave Sidekiq,
+      # through which Sidekiq's own entries are logged, and whose name is the meter
+      # of every job's metrics, with the job's class as a dimension. Not the job's logger, which logs
+      # its entries: one meter for each job class would split each metric across them.
+      def metrics_logger
+        ::Sidekiq.logger
+      end
+
+      # Whether to record the job metrics: they are turned on, and a metric appender collects them.
+      def record_metrics?
+        self.class.metrics && metrics_logger.collecting_metrics?
+      end
 
       def perform_messages_enabled?
         return false if @config && @config[:skip_default_job_logging]
@@ -81,8 +145,8 @@ module RailsSemanticLogger
         (@config && @config[:logged_job_attributes]) || DEFAULT_LOGGED_JOB_ATTRIBUTES
       end
 
-      # Never negative: the clock of the host that enqueued the job can be ahead of this one's, and
-      # Semantic Logger 5.3 deprecates a negative metric_amount.
+      # Never negative: the clock of the host that enqueued the job can be ahead of this one's, and a
+      # negative duration is not a latency.
       def job_latency_ms(job)
         return unless job && job["enqueued_at"]
 

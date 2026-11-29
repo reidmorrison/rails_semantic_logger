@@ -79,7 +79,7 @@ class ActionMailerTest < Minitest::Test
             events.first,
             level:            :info,
             message_includes: "Delivered mail <abc@mail>",
-            metric:           "rails.mailer.deliver"
+            metric:           :nil
           )
         end
 
@@ -108,7 +108,7 @@ class ActionMailerTest < Minitest::Test
             level:            :error,
             message_includes: "Error delivering mail <abc@mail>",
             exception:        exception,
-            metric:           "rails.mailer.deliver"
+            metric:           :nil
           )
         end
 
@@ -143,7 +143,7 @@ class ActionMailerTest < Minitest::Test
             level:            :debug,
             message_includes: "MyMailer#some_email: processed outbound mail"
           )
-          # process logs at :debug, so it carries no metric.
+          # No Action Mailer log entry carries a metric: Metrics::ActionMailer records them.
           assert_nil events.first.metric
         end
 
@@ -207,6 +207,19 @@ class ActionMailerTest < Minitest::Test
           end
         end
 
+        # Rails' process event names only the mailer, the action and its arguments.
+        describe "of a process event" do
+          # As the process handler builds it: its entry has no duration in its payload.
+          let(:formatter) { RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event) }
+          let(:event_name) { "process.action_mailer" }
+          let(:payload) { {mailer: "MyMailer", action: :some_email, args: [42]} }
+
+          it "has only the fields that the event has" do
+            assert_equal %i[event_name mailer action args], formatter.payload.keys
+            assert_equal "[42]", formatter.payload[:args]
+          end
+        end
+
         describe "date" do
           it "is nil when the payload has no date" do
             assert_nil formatter.payload[:date]
@@ -236,6 +249,18 @@ class ActionMailerTest < Minitest::Test
 
             it "is JSON with the structure preserved" do
               assert_equal [{"a" => 1, "b" => [2, 3]}], JSON.parse(formatter.payload[:args])
+            end
+
+            it "is on one line, so that a text log entry stays on one line" do
+              assert_equal '[{"a":1,"b":[2,3]}]', formatter.payload[:args]
+            end
+          end
+
+          describe "with a String that is not valid UTF-8" do
+            let(:payload) { {mailer: "MyMailer", args: ["\xFF".b, {"name" => "caf\xC3".b}, "café".b]} }
+
+            it "replaces only the bytes that are not UTF-8, rather than raising" do
+              assert_equal ["\uFFFD", {"name" => "caf\uFFFD"}, "café"], JSON.parse(formatter.payload[:args])
             end
           end
 

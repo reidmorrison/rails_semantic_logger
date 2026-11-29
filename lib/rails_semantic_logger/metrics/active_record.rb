@@ -3,6 +3,10 @@ module RailsSemanticLogger
     # Records each query that Active Record sends to its database as `db.client.operation.duration`,
     # OpenTelemetry's stable database client metric, in seconds. It leaves out the queries that never
     # reach the database (served from the query cache) and those that Rails runs to read the schema.
+    #
+    # Counts each strict loading violation that Active Record reports instead of raising, while
+    # `action_on_strict_loading_violation` is :log, as `rails.active_record.strict_loading_violations`,
+    # by the model and the association that was lazily loaded: where the N+1 queries are.
     class ActiveRecord < Subscriber
       # The logger of Active Record, whose name is the meter of its metrics.
       def self.logger
@@ -10,7 +14,10 @@ module RailsSemanticLogger
       end
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
-      DIMENSION_KEYS = %w[db.system.name db.namespace db.operation.name error.type].freeze
+      DIMENSION_KEYS = %w[
+        db.system.name db.namespace db.operation.name error.type rails.active_record.model
+        rails.active_record.association
+      ].freeze
 
       NAME = "db.client.operation.duration".freeze
 
@@ -45,6 +52,17 @@ module RailsSemanticLogger
         return if payload[:cached] || IGNORE_NAMES.include?(payload[:name])
 
         time(NAME, event, dimensions(payload))
+      end
+
+      # The model is the class of the record whose association was lazily loaded, and the association
+      # its name: both are the application's own, a small, fixed set. A model of an anonymous class is
+      # recorded without one.
+      def strict_loading_violation(event)
+        payload    = event.payload
+        dimensions = {"rails.active_record.association" => payload[:reflection].name.to_s}
+        model      = payload[:owner]&.name
+        dimensions["rails.active_record.model"] = model if model
+        increment("rails.active_record.strict_loading_violations", "{violation}", dimensions)
       end
 
       private

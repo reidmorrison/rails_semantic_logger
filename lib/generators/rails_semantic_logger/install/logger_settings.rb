@@ -45,14 +45,16 @@ module RailsSemanticLogger
       APPENDERS        = /config\.rails_semantic_logger\.appenders\b/
       COLORIZE_OFF     = /\A\s*config\.colorize_logging\s*=\s*false\b/
       COLORIZE         = /\A\s*config\.colorize_logging\s*=/
-      # What may set where the log file goes: any use of `paths` (`config.paths`, or `paths`, which the
-      # application delegates to its config), such as `paths["log"] = ...`, `.unshift`, `.add("log")`, or
-      # `paths` given to a block or a variable, except a read of `paths["log"]`, a use of another named
-      # path, and a `paths.add` of another one. It is matched against the whole file without its
-      # comments, so that a call continued on the next line counts. Erring toward a setting only leaves
-      # an environment unchanged, and reported.
+      # What may set where the log file goes: any use of the application's `paths` (`config.paths`,
+      # `Rails.application.paths`, or `paths`, which the application delegates to its config), such as
+      # `paths["log"] = ...`, `.unshift`, `.add("log")`, or `paths` given to a block or a variable,
+      # except a read of `paths["log"]`, a use of another named path, and a `paths.add` of another one.
+      # The `paths` of anything else, such as `config.assets.paths`, and a `paths:` keyword do not
+      # count. It is matched against the whole file without its comments, so that a call continued on
+      # the next line counts. Erring toward a setting only leaves an environment unchanged, and
+      # reported.
       LOG_PATH = /
-        \bpaths\b
+        (?:\b(?:config|configuration|application)\s*&?\.\s*|(?<![\w.:@$]))paths\b(?!:(?!:))
         (?!\s*\[\s*["']log["']\s*\]\s*&?\.\s*
           (?:first|last|expanded|existent|existent_directories|to_a|each|glob|paths|children)\b(?!\s*=[^=]))
         (?!\s*\[\s*["'](?!log["'])[^"']*["']\s*\])

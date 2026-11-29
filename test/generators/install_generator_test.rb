@@ -662,7 +662,9 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     "set inside a tap of paths"  => 'config.paths.tap { |paths| paths["log"] = "/var/log/shop.log" }',
     "set inside a then of paths" => 'config.paths.then { |all| all["log"] = "/var/log/shop.log" }',
     "set through a variable"     => %(all = config.paths\n  all["log"] = "/var/log/shop.log"),
-    "added through safe nav"     => 'config.paths&.add("log", with: "/var/log/shop.log")'
+    "added through safe nav"     => 'config.paths&.add("log", with: "/var/log/shop.log")',
+    "through the application"    => 'Rails.application.paths["log"] = "/var/log/shop.log"',
+    "config on the line above"   => %(config\n    .paths["log"] = "/var/log/shop.log")
   }.each do |how, setting|
     test "leaves unchanged an environment that sets where the log file goes: #{how}" do
       production = ENVIRONMENT.sub("config.enable_reloading = true", setting)
@@ -682,7 +684,11 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     "a comment that mentions it" => 'config.log_level = :info # the log file is config.paths["log"]',
     "a block comment"            => %(config.x.a = 1\n=begin\nconfig.paths["log"] = "/var/log/shop.log"\n=end),
     "another named path"         => 'config.paths["config/routes"] << "config/admin_routes.rb"',
-    "another read"               => 'config.x.log_dirs = config.paths["log"].existent_directories'
+    "another read"               => 'config.x.log_dirs = config.paths["log"].existent_directories',
+    "an asset path appended"     => 'config.assets.paths << Rails.root.join("vendor/fonts")',
+    "an asset path unshifted"    => 'config.assets.paths.unshift(Rails.root.join("vendor/fonts"))',
+    "an asset path on its line"  => %(config.assets\n    .paths << Rails.root.join("vendor/fonts")),
+    "a paths keyword"            => 'config.x.watched = { paths: ["app/services"] }'
   }.each do |what, line|
     test "converts an environment whose file holds #{what} of the log path" do
       write("config/environments/production.rb", ENVIRONMENT.sub("config.enable_reloading = true", line))

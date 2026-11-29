@@ -75,6 +75,18 @@ For complete documentation see: https://logger.reidmorrison.com/rails
 
 ## Upgrading
 
+v6 requires Semantic Logger v6, so upgrade both gems together. It also removes the appender options
+that v5 deprecated (`format`, `ap_options`, `filter`, `add_file_appender` and `console_logger`), so
+setting one now stops the application from starting. Before upgrading, run the install generator on
+v5.4 to replace them, and check the changes that it makes and reports:
+
+~~~shell
+bin/rails generate rails_semantic_logger:install
+~~~
+
+See [Upgrading to v6](https://logger.reidmorrison.com/rails#upgrading-to-v6) for Rails Semantic Logger, and
+[Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6).
+
 The way appenders (log destinations) are configured changed in v5. See the
 [v4 to v5 migration guide](https://logger.reidmorrison.com/rails#migrating-from-v4-to-v5) for the
 before/after mapping, and [Migrating from earlier versions](https://logger.reidmorrison.com/rails#migrating-from-earlier-versions)

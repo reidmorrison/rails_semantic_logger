@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [5.4.0] - 2026-11-29
 
 - Add `bin/rails generate rails_semantic_logger:install`, which configures an existing application for
   Rails Semantic Logger and moves it off the deprecated appender options. It removes the logger

@@ -69,6 +69,57 @@ class ActionControllerTest < Minitest::Test
       end
     end
 
+    # The exception is logged on its own entry by ActionDispatch::DebugExceptions, and Rails' own
+    # Completed line does not name it either.
+    describe "#process_action of an action that raised" do
+      it "does not log the exception in its payload" do
+        error = ActiveRecord::RecordNotFound.new("Couldn't find Article")
+        event = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {
+            controller:       "ArticlesController",
+            action:           "show",
+            exception:        [error.class.name, error.message],
+            exception_object: error
+          }
+        )
+
+        messages = semantic_logger_events { subscriber.process_action(event) }
+
+        assert_equal 1, messages.count, messages
+        refute_includes messages[0].payload, :exception_object
+        refute_includes messages[0].payload, :exception
+        assert_equal 404, messages[0].payload[:status]
+      end
+    end
+
+    describe "fragment cache events" do
+      before do
+        @fragment_cache_logging = ActionController::Base.enable_fragment_cache_logging
+        ActionController::Base.enable_fragment_cache_logging = true
+      end
+
+      after { ActionController::Base.enable_fragment_cache_logging = @fragment_cache_logging }
+
+      it "logs the key expanded, as Rails' log does" do
+        event = ActiveSupport::Notifications::Event.new(
+          "read_fragment.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {controller: "articles", action: "index", key: [:views, "articles/index:5f66", "list"]}
+        )
+
+        messages = semantic_logger_events { subscriber.read_fragment(event) }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+      end
+    end
+
     describe "#redirect_to" do
       it "logs the redirect without a metric" do
         event = ActiveSupport::Notifications::Event.new(

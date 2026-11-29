@@ -203,6 +203,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a job `from` its queue, such as `from Async(reports)`, rather than `to` it, and "Retrying",
   "Stopped retrying", "Discarded", "Interrupted", "Resuming" and the Continuation step messages
   name no queue.
+- Action Controller: the fragment cache entries log the expanded key, as Rails' log does, such as
+  `Read fragment views/pages/home:5f66.../home-orders`, rather than the key's Array.
+- Action Controller: the `Completed` payload no longer includes the action's `exception_object`,
+  which a text log printed as the exception's `inspect`. The exception is logged on its own entry, as
+  in Rails' log.
 
 ## [Unreleased]
 

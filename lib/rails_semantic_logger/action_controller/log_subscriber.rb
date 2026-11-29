@@ -69,6 +69,9 @@ module RailsSemanticLogger
           payload[:path]   = extract_path(payload[:path]) if payload.key?(:path)
 
           exception = payload.delete(:exception)
+          # The exception is logged on its own entry, by ActionDispatch::DebugExceptions, as in Rails' log,
+          # whose Completed line does not name it either.
+          payload.delete(:exception_object)
           if payload[:status].nil? && exception.present?
             exception_class_name = exception.first
             payload[:status]     = ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
@@ -220,7 +223,8 @@ module RailsSemanticLogger
             return unless ::ActionController::Base.enable_fragment_cache_logging
             logger = controller_logger(event)
             logger&.info(call_site: call_site(event, logger, :info)) do
-              key_or_path = event.payload[:key] || event.payload[:path]
+              # Expanded, as in Rails' log, such as "views/pages/home:5f66.../home-orders".
+              key_or_path = ::ActiveSupport::Cache.expand_cache_key(event.payload[:key] || event.payload[:path])
               {message: "#{method.to_s.humanize} \#{key_or_path}", duration: event.duration}
             end
           end

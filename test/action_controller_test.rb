@@ -104,19 +104,49 @@ class ActionControllerTest < Minitest::Test
 
       after { ActionController::Base.enable_fragment_cache_logging = @fragment_cache_logging }
 
-      it "logs the key expanded, as Rails' log does" do
-        event = ActiveSupport::Notifications::Event.new(
-          "read_fragment.action_controller",
-          5.seconds.ago,
-          Time.zone.now,
-          SecureRandom.uuid,
-          {controller: "articles", action: "index", key: [:views, "articles/index:5f66", "list"]}
+      def cache_event(name, payload)
+        ActiveSupport::Notifications::Event.new(
+          "#{name}.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+          {controller: "articles", action: "index"}.merge(payload)
         )
+      end
 
-        messages = semantic_logger_events { subscriber.read_fragment(event) }
+      # expand_cache_key prefixes ENV["RAILS_CACHE_ID"], or else ENV["RAILS_APP_VERSION"].
+      def with_cache_id(cache_id)
+        saved = %w[RAILS_CACHE_ID RAILS_APP_VERSION].to_h { |name| [name, ENV.fetch(name, nil)] }
+        ENV["RAILS_CACHE_ID"]    = cache_id
+        ENV["RAILS_APP_VERSION"] = nil
+        yield
+      ensure
+        saved.each { |name, value| ENV[name] = value }
+      end
+
+      it "logs the key expanded, as Rails' log does" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id(nil) { semantic_logger_events { subscriber.read_fragment(event) } }
 
         assert_equal 1, messages.count, messages
         assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+      end
+
+      it "logs the key with the cache id that Rails prefixes" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id("abc") { semantic_logger_events { subscriber.read_fragment(event) } }
+
+        assert_equal "Read fragment abc/views/articles/index:5f66/list", messages[0].message
+      end
+
+      # expand_cache_key would prefix ENV["RAILS_APP_VERSION"] to a page's path.
+      it "logs the path of a cached page as it is" do
+        app_version = ENV.fetch("RAILS_APP_VERSION", nil)
+        ENV["RAILS_APP_VERSION"] = "1.2.3"
+        path     = "/var/app/public/articles.html"
+        messages = semantic_logger_events { subscriber.write_page(cache_event("write_page", path: path)) }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Write page #{path}", messages[0].message
+      ensure
+        ENV["RAILS_APP_VERSION"] = app_version
       end
     end
 

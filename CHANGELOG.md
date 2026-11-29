@@ -206,8 +206,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Action Controller: the fragment cache entries log the expanded key, as Rails' log does, such as
   `Read fragment views/pages/home:5f66.../home-orders`, rather than the key's Array.
 - Action Controller: the `Completed` payload no longer includes the action's `exception_object`,
-  which a text log printed as the exception's `inspect`. The exception is logged on its own entry, as
-  in Rails' log.
+  which a text log printed as the exception's `inspect`. As in Rails' log, the exception is logged on
+  its own entry when `ActionDispatch::DebugExceptions` renders it: not when it raises it again
+  (`show_exceptions` is `:none`, or `:rescuable` for an exception that is not), nor for a rescued
+  response with `config.action_dispatch.log_rescued_responses = false`.
 
 ## [Unreleased]
 

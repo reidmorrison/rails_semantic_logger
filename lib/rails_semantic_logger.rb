@@ -182,15 +182,16 @@ module RailsSemanticLogger
   end
 
   # Create each appender declared via `config.rails_semantic_logger.appenders`.
-  # The first file appender (if any) becomes the internal logger, so that any
-  # failures writing to other appenders are still recorded somewhere durable.
+  # Semantic Logger reports its own problems, such as failures writing to the other appenders, to the
+  # file of the first file appender (if any), in its format, at :warn and above, so that they are
+  # still recorded somewhere durable.
   def self.add_appenders(appenders)
-    internal_logger = nil
+    log_file = nil
     appenders.each do |args, block|
       appender = add_declared_appender(args, &block)
-      internal_logger ||= appender if appender.is_a?(SemanticLogger::Appender::File)
+      log_file ||= appender if appender.is_a?(SemanticLogger::Appender::File)
     end
-    SemanticLogger.internal_logger = internal_logger if internal_logger
+    SemanticLogger.set_internal_logger(file_name: log_file.file_name, formatter: log_file.formatter) if log_file
   end
 
   # Gives the framework that loads as `load_hook`, such as :active_job, the logger, as it loads,

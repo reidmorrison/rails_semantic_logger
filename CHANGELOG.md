@@ -25,6 +25,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
   it records a `metric:` at every log level once a metric appender is added, and its metric
   appenders send a snapshot each interval.
+- Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
+  log file (the default one, or the first declared file appender) at `:warn` and above only, set
+  with Semantic Logger v6's `SemanticLogger.set_internal_logger`. They were logged at the
+  application's log level, so a log file at `:trace` also had Semantic Logger's own entries, such as
+  `Flushing appender`. To send them elsewhere, call `SemanticLogger.set_internal_logger`, such as
+  `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer: Semantic Logger v6 removes
+  `SemanticLogger.internal_logger=`.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,

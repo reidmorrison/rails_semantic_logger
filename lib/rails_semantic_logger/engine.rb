@@ -97,10 +97,9 @@ module RailsSemanticLogger
 
             formatter = RailsSemanticLogger.default_file_formatter(colorize: config.colorize_logging != false)
 
-            # Set internal logger to log to file only, in case another appender experiences errors during writes
-            appender                       = SemanticLogger::Appender::File.new(path, formatter: formatter)
-            appender.name                  = "SemanticLogger"
-            SemanticLogger.internal_logger = appender
+            # Semantic Logger reports its own problems, such as an appender that fails to write, to the log
+            # file too, at :warn and above.
+            SemanticLogger.set_internal_logger(file_name: path, formatter: formatter)
 
             SemanticLogger.add_appender(file_name: path, formatter: formatter)
           end
@@ -110,7 +109,7 @@ module RailsSemanticLogger
           # If unable to create the appenders, log to standard error with warning level only
           SemanticLogger.default_level = :warn
 
-          SemanticLogger.internal_logger = SemanticLogger::Appender::IO.new($stderr)
+          SemanticLogger.set_internal_logger(io: $stderr)
           SemanticLogger.add_appender(io: $stderr)
 
           message =

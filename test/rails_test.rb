@@ -71,6 +71,20 @@ class RailsTest < Minitest::Test
       end
     end
 
+    describe "SemanticLogger.internal_logger" do
+      it "writes Semantic Logger's own problems to the default log file, in its format, at :warn" do
+        path     = Rails.application.config.paths["log"].first
+        log_file = SemanticLogger.appenders.find { |appender| appender.is_a?(SemanticLogger::Appender::File) }
+        internal = SemanticLogger.internal_logger
+
+        assert_equal path, log_file.file_name
+        assert_kind_of SemanticLogger::Appender::File, internal
+        assert_equal path, internal.file_name
+        assert_equal log_file.formatter.class, internal.formatter.class
+        assert_equal :warn, internal.level
+      end
+    end
+
     # Rails' own :initialize_logger wraps every Rails.logger in an
     # ActiveSupport::BroadcastLogger (railties application/bootstrap.rb). BroadcastLogger
     # has no #tagged of its own, so the call falls through to its #method_missing, which

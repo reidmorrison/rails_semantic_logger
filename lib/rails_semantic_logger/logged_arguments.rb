@@ -15,9 +15,9 @@ module RailsSemanticLogger
   # The arguments themselves are left unchanged. The subscribers decide whether to log them, such as
   # Active Job's subscriber for a job whose class turns `log_arguments` off.
   module LoggedArguments
-    # Returns [String] the arguments as JSON.
+    # Returns [String] the arguments as JSON, on one line, so that a text log entry stays on one line.
     def self.json(arguments)
-      JSON.pretty_generate(arguments.map { |argument| loggable(argument) })
+      JSON.generate(arguments.map { |argument| loggable(argument) })
     end
 
     # Returns the argument, or a copy of it that JSON can be generated for.

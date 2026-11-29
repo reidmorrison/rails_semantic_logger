@@ -35,6 +35,14 @@ class ArticlesController < ApplicationController
     raise Handled, "boom"
   end
 
+  # Sends two queries to the database, and a third that the query cache serves.
+  def queried
+    Sample.where(name: "a").to_a
+    Sample.where(name: "b").to_a
+    Sample.where(name: "b").to_a
+    head :ok
+  end
+
   def filtered
     permitted = params.permit(:title)
     render plain: permitted.inspect

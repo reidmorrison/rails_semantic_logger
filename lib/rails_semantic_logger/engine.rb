@@ -237,6 +237,19 @@ module RailsSemanticLogger
       RailsSemanticLogger.redact_filter_parameters(Rails.application.config)
     end
 
+    # Active Record: how slow a query is before it is logged above :debug, and at which level. Read
+    # once the application's initializers have run, before the block below swaps the log subscribers
+    # and marks the settings as consumed.
+    config.after_initialize do
+      options = Rails.application.config.rails_semantic_logger
+      if options.semantic && defined?(::ActiveRecord)
+        subscriber                      = RailsSemanticLogger::ActiveRecord::LogSubscriber
+        subscriber.slow_query_duration  = options.slow_query_duration
+        # nil, unless the application chose a level, gives the subscriber's own, :warn.
+        subscriber.slow_query_log_level = options.slow_query_log_level
+      end
+    end
+
     # After any initializers run, but after the gems have been loaded
     config.after_initialize do
       config = Rails.application.config

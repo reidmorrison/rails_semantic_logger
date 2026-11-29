@@ -110,24 +110,7 @@ module RailsSemanticLogger
         def formatted_args
           return unless event.payload[:args].present?
 
-          JSON.pretty_generate(event.payload[:args].map { |arg| format(arg) })
-        end
-
-        def format(arg)
-          case arg
-          when Hash
-            arg.transform_values { |value| format(value) }
-          when Array
-            arg.map { |value| format(value) }
-          when GlobalID::Identification
-            begin
-              arg.to_global_id
-            rescue StandardError
-              arg
-            end
-          else
-            arg
-          end
+          RailsSemanticLogger::LoggedArguments.json(event.payload[:args])
         end
 
         def log_duration?

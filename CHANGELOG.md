@@ -208,6 +208,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   queries it stands for are seen in production. **Log output change.** It is also counted as
   `rails.active_record.strict_loading_violations` (`{violation}`), by `rails.active_record.model`
   and `rails.active_record.association`.
+- Action Controller: record how many queries each action sent to the database, as the histogram
+  `rails.action_controller.process_action.queries` (`{query}`), by `code.function.name`, from the
+  counts that Active Record adds to the action's payload: every query but schema and transaction
+  statements, until the action returns, so not those of a body streamed after it, and without those
+  served from the query cache. A high count for an action points to an N+1 query, across all of its
+  requests.
 
 ## [Unreleased]
 

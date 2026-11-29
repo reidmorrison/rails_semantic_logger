@@ -19,7 +19,8 @@ module RailsSemanticLogger
         rails.action_controller.redirect.kind rails.action_controller.csrf.reason rails.cache.operation.name
       ].freeze
 
-      # How long the controller took to process the action, without the middleware.
+      # How long the controller took to process the action, without the middleware, and how many queries
+      # it sent to the database (see #record_queries).
       def process_action(event)
         payload    = event.payload
         dimensions = {}
@@ -29,6 +30,7 @@ module RailsSemanticLogger
         failure                                 = raised_error_type(payload)
         dimensions["error.type"]                = failure if failure
         time("rails.action_controller.process_action.duration", event, dimensions)
+        record_queries(payload, dimensions.slice("code.function.name"))
       end
 
       def halted_callback(event)
@@ -115,6 +117,21 @@ module RailsSemanticLogger
         return unless name
 
         "#{name}##{controller.action_name}"
+      end
+
+      # Records how many queries the action sent to the database, from the counts that Active Record
+      # adds to the event's payload on Rails 7.2+, in the histogram
+      # `rails.action_controller.process_action.queries`, by the action (`code.function.name`). Rails counts
+      # every query but its schema and transaction statements, until the action returns, so the
+      # queries of a body streamed after it are not counted. Those served from the query cache never
+      # reach the database, so they are left out. A high count for an action is the sign of an N+1
+      # query. Nothing is recorded without Active Record.
+      def record_queries(payload, dimensions)
+        count = payload[:queries_count]
+        return unless count.is_a?(Integer)
+
+        record_value("rails.action_controller.process_action.queries", count - payload[:cached_queries_count].to_i,
+                     "{query}", dimensions)
       end
     end
   end

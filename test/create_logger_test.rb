@@ -51,13 +51,11 @@ class CreateLoggerTest < Minitest::Test
     end
 
     it "stops the boot when Semantic Logger refuses the internal logger's configuration" do
-      declared = config { |appenders| appenders.add(file_name: File.join(@dir, "app.log")) }
-      refuse   = ->(**) { raise(ArgumentError, "refused") }
-
-      SemanticLogger.stub(:set_internal_logger, refuse) do
-        assert_raises(ArgumentError) { RailsSemanticLogger.create_logger(declared) }
+      declared = config do |appenders|
+        appenders.add(file_name: File.join(@dir, "app.log"), internal_logger: {formatter: Object.new})
       end
 
+      assert_raises(ArgumentError) { RailsSemanticLogger.create_logger(declared) }
       assert_equal @original_level, SemanticLogger.default_level
     end
 
@@ -65,7 +63,7 @@ class CreateLoggerTest < Minitest::Test
       path     = File.join(@dir, "app.log")
       declared = config do |appenders|
         appenders.add(
-          file_name: path, formatter: :json, append: false, exclusive_lock: false, level: :info,
+          file_name: path, formatter: :json, append: true, exclusive_lock: false, level: :info,
           filter: /Ping/, application: "shop", async: true, reopen_period: "1d", retry_count: 2,
           encoding: Encoding::UTF_8, permissions: 0o640
         )
@@ -119,6 +117,21 @@ class CreateLoggerTest < Minitest::Test
                    RailsSemanticLogger.default_log_file_name(config(log_path: "/var/log/app-%p.log", root: root))
       assert_equal "/apps/my%%20app/log/app-%p.log",
                    RailsSemanticLogger.default_log_file_name(config(log_path: "log/app-%p.log", root: root))
+    end
+
+    it "writes Semantic Logger's own problems in the default format to a declared file with a Proc formatter" do
+      path     = File.join(@dir, "app.log")
+      format   = ->(log, _logger) { "PROC #{log.message}" }
+      declared = config { |appenders| appenders.add(file_name: path, formatter: format) }
+
+      RailsSemanticLogger.create_logger(declared)
+      SemanticLogger.internal_logger.warn("create_logger proc test")
+      line = File.readlines(path).find { |entry| entry.include?("create_logger proc test") }
+
+      refute_nil line
+      assert_match(/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ W \[/, line)
+    ensure
+      restore_internal_logger
     end
 
     it "logs to $stderr at :warn when the log file is a directory" do

@@ -246,6 +246,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC`.
 - Action Mailer: the payload leaves out the fields that the event lacks, rather than logging them as
   `nil`, such as `subject` and `to` on the `processed outbound mail` entry.
+- An exception's backtrace with no application frames, such as that of
+  `ActionController::InvalidAuthenticityToken`, is logged with the framework's frames shortened by
+  the application's backtrace cleaner, as in Rails' log, such as `actionpack (8.1.4) lib/...`, rather
+  than with the absolute path of every gem. `SemanticLogger.backtrace_cleaner` is now a
+  `RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`, and has only
+  `#clean(backtrace)`: add silencers and filters to `Rails.backtrace_cleaner`, as
+  `config/initializers/backtrace_silencers.rb` does, rather than to `SemanticLogger.backtrace_cleaner`.
 - Active Record: log slow queries where `:debug` is not logged, as in production, with
   `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
   least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`

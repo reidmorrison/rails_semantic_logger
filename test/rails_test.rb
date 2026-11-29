@@ -66,8 +66,20 @@ class RailsTest < Minitest::Test
     end
 
     describe "SemanticLogger.backtrace_cleaner" do
-      it "is the application's backtrace cleaner" do
-        assert_same Rails.backtrace_cleaner, SemanticLogger.backtrace_cleaner
+      let(:app_frame) { "#{Rails.root}/app/controllers/articles_controller.rb:5:in 'ArticlesController#show'" }
+      let(:gem_frame) { "#{Gem.path.first}/gems/actionpack-8.1.4/lib/action_controller/metal.rb:9:in 'dispatch'" }
+
+      it "keeps the application's frames, with the application's backtrace cleaner" do
+        assert_kind_of RailsSemanticLogger::BacktraceCleaner, SemanticLogger.backtrace_cleaner
+        assert_equal Rails.backtrace_cleaner.clean([app_frame, gem_frame]),
+                     SemanticLogger.backtrace_cleaner.clean([app_frame, gem_frame])
+      end
+
+      it "keeps the framework's frames, shortened, when the application has none, as Rails' log does" do
+        skip "BACKTRACE turns off Rails' backtrace filters" if ENV["BACKTRACE"]
+
+        assert_equal ["actionpack (8.1.4) lib/action_controller/metal.rb:9:in 'dispatch'"],
+                     SemanticLogger.backtrace_cleaner.clean([gem_frame])
       end
     end
 

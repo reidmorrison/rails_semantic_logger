@@ -23,7 +23,9 @@ module RailsSemanticLogger
 
     # Clean the backtraces of logged exceptions with the application's backtrace cleaner, as Rails'
     # own log does: only the application's frames, relative to Rails.root, honoring the silencers in
-    # config/initializers/backtrace_silencers.rb, and every frame when BACKTRACE is set.
+    # config/initializers/backtrace_silencers.rb, and every frame when BACKTRACE is set. For an
+    # exception with no application frames, the framework's frames, filtered by the cleaner (see
+    # RailsSemanticLogger::BacktraceCleaner).
     #
     # Assigned before the application's configuration is read, so that the application can choose
     # another cleaner, or none, with `config.semantic_logger.backtrace_cleaner = ...` in
@@ -36,7 +38,7 @@ module RailsSemanticLogger
     # config/environments/development.rb, or an initializer. Rails' verbose_*_logs options, which a
     # new application turns on in development, still record the call sites of their entries.
     config.before_configuration do
-      ::SemanticLogger.backtrace_cleaner = ::Rails.backtrace_cleaner
+      ::SemanticLogger.backtrace_cleaner = RailsSemanticLogger::BacktraceCleaner.new(::Rails.backtrace_cleaner)
       RailsSemanticLogger.record_call_sites_in_development(::Rails.env)
     end
 

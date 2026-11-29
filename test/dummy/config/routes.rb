@@ -19,6 +19,7 @@ Dummy::Application.routes.draw do
       get :path_relative_redirector
       get :rescued
       get :filtered
+      get :queried
       get :halted
       get :download_data
       get :download_file

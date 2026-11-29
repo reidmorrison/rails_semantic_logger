@@ -291,6 +291,16 @@ module RailsSemanticLogger
         %i[if_mod unless_mod].include?(Ripper.sexp(statement)&.dig(1, 0, 0))
       end
 
+      # Returns [Array<String>] the statements of the source, such as the body of a one-line block, as
+      # its semicolons separate them; a semicolon in a string is not one. The whole source, as one
+      # statement, when a piece does not parse, as for a semicolon inside a nested block.
+      def statements(source)
+        pieces = [+""]
+        Ripper.lex(source).each { |(_, type, token)| type == :on_semicolon ? pieces << +"" : pieces.last << token }
+        pieces = pieces.map(&:strip).reject(&:empty?)
+        pieces.all? { |piece| Ripper.sexp(piece) } ? pieces : [source.strip]
+      end
+
       # Whether the line is at the top level of the file's settings: as indented as the first line of
       # code inside its `.configure do` block, or its `class Application < Rails::Application`.
       def top_level?(index)

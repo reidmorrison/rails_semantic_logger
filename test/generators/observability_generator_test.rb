@@ -214,6 +214,31 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "counts an add_server OTLP appender after an add in a one-line block as sending only sometimes" do
+    one_line = "Rails.application.configure do\n  " \
+               "config.rails_semantic_logger.appenders { |a| a.add(io: $stdout); a.add_server(metric: :otlp) }\nend\n"
+    write("config/environments/development.rb", one_line)
+
+    output = run_generator
+
+    assert_includes output, "sends its metrics to OTLP only sometimes"
+  end
+
+  test "counts each add of a one-line block, a semicolon in a string not ending one" do
+    metrics = "Rails.application.configure do\n  " \
+              "config.rails_semantic_logger.appenders " \
+              "{ |a| a.add(file_name: \"log/a;b.log\"); a.add(metric: :otlp) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      assert_includes config, "appenders.add(appender: :otlp)\n"
+      assert_equal 1, config.scan("metric: :otlp").size
+    end
+  end
+
   test "adds nothing to an appenders block with a condition on its end" do
     conditional = <<~RUBY
       Rails.application.configure do

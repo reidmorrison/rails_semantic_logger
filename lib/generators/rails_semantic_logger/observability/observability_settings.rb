@@ -105,13 +105,18 @@ module RailsSemanticLogger
         end
       end
 
-      # `appenders { |a| a.add(...) }`, under the same rules as a block of several lines.
+      # `appenders { |a| a.add(...) }`, under the same rules as a block of several lines: each of its
+      # statements that is an `add` with no condition of its own, not an `add_server` or `add_console`
+      # beside it.
       def one_line_block_sends_to_otlp(source)
         block = source.match(/\{\s*\|\s*(?<name>\w+)\s*\|(?<body>.*)\}\s*\z/m)
-        return [] unless block && block[:body].strip.match?(/\A#{block[:name]}\.add\b(?!_)/)
-        return [] if conditional?(block[:body].strip)
+        return [] unless block
 
-        otlp_kinds(block[:body])
+        statements(block[:body]).flat_map do |statement|
+          next [] unless statement.match?(/\A#{block[:name]}\.add\b(?!_)/) && !conditional?(statement)
+
+          otlp_kinds(statement)
+        end
       end
 
       def otlp_kinds(source)

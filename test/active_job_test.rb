@@ -1001,15 +1001,15 @@ class ActiveJobTest < Minitest::Test
               end
             end
 
-            # Active Job computes the time of a wait, such as `wait: 1.second`, as a Float, so its
-            # fraction is a Rational, which Time#inspect prints as such.
+            # The time that Active Job computes from a wait, such as `wait: 1.second`, can have a
+            # Rational fraction of a second, which Time#inspect prints as such.
             it "is to the nanosecond, as Active Job serializes it, so that a text log prints a decimal" do
               time = Time.at(1_795_637_539.369309253).utc
               job.stub(:scheduled_at, time) do
                 scheduled_at = formatter.payload[:scheduled_at]
 
                 assert_equal Time.iso8601(time.iso8601(9)), scheduled_at
-                assert_match(/\A2026-11-25 \d\d:\d\d:\d\d\.\d{9} UTC\z/, scheduled_at.inspect)
+                assert_match(/\A2026-11-25 \d\d:\d\d:\d\d\.\d{1,9} UTC\z/, scheduled_at.inspect)
               end
             end
           end

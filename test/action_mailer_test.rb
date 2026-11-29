@@ -209,11 +209,14 @@ class ActionMailerTest < Minitest::Test
 
         # Rails' process event names only the mailer, the action and its arguments.
         describe "of a process event" do
+          # As the process handler builds it: its entry has no duration in its payload.
+          let(:formatter) { RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event) }
           let(:event_name) { "process.action_mailer" }
-          let(:payload) { {mailer: "MyMailer", action: :some_email, args: []} }
+          let(:payload) { {mailer: "MyMailer", action: :some_email, args: [42]} }
 
           it "has only the fields that the event has" do
-            assert_equal %i[event_name mailer action duration], formatter.payload.keys
+            assert_equal %i[event_name mailer action args], formatter.payload.keys
+            assert_equal "[42]", formatter.payload[:args]
           end
         end
 

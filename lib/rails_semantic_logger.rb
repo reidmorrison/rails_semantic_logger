@@ -39,6 +39,7 @@ module RailsSemanticLogger
   end
 
   autoload :ApplicationFrame, "rails_semantic_logger/application_frame"
+  autoload :BacktraceCleaner, "rails_semantic_logger/backtrace_cleaner"
   autoload :LoggedArguments, "rails_semantic_logger/logged_arguments"
   autoload :SilencedBelowLevel, "rails_semantic_logger/silenced_below_level"
   autoload :Metrics, "rails_semantic_logger/metrics"

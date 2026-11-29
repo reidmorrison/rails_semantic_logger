@@ -474,6 +474,76 @@ class ActiveJobTest < Minitest::Test
         end
       end
 
+      # Rails' messages name the queue "to" which a job is enqueued and "from" which it is performed,
+      # and name none for a retry, a discard, a retry that stopped, an interrupt, or a resume.
+      describe "the queue in each message" do
+        let(:job_info) { "ActiveJobTest::MyJob (Job ID: #{job.job_id})" }
+
+        def message_of(method, name, extra = {})
+          event = ActiveSupport::Notifications::Event.new(
+            "#{name}.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload.merge(extra)
+          )
+          messages = semantic_logger_events { subscriber.public_send(method, event) }
+
+          assert_equal 1, messages.count, messages
+          messages[0].message
+        end
+
+        it "is the one a job is enqueued to" do
+          assert_equal "Enqueued #{job_info} to Inline(my_jobs)", message_of(:enqueue, "enqueue")
+        end
+
+        it "is the one a job is scheduled to" do
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal "Enqueued #{job_info} to Inline(my_jobs) at 2026-11-25 20:12:05 UTC",
+                         message_of(:enqueue_at, "enqueue_at")
+          end
+        end
+
+        it "is the one a job failed to be enqueued to" do
+          assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+                       message_of(:enqueue, "enqueue", exception_object: StandardError.new("boom"))
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+                         message_of(:enqueue_at, "enqueue_at", exception_object: StandardError.new("boom"))
+          end
+        end
+
+        it "is the one a callback stopped a job from being enqueued to" do
+          halted = "Failed enqueuing #{job_info} to Inline(my_jobs), " \
+                   "a before_enqueue callback halted the enqueuing execution."
+
+          assert_equal halted, message_of(:enqueue, "enqueue", aborted: true)
+          job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
+            assert_equal halted, message_of(:enqueue_at, "enqueue_at", aborted: true)
+          end
+        end
+
+        it "is the one a job is performed from" do
+          assert_equal "Performing #{job_info} from Inline(my_jobs)", message_of(:perform_start, "perform_start")
+          assert_match(/\APerformed #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
+                       message_of(:perform, "perform"))
+          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
+                       message_of(:perform, "perform", exception_object: StandardError.new("boom")))
+          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms: a before/,
+                       message_of(:perform, "perform", aborted: true))
+        end
+
+        it "is not named for a retry, a discard, a retry that stopped, an interrupt, or a resume" do
+          error = StandardError.new("boom")
+          [
+            message_of(:enqueue_retry, "enqueue_retry", error: error, wait: 1),
+            message_of(:retry_stopped, "retry_stopped", error: error),
+            message_of(:discard, "discard", error: error),
+            message_of(:interrupt, "interrupt", description: "at step 'one'", reason: :stopping),
+            message_of(:resume, "resume", description: "from step 'one'")
+          ].each do |message|
+            assert_includes message, job_info
+            refute_includes message, "Inline(", message
+          end
+        end
+      end
+
       describe "#enqueue_retry without an error" do
         let(:event_name) { "enqueue_retry.active_job" }
 
@@ -979,7 +1049,7 @@ class ActiveJobTest < Minitest::Test
 
         describe "#job_info" do
           specify do
-            assert_match(/^ActiveJobTest::MyJob \(Job ID: [a-z\-0-9]+\) to Inline\(my_jobs\)$/, formatter.job_info)
+            assert_match(/\AActiveJobTest::MyJob \(Job ID: [a-z\-0-9]+\)\z/, formatter.job_info)
           end
         end
 

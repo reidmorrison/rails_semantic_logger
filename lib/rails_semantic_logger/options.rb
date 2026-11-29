@@ -52,7 +52,7 @@ module RailsSemanticLogger
   #     Note:
   #       When Semantic Logger fails to log to an appender it logs the error, at :warn and above, to
   #       its internal logger: the default log file, or, when the application declares its own
-  #       appenders, the file of its first file appender, else STDERR.
+  #       appenders, the first file declared with `appenders.add(file_name: ...)`, else STDERR.
   #       Example, send those reports to stdout instead, from an initializer:
   #         SemanticLogger.set_internal_logger(io: $stdout)
   #

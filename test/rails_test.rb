@@ -72,16 +72,18 @@ class RailsTest < Minitest::Test
     end
 
     describe "SemanticLogger.internal_logger" do
-      it "writes Semantic Logger's own problems to the default log file, in its format, at :warn" do
+      it "writes Semantic Logger's own problems to the default log file, at :warn and above" do
         path     = Rails.application.config.paths["log"].first
-        log_file = SemanticLogger.appenders.find { |appender| appender.is_a?(SemanticLogger::Appender::File) }
+        marker   = "internal logger test #{SecureRandom.hex(8)}"
         internal = SemanticLogger.internal_logger
 
-        assert_equal path, log_file.file_name
-        assert_kind_of SemanticLogger::Appender::File, internal
-        assert_equal path, internal.file_name
-        assert_equal log_file.formatter.class, internal.formatter.class
-        assert_equal :warn, internal.level
+        internal.info("#{marker} info")
+        internal.warn("#{marker} warn")
+        lines = File.readlines(path).select { |line| line.include?(marker) }
+
+        assert_equal 1, lines.size
+        assert_includes lines.first, "#{marker} warn"
+        assert_includes lines.first, "SemanticLogger"
       end
     end
 

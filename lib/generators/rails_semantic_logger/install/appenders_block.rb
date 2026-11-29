@@ -87,8 +87,9 @@ module RailsSemanticLogger
       def file_arguments
         # The engine's default log file: absolute, under Rails.root, as config/application.rb sets it, and
         # of the environment that runs, also when another environment's file loads this one, such as a
-        # staging.rb that starts with `require_relative "production"`.
-        arguments = %(file_name: config.paths["log"].first, formatter: #{file_formatter})
+        # staging.rb that starts with `require_relative "production"`. Rails Semantic Logger gives its name
+        # as Semantic Logger reads it (see RailsSemanticLogger.default_log_file_name).
+        arguments = %(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: #{file_formatter})
         arguments += ", filter: #{@options[:filter]}" if @options[:filter]
         arguments
       end

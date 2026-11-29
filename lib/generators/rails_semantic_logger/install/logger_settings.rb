@@ -45,21 +45,25 @@ module RailsSemanticLogger
       APPENDERS        = /config\.rails_semantic_logger\.appenders\b/
       COLORIZE_OFF     = /\A\s*config\.colorize_logging\s*=\s*false\b/
       COLORIZE         = /\A\s*config\.colorize_logging\s*=/
-      # What may set where the log file goes: any use of the application's `paths` (`config.paths`,
-      # `Rails.application.paths`, or `paths`, which the application delegates to its config), such as
-      # `paths["log"] = ...`, `.unshift`, `.add("log")`, or `paths` given to a block or a variable,
-      # except a read of `paths["log"]`, a use of another named path, and a `paths.add` of another one.
-      # The `paths` of anything else, such as `config.assets.paths`, and a `paths:` keyword do not
-      # count. It is matched against the whole file without its comments, so that a call continued on
-      # the next line counts. Erring toward a setting only leaves an environment unchanged, and
-      # reported.
+      # What may set where the log file goes: any use of `paths` (`config.paths`, or `paths`, which the
+      # application delegates to its config, on any receiver), such as `paths["log"] = ...`, `.unshift`,
+      # `.add("log")`, `send(:paths)`, or `paths` given to a block or a variable, except a read of
+      # `paths["log"]`, a use of another named path, a `paths.add` of another one, a `paths:` keyword,
+      # and an `@paths` or `$paths` variable. It is matched against the whole file without its comments
+      # and without the `paths` of a namespace of the config (CONFIG_NAMESPACE_PATHS), so that a call
+      # continued on the next line counts. Erring toward a setting only leaves an environment
+      # unchanged, and reported.
       LOG_PATH = /
-        (?:\b(?:config|configuration|application)\s*&?\.\s*|(?<![\w.:@$]))paths\b(?!:(?!:))
+        (?<![@$])\bpaths\b(?!:(?!:))
         (?!\s*\[\s*["']log["']\s*\]\s*&?\.\s*
           (?:first|last|expanded|existent|existent_directories|to_a|each|glob|paths|children)\b(?!\s*=[^=]))
         (?!\s*\[\s*["'](?!log["'])[^"']*["']\s*\])
         (?!\s*&?\.\s*add\b[ \t]*\(?[ \t]*["'](?!log["']))
       /x
+      # The `paths` of a namespace of the config, such as `config.assets.paths` or
+      # `Rails.configuration.assets.paths`, which are not the application's paths, so cannot set where
+      # the log file goes.
+      CONFIG_NAMESPACE_PATHS = /\bconfig(?:uration)?\s*&?\.\s*(?!paths\b)\w+\s*&?\.\s*paths\b/
       # The start of an environment's settings, `Rails.application.configure do` or
       # `MyApp::Application.configure do`, with the comment that Rails writes first, if any.
       CONFIGURE = /
@@ -157,7 +161,7 @@ module RailsSemanticLogger
       # Whether the file sets where the log file goes, `config.paths["log"]`, which an appenders block
       # above it would read before it is set.
       def sets_log_path?
-        without_comments(@lines.join).match?(LOG_PATH)
+        without_comments(@lines.join).gsub(CONFIG_NAMESPACE_PATHS, "config").match?(LOG_PATH)
       end
 
       # Whether the file turns colorized logging off, which makes the default log file plain text.

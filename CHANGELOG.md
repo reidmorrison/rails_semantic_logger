@@ -10,8 +10,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `rails generate` runs, so that the generator can load the application. In deployed environments the
   block it writes also lists, commented out, text on stdout plus the logs and metrics over OTLP.
 - `rails generate rails_semantic_logger:install` no longer leaves unchanged an environment that adds
-  to another `paths`, such as `config.assets.paths << ...`: only the application's own paths
-  (`config.paths`) can set where the log file goes.
+  to the `paths` of a namespace of its config, such as `config.assets.paths << ...` or
+  `Rails.configuration.assets.paths << ...`, or that has a `paths:` keyword or an `@paths` or
+  `$paths` variable: these no longer count as setting where the log file goes.
 - Add `rails generate rails_semantic_logger:observability`, which adds a local observability stack
   for development: an OpenTelemetry Collector, ClickHouse and Grafana in `compose.observability.yml`,
   with Grafana's ClickHouse data source and the Rails, Jobs and Logs dashboards provisioned. It runs

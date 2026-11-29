@@ -81,9 +81,10 @@ module RailsSemanticLogger
       @definitions.any? || @server.any? || @console.any?
     end
 
-    # Whether an appender declared with #add sets the option, such as :internal_logger.
+    # Whether an appender declared with #add turns the option on, such as :internal_logger: set to
+    # anything but nil or false.
     def declares?(option)
-      @definitions.any? { |args, _block| args.key?(option) }
+      @definitions.any? { |args, _block| args[option] }
     end
 
     private

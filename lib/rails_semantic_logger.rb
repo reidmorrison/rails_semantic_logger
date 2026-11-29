@@ -254,13 +254,15 @@ module RailsSemanticLogger
   # `add_console`), at :warn and above, so that they are still recorded somewhere durable: it is added
   # with `internal_logger:`, from which Semantic Logger builds the internal logger with the file's own
   # options, such as `reopen_period:` and `permissions:`, and a formatter of its own. A file appender
-  # declared as an instance, with `appender:`, does not count. When the application declared
-  # `internal_logger:` on any appender declared with `add`, including `false`, that choice stands and
-  # none is added.
+  # declared as an instance, with `appender:`, does not count, nor does a file declared with
+  # `internal_logger: false`, which leaves the next one to be claimed (nil is the same as none), nor
+  # one declared with `append: false`, which would write over the internal logger's reports. When
+  # the application gave an appender declared with `add` its own `internal_logger:`, that one is the
+  # internal logger's and none is claimed.
   def self.add_appenders(appenders)
     claimed = appenders.declares?(:internal_logger)
     appenders.each do |args, block|
-      if !claimed && args[:file_name]
+      if !claimed && args[:file_name] && args[:internal_logger].nil? && appended?(args)
         args    = args.merge(internal_logger: internal_logger_claim(args[:formatter], block))
         claimed = true
       end
@@ -278,6 +280,13 @@ module RailsSemanticLogger
     true
   end
   private_class_method :internal_logger_claim
+
+  # Whether the declared file is appended to, as it is unless the declaration sets `append:` to false
+  # or nil.
+  def self.appended?(args)
+    !args.key?(:append) || args[:append]
+  end
+  private_class_method :appended?
 
   # Gives the framework that loads as `load_hook`, such as :active_job, the logger, as it loads,
   # unless the application configured one of its own: only while it has Rails' logger.

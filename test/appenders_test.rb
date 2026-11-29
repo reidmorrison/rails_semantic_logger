@@ -456,14 +456,45 @@ class AppendersTest < Minitest::Test
       assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
     end
 
-    it "keeps internal_logger: false on the first declared file" do
+    it "claims the next declared file after one declared with internal_logger: false" do
       appenders = RailsSemanticLogger::Appenders.new
       appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, internal_logger: false)
       appenders.add(file_name: File.join(@dir, "other.log"), formatter: :default)
 
       add_appenders(appenders)
 
-      assert_equal([false, nil], @calls.map { |args| args[:internal_logger] })
+      assert_equal([false, true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    [false, nil].each do |append|
+      it "claims the next declared file after one declared with append: #{append.inspect}" do
+        appenders = RailsSemanticLogger::Appenders.new
+        appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, append: append)
+        appenders.add(file_name: File.join(@dir, "other.log"), formatter: :default)
+
+        add_appenders(appenders)
+
+        assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
+      end
+    end
+
+    it "claims a declared file with internal_logger: nil, the same as none" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, internal_logger: nil)
+
+      add_appenders(appenders)
+
+      assert_equal([true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "claims the internal logger beside an appender declared with internal_logger: nil" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(io: StringIO.new, formatter: :json, internal_logger: nil)
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default)
+
+      add_appenders(appenders)
+
+      assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
     end
 
     it "has Semantic Logger create the directory of a declared log file, once its directives are applied" do

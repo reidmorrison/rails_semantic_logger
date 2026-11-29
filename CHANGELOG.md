@@ -43,14 +43,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   reopen that changes it.
 - Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
   log file at `:warn` and above only: the default one, or the first file declared with
-  `appenders.add(file_name: ...)`, which is added with Semantic Logger v6's `internal_logger:`. They
-  are written with the file's reopen, retry and permission options, in its format when that is a
-  Symbol or Hash, and otherwise in the default format. They were logged at the application's log
-  level, so a log file at `:trace` also had Semantic Logger's own entries, such as `Flushing
-  appender`. To send them elsewhere, give another appender `internal_logger: true`, or the log file
-  `internal_logger: false`, in the appenders block; or call `SemanticLogger.set_internal_logger`,
-  such as `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer. Semantic Logger v6
-  removes `SemanticLogger.internal_logger=`.
+  `appenders.add(file_name: ...)`, but not with `internal_logger: false` nor with `append:` false or
+  nil, which is added with Semantic Logger v6's `internal_logger:`. They are written with the file's
+  reopen, retry and permission options, in its format when that is a Symbol or Hash, and otherwise
+  in the default format. They were logged at the application's log level, so a log file at `:trace`
+  also had Semantic Logger's own entries, such as `Flushing appender`. To send them elsewhere, give
+  another appender `internal_logger: true` in the appenders block, or the log file
+  `internal_logger: false`, which leaves them to the next file declared, or else to `$stderr`; or
+  call `SemanticLogger.set_internal_logger`, such as
+  `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer. Semantic Logger v6 removes
+  `SemanticLogger.internal_logger=`.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,

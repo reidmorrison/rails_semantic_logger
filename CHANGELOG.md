@@ -202,6 +202,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   at `:debug`:
   the bind values are filtered by `config.filter_parameters`, but values written into the SQL
   itself are not. Off by default.
+- Active Record: log a strict loading violation, which Active Record reports instead of raising while
+  `config.active_record.action_on_strict_loading_violation = :log`, at `:warn` rather than `:debug`,
+  with where it happened, whatever `verbose_query_logs` and `call_site_level` are, so that the N+1
+  queries it stands for are seen in production. **Log output change.** It is also counted as
+  `rails.active_record.strict_loading_violations` (`{violation}`), by `rails.active_record.model`
+  and `rails.active_record.association`.
 
 ## [Unreleased]
 

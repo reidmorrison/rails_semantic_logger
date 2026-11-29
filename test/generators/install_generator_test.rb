@@ -650,19 +650,27 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   end
 
   {
-    "assigned"                   => 'config.paths["log"] = "/var/log/shop.log"',
-    "without config"             => 'paths["log"] = "/var/log/shop.log"',
-    "through Rails.application"  => 'Rails.application.config.paths["log"] = "/var/log/shop.log"',
-    "unshifted"                  => 'config.paths["log"].unshift("/var/log/shop.log")',
-    "added"                      => 'config.paths.add "log", with: "/var/log/shop.log"',
-    "added over several lines"   => %(config.paths.add(\n    "log", with: "/var/log/shop.log"\n  )),
-    "added on the next line"     => %(config.paths\n    .add("log", with: "/var/log/shop.log")),
-    "globbed"                    => 'config.paths["log"].glob = "*.log"',
-    "tapped"                     => 'config.paths["log"].tap { |path| path.unshift("/var/log/shop.log") }',
-    "set inside a tap of paths"  => 'config.paths.tap { |paths| paths["log"] = "/var/log/shop.log" }',
-    "set inside a then of paths" => 'config.paths.then { |all| all["log"] = "/var/log/shop.log" }',
-    "set through a variable"     => %(all = config.paths\n  all["log"] = "/var/log/shop.log"),
-    "added through safe nav"     => 'config.paths&.add("log", with: "/var/log/shop.log")'
+    "assigned"                      => 'config.paths["log"] = "/var/log/shop.log"',
+    "without config"                => 'paths["log"] = "/var/log/shop.log"',
+    "through Rails.application"     => 'Rails.application.config.paths["log"] = "/var/log/shop.log"',
+    "unshifted"                     => 'config.paths["log"].unshift("/var/log/shop.log")',
+    "added"                         => 'config.paths.add "log", with: "/var/log/shop.log"',
+    "added over several lines"      => %(config.paths.add(\n    "log", with: "/var/log/shop.log"\n  )),
+    "added on the next line"        => %(config.paths\n    .add("log", with: "/var/log/shop.log")),
+    "globbed"                       => 'config.paths["log"].glob = "*.log"',
+    "tapped"                        => 'config.paths["log"].tap { |path| path.unshift("/var/log/shop.log") }',
+    "set inside a tap of paths"     => 'config.paths.tap { |paths| paths["log"] = "/var/log/shop.log" }',
+    "set inside a then of paths"    => 'config.paths.then { |all| all["log"] = "/var/log/shop.log" }',
+    "set through a variable"        => %(all = config.paths\n  all["log"] = "/var/log/shop.log"),
+    "added through safe nav"        => 'config.paths&.add("log", with: "/var/log/shop.log")',
+    "through the application"       => 'Rails.application.paths["log"] = "/var/log/shop.log"',
+    "config on the line above"      => %(config\n    .paths["log"] = "/var/log/shop.log"),
+    "through the block parameter"   => 'app.paths["log"] = "/var/log/shop.log"',
+    "through the application class" => 'Shop::Application.paths["log"] = "/var/log/shop.log"',
+    "through self"                  => 'self.paths["log"] = "/var/log/shop.log"',
+    "through a variable"            => %(settings = config\n  settings.paths["log"] = "/var/log/shop.log"),
+    "through send"                  => 'config.send(:paths)["log"] = "/var/log/shop.log"',
+    "through its method"            => 'config.method(:paths).call["log"] = "/var/log/shop.log"'
   }.each do |how, setting|
     test "leaves unchanged an environment that sets where the log file goes: #{how}" do
       production = ENVIRONMENT.sub("config.enable_reloading = true", setting)
@@ -676,13 +684,19 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   end
 
   {
-    "a read"                     => 'config.x.log_file = config.paths["log"].first',
-    "a chained read"             => 'config.x.log_dir = File.dirname(config.paths["log"].expanded.first)',
-    "another path added"         => 'config.paths.add "app/services", eager_load: true',
-    "a comment that mentions it" => 'config.log_level = :info # the log file is config.paths["log"]',
-    "a block comment"            => %(config.x.a = 1\n=begin\nconfig.paths["log"] = "/var/log/shop.log"\n=end),
-    "another named path"         => 'config.paths["config/routes"] << "config/admin_routes.rb"',
-    "another read"               => 'config.x.log_dirs = config.paths["log"].existent_directories'
+    "a read"                         => 'config.x.log_file = config.paths["log"].first',
+    "a chained read"                 => 'config.x.log_dir = File.dirname(config.paths["log"].expanded.first)',
+    "another path added"             => 'config.paths.add "app/services", eager_load: true',
+    "a comment that mentions it"     => 'config.log_level = :info # the log file is config.paths["log"]',
+    "a block comment"                => %(config.x.a = 1\n=begin\nconfig.paths["log"] = "/var/log/shop.log"\n=end),
+    "another named path"             => 'config.paths["config/routes"] << "config/admin_routes.rb"',
+    "another read"                   => 'config.x.log_dirs = config.paths["log"].existent_directories',
+    "an asset path appended"         => 'config.assets.paths << Rails.root.join("vendor/fonts")',
+    "an asset path unshifted"        => 'config.assets.paths.unshift(Rails.root.join("vendor/fonts"))',
+    "an asset path on its line"      => %(config.assets\n    .paths << Rails.root.join("vendor/fonts")),
+    "a paths keyword"                => 'config.x.watched = { paths: ["app/services"] }',
+    "a configuration namespace path" => 'Rails.configuration.assets.paths << Rails.root.join("vendor/fonts")',
+    "a paths variable"               => %(@paths = []\n  $paths = [])
   }.each do |what, line|
     test "converts an environment whose file holds #{what} of the log path" do
       write("config/environments/production.rb", ENVIRONMENT.sub("config.enable_reloading = true", line))

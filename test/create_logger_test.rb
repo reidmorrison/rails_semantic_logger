@@ -51,13 +51,11 @@ class CreateLoggerTest < Minitest::Test
     end
 
     it "stops the boot when Semantic Logger refuses the internal logger's configuration" do
-      declared = config { |appenders| appenders.add(file_name: File.join(@dir, "app.log")) }
-      refuse   = ->(**) { raise(ArgumentError, "refused") }
-
-      SemanticLogger.stub(:set_internal_logger, refuse) do
-        assert_raises(ArgumentError) { RailsSemanticLogger.create_logger(declared) }
+      declared = config do |appenders|
+        appenders.add(file_name: File.join(@dir, "app.log"), internal_logger: {formatter: Object.new})
       end
 
+      assert_raises(ArgumentError) { RailsSemanticLogger.create_logger(declared) }
       assert_equal @original_level, SemanticLogger.default_level
     end
 

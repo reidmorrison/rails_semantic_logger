@@ -81,6 +81,11 @@ module RailsSemanticLogger
       @definitions.any? || @server.any? || @console.any?
     end
 
+    # Whether an appender declared with #add sets the option, such as :internal_logger.
+    def declares?(option)
+      @definitions.any? { |args, _block| args.key?(option) }
+    end
+
     private
 
     # Apply the context default stream and formatter, without overriding a

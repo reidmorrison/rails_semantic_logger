@@ -222,9 +222,7 @@ module RailsSemanticLogger
 
       # Semantic Logger reports its own problems, such as an appender that fails to write, to the log
       # file too, at :warn and above.
-      SemanticLogger.set_internal_logger(file_name: file_name, formatter: formatter)
-
-      SemanticLogger.add_appender(file_name: file_name, formatter: formatter)
+      SemanticLogger.add_appender(file_name: file_name, formatter: formatter, internal_logger: true)
     end
 
     SemanticLogger[Rails]
@@ -253,29 +251,33 @@ module RailsSemanticLogger
   # Create each appender declared via `config.rails_semantic_logger.appenders`.
   # Semantic Logger reports its own problems, such as failures writing to the other appenders, to the
   # file of the first appender declared with `add(file_name: ...)` (if any; not `add_server` or
-  # `add_console`), at :warn and above, so that they are still recorded somewhere durable. A file
-  # appender declared as an instance, with `appender:`, does not count, since its options are its own.
-  # The internal logger takes the declared file appender's own options, those that
-  # SemanticLogger.internal_logger_file_options names, such as `reopen_period:` and `permissions:`, so
-  # that it opens, reopens and retries the file as the declared appender does. The others apply only
-  # to the declared appender, such as `level:` or `async:`, and were checked as it was added.
-  # The internal logger takes the declared formatter only when it is a Symbol or Hash, from which
-  # Semantic Logger builds one of its own: a formatter object, Proc, Method or block must not be shared
-  # between two writers, so it gets the default.
+  # `add_console`), at :warn and above, so that they are still recorded somewhere durable: it is added
+  # with `internal_logger:`, from which Semantic Logger builds the internal logger with the file's own
+  # options, such as `reopen_period:` and `permissions:`, and a formatter of its own. A file appender
+  # declared as an instance, with `appender:`, does not count. When the application declared
+  # `internal_logger:` on any appender declared with `add`, including `false`, that choice stands and
+  # none is added.
   def self.add_appenders(appenders)
-    log_file = nil
+    claimed = appenders.declares?(:internal_logger)
     appenders.each do |args, block|
+      if !claimed && args[:file_name]
+        args    = args.merge(internal_logger: internal_logger_claim(args[:formatter], block))
+        claimed = true
+      end
       SemanticLogger.add_appender(**args, &block)
-      log_file ||= args if args[:file_name]
     end
-    return unless log_file
-
-    formatter = log_file[:formatter]
-    SemanticLogger.set_internal_logger(
-      **log_file.slice(:file_name, *SemanticLogger.internal_logger_file_options),
-      formatter: (formatter if formatter.is_a?(Symbol) || formatter.is_a?(Hash))
-    )
   end
+
+  # Returns the `internal_logger:` of the declared log file: `true`, so that the internal logger's
+  # formatter is built from the file's own, a Symbol or Hash. Semantic Logger cannot build one from a
+  # formatter object, Proc, Method or block, which must not be shared between two writers, so the
+  # internal logger then writes in the default format.
+  def self.internal_logger_claim(formatter, block)
+    return {formatter: :default} if block || !(formatter.nil? || formatter.is_a?(Symbol) || formatter.is_a?(Hash))
+
+    true
+  end
+  private_class_method :internal_logger_claim
 
   # Gives the framework that loads as `load_hook`, such as :active_job, the logger, as it loads,
   # unless the application configured one of its own: only while it has Rails' logger.

@@ -1,12 +1,13 @@
 module RailsSemanticLogger
   # Writes the arguments of a job or a mail, as a log entry's payload gives them, as a JSON String,
-  # so that the entry is not left out for the encoding of a String in its arguments, nor for a Float
-  # that JSON cannot represent:
+  # so that the entry is not left out for the encoding of a String or Symbol in its arguments, nor for
+  # a Float that JSON cannot represent:
   #
   # - A String that is not valid UTF-8 is made valid, keeping its text: a binary String whose bytes
   #   are UTF-8 text, such as one read with File.binread, keeps that text, and only the bytes that
   #   are not UTF-8 are replaced, such as those of an attachment. Binary data whose bytes happen to
   #   be valid UTF-8 is therefore logged as that text.
+  # - A Symbol is written as its name, as JSON writes it, made valid as a String is.
   # - A Hash's keys are made safe as its values are. Keys that differ only in bytes that are replaced
   #   become the same key, and the last one's value is logged.
   # - A Float that is not finite, which JSON cannot represent, is written as a String, such as "NaN".
@@ -25,6 +26,8 @@ module RailsSemanticLogger
       case argument
       when String
         utf8(argument)
+      when Symbol
+        utf8(argument.name)
       when Hash
         argument.to_h { |key, value| [loggable(key), loggable(value)] }
       when Array

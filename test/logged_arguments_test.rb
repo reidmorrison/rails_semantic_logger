@@ -30,6 +30,11 @@ class LoggedArgumentsTest < Minitest::Test
       assert_equal ["NaN", {"ratio" => "Infinity"}, 1.5], json(Float::NAN, {"ratio" => Float::INFINITY}, 1.5)
     end
 
+    it "writes a Symbol as its name, made valid as a String is" do
+      assert_equal ["abc", "a\uFFFD", {"k" => "v", "caf\uFFFD" => 1}],
+                   json(:abc, "a\xFF".b.to_sym, {k: :v, "caf\xC3".b.to_sym => 1})
+    end
+
     it "makes the keys and values of a Hash safe, however deeply nested" do
       assert_equal [{"caf�" => ["�"]}], json({"caf\xC3".b => ["\xFF".b]})
     end

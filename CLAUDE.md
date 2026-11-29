@@ -28,6 +28,7 @@ This gem does **not** switch to `StructuredEventSubscriber`: it only exists in 8
 
 - The companion `semantic_logger` gem is usually checked out locally at **`../semantic_logger`** — reference it when you need to understand appender/formatter behavior.
 - The two libraries are kept **in lock step at the major-version level**, so breaking changes in `semantic_logger` are paired with a matching `rails_semantic_logger` major version. Keep this in mind when bumping versions or relying on new `semantic_logger` features.
+- The gemspec enforces this: 5.x releases require `semantic_logger` v5 only (`~> 5.3`), and never allow v6. Support for `semantic_logger` v6 ships only in `rails_semantic_logger` v6, which is developed on the `v6` branch. When a 5.x release needs a newer v5 feature, raise the minor version of the `~>` requirement; never replace it with an open-ended `>=`.
 
 ## Commands
 

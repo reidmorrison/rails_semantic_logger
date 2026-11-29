@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [5.4.0] - 2026-11-29
 
+- Requires Semantic Logger v5, 5.3 or later (`~> 5.3`), and no longer allows v6. The two gems keep
+  their major versions in step: Rails Semantic Logger v6 will support Semantic Logger v6.
 - Add `bin/rails generate rails_semantic_logger:install`, which configures an existing application for
   Rails Semantic Logger and moves it off the deprecated appender options. It removes the logger
   settings that Rails Semantic Logger ignores (`config.logger`, `config.log_formatter`, the

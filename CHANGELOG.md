@@ -175,9 +175,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the query ran, the file, line, and method of the application code that ran it. It carried that
   code's backtrace while `SemanticLogger.backtrace_level` was `:debug` or below, which Semantic
   Logger v6 deprecates and no longer sets by default. With the deprecated level set, the entry gets
-  the backtrace that Semantic Logger captures, which starts in Active Support, and an entry without
-  a call site, such as one outside development while `verbose_query_logs` is off, or for a query that
-  no application code ran, as in a migration, then names Active Support's file and line. Outside development, set
+  the backtrace that Semantic Logger captures, which starts in Active Support. An entry without a
+  call site, such as one outside development while `verbose_query_logs` is off, or for a query that
+  no application code ran, as in a migration, names no file and line, as Semantic Logger v6 leaves
+  them out for `call_site: false`. Outside development, set
   `config.semantic_logger.call_site_level = :debug` to record the call site of each query.
 - `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
   8.1+, `ActionDispatch.verbose_redirect_logs` record each entry's call site, at any level, instead
@@ -199,6 +200,27 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read with
   `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F, and a
   Hash key that is not valid UTF-8 is made valid as its values are.
+- Active Record: log slow queries where `:debug` is not logged, as in production, with
+  `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
+  least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`
+  (`:info` and above), with its call site, whatever `verbose_query_logs` and `call_site_level` are.
+  A query that is not slow looks for its call site only while `verbose_query_logs` is on, or
+  `call_site_level` is `:debug` or below, as in development. Its entry carries the SQL and binds, as
+  at `:debug`:
+  the bind values are filtered by `config.filter_parameters`, but values written into the SQL
+  itself are not. Off by default.
+- Active Record: log a strict loading violation, which Active Record reports instead of raising while
+  `config.active_record.action_on_strict_loading_violation = :log`, at `:warn` rather than `:debug`,
+  with where it happened, whatever `verbose_query_logs` and `call_site_level` are, so that the N+1
+  queries it stands for are seen in production. **Log output change.** It is also counted as
+  `rails.active_record.strict_loading_violations` (`{violation}`), by `rails.active_record.model`
+  and `rails.active_record.association`.
+- Action Controller: record how many queries each action sent to the database, as the histogram
+  `rails.action_controller.process_action.queries` (`{query}`), by `code.function.name`, from the
+  counts that Active Record adds to the action's payload: every query but schema and transaction
+  statements, until the action returns, so not those of a body streamed after it, and without those
+  served from the query cache. A high count for an action points to an N+1 query, across all of its
+  requests.
 
 ## [Unreleased]
 

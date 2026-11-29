@@ -193,6 +193,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   such as an `around_action`, that did not cause it: the query records no call site, and the job
   its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
   an option off to leave its call sites out.
+- Action Mailer: a mail whose arguments include a String that is not valid UTF-8, such as the bytes of
+  an attachment, is logged with those bytes replaced, as Active Job's arguments are. Its entries were
+  left out, with Active Support's "Could not log" error, since JSON could not be generated from it.
 
 ## [Unreleased]
 

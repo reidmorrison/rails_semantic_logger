@@ -239,6 +239,14 @@ class ActionMailerTest < Minitest::Test
             end
           end
 
+          describe "with a String that is not valid UTF-8" do
+            let(:payload) { {mailer: "MyMailer", args: ["\xFF".b, {"name" => "caf\xC3".b}]} }
+
+            it "replaces the bytes that are not UTF-8, rather than raising" do
+              assert_equal ["\uFFFD", {"name" => "caf\uFFFD"}], JSON.parse(formatter.payload[:args])
+            end
+          end
+
           describe "with a GlobalID record" do
             let(:record) do
               Sample.new.tap { |s| s.id = 99 }

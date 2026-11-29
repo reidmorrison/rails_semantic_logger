@@ -113,8 +113,12 @@ module RailsSemanticLogger
           JSON.pretty_generate(event.payload[:args].map { |arg| format(arg) })
         end
 
+        # A String that is not valid UTF-8, such as the bytes of an attachment, is made valid, as Active
+        # Job's subscriber does, since JSON cannot be generated from it.
         def format(arg)
           case arg
+          when String
+            arg.encode("UTF-8", invalid: :replace, undef: :replace)
           when Hash
             arg.transform_values { |value| format(value) }
           when Array

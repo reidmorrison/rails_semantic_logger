@@ -3,6 +3,281 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [6.0.0] - Unreleased
+
+- `rails generate rails_semantic_logger:install`, from 5.4, converts the appender options that v6
+  removed. Setting one of them raises `NoMethodError`, which names the generator, except while
+  `rails generate` runs, so that the generator can load the application. In deployed environments the
+  block it writes also lists, commented out, text on stdout plus the logs and metrics over OTLP.
+- Add `rails generate rails_semantic_logger:observability`, which adds a local observability stack
+  for development: an OpenTelemetry Collector, ClickHouse and Grafana in `compose.observability.yml`,
+  with Grafana's ClickHouse data source and the Rails, Jobs and Logs dashboards provisioned. It runs
+  `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp` appender
+  to the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
+- Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
+  Docker Compose with sample traffic. CI runs it end to end and checks that every dashboard panel
+  returns data.
+- Requires Semantic Logger v6 (`~> 6.0`). The two gems keep their major versions in step. See
+  [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
+  it records a `metric:` at every log level once a metric appender is added, and its metric
+  appenders send a snapshot each interval.
+- A declared appender option that Semantic Logger refuses, such as a misspelled one or one of the
+  wrong type, raises and stops the boot, as does one that the internal logger refuses: a
+  configuration error is fatal. Rails Semantic Logger used to rescue it, raise the log level to
+  `:warn` and write the logs to `$stderr` only, so that the application started with most of its
+  logging lost. A log file that cannot be opened or written still falls back to `$stderr`.
+- The default log file, `config.paths["log"].first`, is given to Semantic Logger with each `%` of
+  `config.root` doubled, through `RailsSemanticLogger.default_log_file_name(config)`, so that an
+  application under a directory such as `my%20app` boots and logs to that file: Semantic Logger
+  reads a `%` in a file name as a format directive. That includes a relative log path that leaves the
+  root, such as `../../shared/log/production.log` in a release directory. A directive that the
+  application set in its log path, such as `config.paths["log"] = "log/app-%p.log"`, still expands. The appenders block that
+  `rails_semantic_logger:install` writes names its log file the same way.
+- The log directories are created by Semantic Logger's file appender, once a file name's directives
+  are applied, rather than by Rails Semantic Logger from the file name as declared: a declared
+  `file_name: "log/%Y/app.log"` gets `log/2026/`, not a directory named `%Y`, and a new one on each
+  reopen that changes it.
+- Semantic Logger's reports of its own problems, such as an appender that fails to write, go to the
+  log file at `:warn` and above only: the default one, or the first file declared with
+  `appenders.add(file_name: ...)`, but not with `internal_logger: false` nor with `append:` false or
+  nil, which is added with Semantic Logger v6's `internal_logger:`. They are written with the file's
+  reopen, retry and permission options, in its format when that is a Symbol or Hash, and otherwise
+  in the default format. They were logged at the application's log level, so a log file at `:trace`
+  also had Semantic Logger's own entries, such as `Flushing appender`. To send them elsewhere, give
+  another appender `internal_logger: true` in the appenders block, or the log file
+  `internal_logger: false`, which leaves them to the next file declared, or else to `$stderr`; or
+  call `SemanticLogger.set_internal_logger`, such as
+  `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer. Semantic Logger v6 removes
+  `SemanticLogger.internal_logger=`.
+- Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
+  `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
+  `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,
+  with the formatter, filter and Amazing Print options on each appender. Without an appenders block
+  the defaults are unchanged: `log/<environment>.log` in color (plain text when
+  `config.colorize_logging` is false), and the screen under `rails server` and `rails console`.
+- The default file appender no longer changes the formatter of the file and IO appenders that the
+  application added before Rails initialized, through `config.semantic_logger.add_appender`. Each
+  keeps the formatter it was given.
+- An application that set `add_file_appender = false` or `console_logger = false` must declare all its
+  appenders in `config.rails_semantic_logger.appenders`, including those it added with
+  `config.semantic_logger.add_appender`: declaring any turns off the default file appender and the
+  default screen appenders, which `console_logger` also controlled under `rails server` and Sidekiq.
+  Deleting the line alone brings back `log/<environment>.log`, or the screen output.
+- The deprecator, `Rails.application.deprecators[:rails_semantic_logger]`, stays registered, so
+  configuration that silences it keeps working.
+- Sidekiq: record its metrics under OpenTelemetry names, with dimensions, whether or not the
+  `Start #perform` and `Completed #perform` entries are logged:
+  - `sidekiq.queue.duration` (was `sidekiq.queue.latency`): how long the job waited in its queue, a
+    histogram in seconds, with `messaging.system.name` (`sidekiq`) and `messaging.destination.name`
+    (the queue). It was the `metric_amount` of the `Start #perform` entry, which Semantic Logger v6
+    would record as a counter. A job with no `enqueued_at` records none.
+  - `messaging.process.duration` (was `sidekiq.job.perform`): how long the job ran, a histogram in
+    seconds, with the same dimensions plus `messaging.operation.name` (`process`),
+    `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raises.
+  - `RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false` and Sidekiq 8's
+    `skip_default_job_logging` turn off only the log entries now. The entries no longer carry a
+    `metric`.
+- `add_server` and `add_console` give the default `:color` formatter only to a stream (`io:`, the
+  default) or a file (`file_name:`). Any other destination keeps its own default formatter: a metric
+  appender, which Semantic Logger v6 refuses a formatter for with an `ArgumentError`, an appender
+  instance, which ignores it, and a logger (`logger:`) or an appender named by a Symbol (such as
+  `appender: :syslog`), which no longer write colored text.
+- Record `http.server.request.duration`, OpenTelemetry's stable metric for HTTP server requests: a
+  histogram in seconds of the whole request, until its body is closed, with `http.request.method`,
+  `url.scheme`, `http.route` (the route template without `(.:format)`, and none when no route served
+  the request), `http.response.status_code`,
+  and `error.type` (the status code of a 5xx, or the class of an exception that escapes). A new
+  middleware, `RailsSemanticLogger::Rack::Metrics`, first in the middleware stack, records it. A
+  hijacked connection, such as a WebSocket, is not recorded. Turn off the Rails and Sidekiq metrics
+  with `config.rails_semantic_logger.metrics = false`.
+- Action Controller: record its metrics apart from its log entries, which no longer carry a
+  `metric`, and rename them under `rails.action_controller`, since no OpenTelemetry convention covers
+  them:
+  - `rails.action_controller.process_action.duration` (was `rails.controller.process_action`), with
+    `code.function.name` (`ArticlesController#index`), `http.response.status_code`, and `error.type`
+    when the action raised. For the whole request, use `http.server.request.duration`.
+  - Counters `rails.action_controller.halted_callbacks` (by `rails.action_controller.filter`),
+    `rails.action_controller.rescued_exceptions` (by `error.type`), `rails.action_controller.redirects`
+    (by `http.response.status_code` and `code.function.name`),
+    `rails.action_controller.unsafe_redirects` (by `rails.action_controller.redirect.kind`, `open` or
+    `path_relative`), and `rails.action_controller.csrf_events` (by
+    `rails.action_controller.csrf.reason`).
+  - Histograms `rails.action_controller.send_file.duration`, `send_data.duration`, and
+    `fragment_cache.duration` (by `rails.cache.operation.name`).
+- Action View: record `rails.action_view.render.duration` (was `rails.view.render.template`,
+  `partial`, `layout`, and `collection`), a histogram in seconds by `rails.action_view.render.kind`
+  and `rails.action_view.template`, the template's path from `app/views`. Every render is recorded,
+  whether or not its `Rendered` entry is logged, and the entries no longer carry a `metric`. A gem's
+  or an engine's template is named by its path from its own `app/views`.
+- Action View: attaching the log subscriber no longer detaches every listener to the
+  `render_template` and `render_layout` events, such as an APM gem's, the application's own, and on
+  Rails 8.1+ Rails' structured event subscriber: only the listeners that log "Rendering".
+- Active Record: record `db.client.operation.duration`, OpenTelemetry's stable database client
+  metric, a histogram in seconds of each query sent to the database, with `db.system.name`
+  (`postgresql`, `mysql`, `sqlite`, ...), `db.namespace`, `db.operation.name` (the statement's leading
+  keyword, for a single statement), and `error.type`. Queries served from the query cache, and
+  `SCHEMA` and `EXPLAIN` queries, are left out. Active Record had no metric before.
+- Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was
+  `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
+  `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and
+  `messaging.active_job.job.class`:
+  - `messaging.client.sent.messages`, a counter of the jobs enqueued, and
+    `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`
+    (`enqueue`, `enqueue_at`, `enqueue_all`), the adapter, and `error.type` (for `enqueue_all`,
+    `failed` when no job was enqueued and `partial` when only some were). When an adapter such as
+    Sidekiq's enqueued only some jobs without saying which, they are counted by their queue and
+    class if all share them, else by `messaging.system.name` alone.
+  - `messaging.process.duration`, how long the job ran, with `error.type` when it raised (`aborted`
+    when a callback halted it).
+  - `active_job.queue.duration`, how long a job taken from its queue waited, from when it was due
+    until it started.
+  - Counters `active_job.retries`, `active_job.exhausted_retries`, `active_job.discards` (by
+    `error.type`), `active_job.interrupts` and `active_job.resumes`, and the histogram
+    `active_job.step.duration` (by `active_job.step.name`, `active_job.step.interrupted`, and
+    `error.type`).
+  A job that Active Job runs on Sidekiq is recorded under both systems, `active_job` and `sidekiq`.
+- Action Mailer: record `rails.action_mailer.delivery.duration` (was `rails.mailer.deliver`), by
+  `rails.action_mailer.mailer` and `error.type`, and `rails.action_mailer.process.duration`, how long
+  building a mail took, by `code.function.name` (`UserMailer#welcome`) and `error.type`, both
+  histograms in seconds, whatever is logged. A delivery skipped by `perform_deliveries = false` is
+  not recorded. The log entries no longer carry a `metric`.
+- Record `rails.cache.operation.duration`, a histogram in seconds of each operation on an
+  `ActiveSupport::Cache` store, by `rails.cache.operation.name` (`read`, `write`, `fetch_hit`,
+  `generate`, `delete`, `exist`, ...), `rails.cache.store`, and `rails.cache.hit` for a read. The
+  cache had no metric before.
+- Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a histogram in
+  seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
+  `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer
+  carry a `metric`.
+- The Rails metrics declare their dimension keys with `SemanticLogger.safe_dimension_keys`, so that
+  an application whose `config.filter_parameters` holds `:name` or `:type`, which match keys by
+  substring, no longer redacts `messaging.destination.name` or `error.type`, merging every series of
+  a metric into one.
+- Each counter has a unit: `{redirect}`, `{callback}`, `{exception}`, `{event}`, `{message}`, `{retry}`,
+  `{job}`, `{interrupt}`, and `{resume}`.
+- Without a metric appender the Rails metrics do no work, not even building their dimensions: each
+  recorder asks `collecting_metrics?` first. The metric subscribers are then also silenced (they
+  answer `silenced?`), so that Active Support builds no event for them, and skips an event whose
+  other listeners are all silenced too, such as a cache read.
+- The log subscribers of Active Record, Action View, Action Mailer, Active Job, and Solid Queue are
+  silenced below the level they log each event at, as Rails' own are, so that Active Support builds
+  no event object for them below the log level, as it did for every SQL query and render. Each
+  is silenced only when it would log nothing: a job that fails is still logged at `:error` when the
+  log level is above `:info`, where Rails' own subscriber drops it. Action Controller's is not
+  silenced, as it logs through each controller's own logger.
+- Each component's metrics are recorded through its own logger, whose name Semantic Logger 6.0
+  sends as the metrics' meter (the OTLP instrumentation scope): `Rack`, `ActionController::Base`,
+  `ActionView::Base`, `ActiveRecord::Base`, `ActiveJob::Base`, `ActionMailer::Base`,
+  `ActiveSupport::Cache::Store`, `SolidQueue` and `Sidekiq`. Controllers and jobs share their
+  component's meter, and their class is a dimension.
+- Each component's metrics are recorded through the component's own logger, the instance that its
+  log entries use, such as `ActiveRecord::Base.logger` and `Sidekiq.logger`, rather than another
+  logger of the same name.
+- Action Controller and Active Job get a logger of their own, `ActionController::Base` and
+  `ActiveJob::Base`, in place of `Rails.logger`, unless the application configured one with
+  `config.action_controller.logger` or `config.active_job.logger`. Active Job's entries, and those of
+  a controller without a logger of its own, such as an `ActionController::Metal` one, are named after
+  it rather than `Rails`, and `Rails.logger.level` no longer applies to them: set their own logger's
+  level. A controller under `ActionController::Base` already logged through its own logger.
+- The cache store gets the logger `ActiveSupport::Cache::Store`, a `SemanticLogger::DebugAsTraceLogger`.
+  Rails logs each cache operation through it, such as `Cache read: <key>`, which it logs at `:trace`
+  rather than `:debug`, so that these lines appear only at `:trace`. The errors that a cache store
+  swallows, such as a Redis or Memcached one, are now logged at `:error`.
+- With `replace_solid_queue_logger = false`, no Solid Queue metrics are recorded, as no Sidekiq ones
+  are with `replace_sidekiq_logger = false`: they are recorded through its logger.
+- Action View: the `Rendering` entry of a template rendered within a layout includes the layout,
+  as `within`, as Rails' own `Rendering ... within ...` line does. It was always left out.
+- Action View: the `Rendering` entries are logged at the rendered level, as the `Rendered` entries
+  are, so that `config.rails_semantic_logger.rendered = true` shows both at `:info`. They were always
+  logged at `:debug`, as Rails logs its own.
+- Solid Queue: its log subscriber logs through `SolidQueue.logger`, so that a level set on it
+  applies to the subscriber's entries too. It logged through a logger of its own of the same name.
+- Development still records the call site of every entry, now that Semantic Logger v6 records the
+  call sites of the entries at `:error` and above by default: `SemanticLogger.call_site_level` is set
+  to `:trace` before the application's configuration is read, rather than only while it was `nil`,
+  so it replaces a level set before then, such as by a gem or above the application's class in
+  `config/application.rb`. Set another level, or `nil`, in `config/application.rb`,
+  `config/environments/development.rb`, or an initializer. Other environments keep Semantic Logger's
+  `:error`. The Rails console still records them at its log level, whatever was set.
+- Active Record: a query's entry no longer carries a backtrace of its own: its call site says where
+  the query ran, the file, line, and method of the application code that ran it. It carried that
+  code's backtrace while `SemanticLogger.backtrace_level` was `:debug` or below, which Semantic
+  Logger v6 deprecates and no longer sets by default. With the deprecated level set, the entry gets
+  the backtrace that Semantic Logger captures, which starts in Active Support. An entry without a
+  call site, such as one outside development while `verbose_query_logs` is off, or for a query that
+  no application code ran, as in a migration, names no file and line, as Semantic Logger v6 leaves
+  them out for `call_site: false`. Outside development, set
+  `config.semantic_logger.call_site_level = :debug` to record the call site of each query.
+- `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
+  8.1+, `ActionDispatch.verbose_redirect_logs` record each entry's call site, at any level, instead
+  of adding `source` to its payload, now that Semantic Logger v6 records a call site that a log call
+  supplies whatever `call_site_level` is. **Log output change:** the text formatters write the call
+  site after the thread, such as `[1234:puma 1 user.rb:12 User.recent]`, the `:json` formatter as
+  `file`, `line`, and `method`, and the OpenTelemetry formatter as `code.file.path`,
+  `code.line.number`, and `code.function.name`, where the payload had
+  `source: "app/models/user.rb:12:in 'User.recent'"`. The `file` is the full path, as for every call
+  site, where `source` was relative to `Rails.root`. A query or job with no application code
+  behind it before Rails took over, as when Rails renders an action's template once the action has
+  returned, or performs a job from its queue, no longer names the application code further out,
+  such as an `around_action`, that did not cause it: the query records no call site, and the job
+  its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
+  an option off to leave its call sites out.
+- Action Mailer: a mail whose arguments include a String that is not valid UTF-8, such as the bytes of
+  an attachment, is logged with those bytes replaced. Its entries were left out, with Active Support's
+  "Could not log" error, since JSON could not be generated from it. For both a mail's `args` and a
+  job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read with
+  `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F, and a
+  Hash key that is not valid UTF-8 is made valid as its values are.
+- Active Job and Action Mailer: a Symbol in a job's or a mail's arguments whose name is not valid
+  UTF-8, as an argument or a Hash key, is logged with those bytes replaced. Its entries were left out,
+  with Active Support's "Could not log" error.
+- Active Job: messages name the queue as Rails' do: "Performing", "Performed" and "Error performing"
+  a job `from` its queue, such as `from Async(reports)`, rather than `to` it, and "Retrying",
+  "Stopped retrying", "Discarded", "Interrupted", "Resuming" and the Continuation step messages
+  name no queue.
+- Action Controller: the fragment cache entries log the expanded key, as Rails' log does, such as
+  `Read fragment views/pages/home:5f66.../home-orders`, rather than the key's Array.
+- Action Controller: the `Completed` payload no longer includes the action's `exception_object`,
+  which a text log printed as the exception's `inspect`. As in Rails' log, the exception is logged on
+  its own entry when `ActionDispatch::DebugExceptions` renders it: not when it raises it again
+  (`show_exceptions` is `:none`, or `:rescuable` for an exception that is not), nor for a rescued
+  response with `config.action_dispatch.log_rescued_responses = false`.
+- Active Job: the `arguments` payload is JSON on one line, such as `[7]`, so that a text log entry
+  stays on one line. It was pretty-printed across several lines. Action Mailer's `args` likewise.
+- Active Job: the `scheduled_at` payload is to the nanosecond, as Active Job serializes it, so that a
+  text log no longer prints the fraction of a scheduled time as a Rational, such as
+  `2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC`.
+- Action Mailer: the payload leaves out the fields that the event lacks, rather than logging them as
+  `nil`, such as `subject` and `to` on the `processed outbound mail` entry.
+- An exception's backtrace with no application frames, such as that of
+  `ActionController::InvalidAuthenticityToken`, is logged with the framework's frames shortened by
+  the application's backtrace cleaner, as in Rails' log, such as `actionpack (8.1.4) lib/...`, rather
+  than with the absolute path of every gem. `SemanticLogger.backtrace_cleaner` is now a
+  `RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`, and has only
+  `#clean(backtrace)`: add silencers and filters to `Rails.backtrace_cleaner`, as
+  `config/initializers/backtrace_silencers.rb` does, rather than to `SemanticLogger.backtrace_cleaner`.
+- Active Record: log slow queries where `:debug` is not logged, as in production, with
+  `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
+  least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`
+  (`:info` and above), with its call site, whatever `verbose_query_logs` and `call_site_level` are.
+  A query that is not slow looks for its call site only while `verbose_query_logs` is on, or
+  `call_site_level` is `:debug` or below, as in development. Its entry carries the SQL and binds, as
+  at `:debug`:
+  the bind values are filtered by `config.filter_parameters`, but values written into the SQL
+  itself are not. Off by default.
+- Active Record: log a strict loading violation, which Active Record reports instead of raising while
+  `config.active_record.action_on_strict_loading_violation = :log`, at `:warn` rather than `:debug`,
+  with where it happened, whatever `verbose_query_logs` and `call_site_level` are, so that the N+1
+  queries it stands for are seen in production. **Log output change.** It is also counted as
+  `rails.active_record.strict_loading_violations` (`{violation}`), by `rails.active_record.model`
+  and `rails.active_record.association`.
+- Action Controller: record how many queries each action sent to the database, as the histogram
+  `rails.action_controller.process_action.queries` (`{query}`), by `code.function.name`, from the
+  counts that Active Record adds to the action's payload: every query but schema and transaction
+  statements, until the action returns, so not those of a body streamed after it, and without those
+  served from the query cache. A high count for an action points to an N+1 query, across all of its
+  requests.
+
 ## [5.4.0] - 2026-11-29
 
 - Requires Semantic Logger v5, 5.3 or later (`~> 5.3`), and no longer allows v6. The two gems keep

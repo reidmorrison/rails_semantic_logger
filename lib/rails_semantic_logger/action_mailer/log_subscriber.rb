@@ -13,6 +13,8 @@ require "action_mailer"
 module RailsSemanticLogger
   module ActionMailer
     class LogSubscriber < ::ActiveSupport::LogSubscriber
+      include RailsSemanticLogger::SilencedBelowLevel
+
       # The application's, to find the application code that sent the mail.
       class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
 
@@ -67,6 +69,9 @@ module RailsSemanticLogger
           @log_duration = log_duration
         end
 
+        # The fields that the event has: the process event names only the mailer, its action and its
+        # arguments, and the deliver event neither the action nor the arguments, so a field that the
+        # event lacks is left out, rather than logged as nil.
         def payload
           p = event.payload
           {}.tap do |h|
@@ -83,10 +88,10 @@ module RailsSemanticLogger
             h[:date]               = date
             # Rails dumps the full encoded message at debug level via `debug { event.payload[:mail] }`.
             # The `deliver` event is debug-gated, so include it here whenever it is present.
-            h[:mail]               = p[:mail] if p[:mail]
+            h[:mail]               = p[:mail]
             h[:duration]           = event.duration.round(2) if log_duration?
             h[:args]               = formatted_args
-          end
+          end.compact
         end
 
         def date
@@ -108,24 +113,7 @@ module RailsSemanticLogger
         def formatted_args
           return unless event.payload[:args].present?
 
-          JSON.pretty_generate(event.payload[:args].map { |arg| format(arg) })
-        end
-
-        def format(arg)
-          case arg
-          when Hash
-            arg.transform_values { |value| format(value) }
-          when Array
-            arg.map { |value| format(value) }
-          when GlobalID::Identification
-            begin
-              arg.to_global_id
-            rescue StandardError
-              arg
-            end
-          else
-            arg
-          end
+          RailsSemanticLogger::LoggedArguments.json(event.payload[:args])
         end
 
         def log_duration?
@@ -136,9 +124,6 @@ module RailsSemanticLogger
       def log_with_formatter(level: :info, **kw_args)
         fmt = EventFormatter.new(**kw_args)
         msg = yield fmt
-        # Emit a metric for every info/warn/error entry, named after the notification
-        # (e.g. "deliver.action_mailer" -> "rails.mailer.deliver"). Debug entries (process) are excluded.
-        msg[:metric] ||= "rails.mailer.#{kw_args[:event].name.split('.').first}" unless level == :debug
         logger.public_send(level, **msg, payload: fmt.payload, call_site: call_site(kw_args[:event], level))
       end
 
@@ -161,6 +146,12 @@ module RailsSemanticLogger
 
       def logger
         ::ActionMailer::Base.logger
+      end
+
+      # Both of its events, a delivery and a mailer action, are logged only while the logger logs at
+      # :debug, as Rails does.
+      def log_level_of(_name)
+        :debug
       end
     end
   end

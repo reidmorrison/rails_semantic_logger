@@ -40,6 +40,10 @@ class ActiveRecordTest < Minitest::Test
         assert_instance_of Integer, messages[0].payload[:allocations]
       end
 
+      it "records no backtrace by default" do
+        assert_nil semantic_logger_events { Sample.first }.first.backtrace
+      end
+
       it "sql with query cache" do
         messages = semantic_logger_events do
           Sample.cache { 2.times { Sample.where(name: "foo").first } }
@@ -347,7 +351,7 @@ class ActiveRecordTest < Minitest::Test
 
         assert_semantic_logger_event(
           messages[0],
-          level:            :debug,
+          level:            :warn,
           name:             "ActiveRecord::Base",
           payload_includes: {owner: "Article", association: :comments, class: "Comment"}
         )
@@ -373,6 +377,56 @@ class ActiveRecordTest < Minitest::Test
         assert_equal :commentable, messages[0].payload[:association]
         refute messages[0].payload.key?(:class)
       end
+
+      let(:polymorphic) do
+        Struct.new(:name) do
+          def polymorphic?
+            true
+          end
+
+          def strict_loading_violation_message(owner)
+            "`#{owner}` is marked for strict_loading."
+          end
+        end.new(:commentable)
+      end
+
+      it "records where the violation happened whatever call_site_level and verbose_query_logs are" do
+        subscriber      = RailsSemanticLogger::ActiveRecord::LogSubscriber
+        cleaner         = subscriber.backtrace_cleaner
+        call_site_level = SemanticLogger.call_site_level
+        verbose         = ActiveRecord.verbose_query_logs
+        subscriber.backtrace_cleaner = ActiveSupport::BacktraceCleaner.new.tap do |c|
+          c.remove_filters!
+          c.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
+        end
+        SemanticLogger.call_site_level  = nil
+        ActiveRecord.verbose_query_logs = false
+        line                            = __LINE__ + 2
+        messages                        = semantic_logger_events do
+          ActiveSupport::Notifications.instrument("strict_loading_violation.active_record",
+                                                  owner: owner, reflection: polymorphic)
+        end
+
+        assert_equal [__FILE__, line], [messages[0].call_site&.path, messages[0].call_site&.line]
+      ensure
+        subscriber.backtrace_cleaner    = cleaner
+        SemanticLogger.call_site_level  = call_site_level
+        ActiveRecord.verbose_query_logs = verbose
+      end
+
+      it "listens for violations while the logger logs :warn" do
+        subscriber = RailsSemanticLogger::ActiveRecord::LogSubscriber.new
+        level      = ActiveRecord::Base.logger.level
+
+        ActiveRecord::Base.logger.level = :warn
+
+        refute subscriber.silenced?("strict_loading_violation.active_record")
+        ActiveRecord::Base.logger.level = :error
+
+        assert subscriber.silenced?("strict_loading_violation.active_record")
+      ensure
+        ActiveRecord::Base.logger.level = level
+      end
     end
 
     describe ".backtrace_cleaner" do
@@ -381,10 +435,10 @@ class ActiveRecordTest < Minitest::Test
       end
     end
 
-    describe "verbose_query_logs" do
-      # The application's cleaner has no silencers in these tests (see test_helper.rb), and none at all
-      # when BACKTRACE is set. This one keeps only this file's frames, so that the source is the line in
-      # this file that ran the query.
+    describe "slow queries" do
+      let(:subscriber) { RailsSemanticLogger::ActiveRecord::LogSubscriber }
+      # Keeps only this file's frames, so that the call site is the line in this file that ran the
+      # query.
       let(:cleaner) do
         ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
           cleaner.remove_filters!
@@ -392,29 +446,159 @@ class ActiveRecordTest < Minitest::Test
         end
       end
 
+      # Call sites are off at :debug and verbose_query_logs is off, as they are in production, so that
+      # only a slow query records where it ran.
+      before do
+        @backtrace_cleaner      = subscriber.backtrace_cleaner
+        @call_site_level        = SemanticLogger.call_site_level
+        @verbose_query_logs     = ActiveRecord.verbose_query_logs
+        @logger_level           = ActiveRecord::Base.logger.level
+        subscriber.backtrace_cleaner    = cleaner
+        SemanticLogger.call_site_level  = :error
+        ActiveRecord.verbose_query_logs = false
+      end
+
+      after do
+        subscriber.slow_query_duration  = nil
+        subscriber.slow_query_log_level = nil
+        subscriber.backtrace_cleaner    = @backtrace_cleaner
+        SemanticLogger.call_site_level  = @call_site_level
+        ActiveRecord.verbose_query_logs = @verbose_query_logs
+        ActiveRecord::Base.logger.level = @logger_level
+      end
+
+      it "logs a query that takes at least slow_query_duration at :warn, with where it ran" do
+        subscriber.slow_query_duration = 0
+        line                           = __LINE__ + 1
+        messages                       = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :warn, messages[0].level
+        assert_equal "Sample Load", messages[0].message
+        assert_equal [__FILE__, line], [messages[0].call_site&.path, messages[0].call_site&.line]
+      end
+
+      it "logs a slow query while the logger does not log :debug, as in production" do
+        subscriber.slow_query_duration  = 0
+        ActiveRecord::Base.logger.level = :info
+        messages                        = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :warn, messages[0].level
+      end
+
+      it "logs a query that is not slow at :debug, without where it ran" do
+        subscriber.slow_query_duration = 1_000_000
+        messages                       = semantic_logger_events { Sample.first }
+
+        assert_equal 1, messages.count, messages
+        assert_equal :debug, messages[0].level
+        assert_nil messages[0].call_site
+      end
+
+      it "logs no query that is not slow while the logger does not log :debug" do
+        subscriber.slow_query_duration  = 1_000_000
+        ActiveRecord::Base.logger.level = :info
+
+        assert_empty(semantic_logger_events { Sample.first })
+      end
+
+      it "logs a slow query at slow_query_log_level" do
+        subscriber.slow_query_duration  = 0
+        subscriber.slow_query_log_level = :info
+        messages                        = semantic_logger_events { Sample.first }
+
+        assert_equal :info, messages[0].level
+      end
+
+      it "listens for queries below :debug only while slow_query_duration is set" do
+        ActiveRecord::Base.logger.level = :info
+
+        assert subscriber.new.silenced?("sql.active_record")
+        subscriber.slow_query_duration = 500
+
+        refute subscriber.new.silenced?("sql.active_record")
+      end
+
+      it "takes an ActiveSupport::Duration in milliseconds" do
+        subscriber.slow_query_duration = 0.5.seconds
+
+        assert_in_delta 500.0, subscriber.slow_query_duration
+      end
+
+      it "refuses a duration that is not a number of milliseconds" do
+        [-1, "500", Float::INFINITY].each do |duration|
+          assert_raises(ArgumentError, duration.inspect) { subscriber.slow_query_duration = duration }
+        end
+      end
+
+      it "refuses a level at or below :debug, or one that Semantic Logger does not know" do
+        %i[debug trace bogus].each do |level|
+          error = assert_raises(ArgumentError, level.inspect) { subscriber.slow_query_log_level = level }
+
+          assert_includes error.message, "slow_query_log_level must be one of", level.inspect
+        end
+      end
+
+      it "takes a level as Semantic Logger accepts one" do
+        subscriber.slow_query_log_level = "error"
+
+        assert_equal :error, subscriber.slow_query_log_level
+      end
+
+      it "goes back to its default level, :warn, for nil" do
+        subscriber.slow_query_log_level = :error
+        subscriber.slow_query_log_level = nil
+
+        assert_equal :warn, subscriber.slow_query_log_level
+      end
+    end
+
+    describe "verbose_query_logs" do
+      # The application's cleaner has no silencers in these tests (see test_helper.rb), and none at all
+      # when BACKTRACE is set. This one keeps only this file's frames, so that the call site is the line
+      # in this file that ran the query.
+      let(:cleaner) do
+        ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
+          cleaner.remove_filters!
+          cleaner.add_silencer { |line| !line.start_with?("#{__FILE__}:") }
+        end
+      end
+
+      # The call site's path and line.
+      def call_site_of(message)
+        [message.call_site&.path, message.call_site&.line]
+      end
+
+      # Call sites are off at :debug, as they are outside development, so that only
+      # verbose_query_logs records them.
       before do
         @verbose_query_logs = ActiveRecord.verbose_query_logs
         @backtrace_cleaner  = RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner
+        @call_site_level    = SemanticLogger.call_site_level
         RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner = cleaner
-        ActiveRecord.verbose_query_logs = true
+        ActiveRecord.verbose_query_logs                                    = true
+        SemanticLogger.call_site_level                                     = :error
       end
 
       after do
         ActiveRecord.verbose_query_logs                                    = @verbose_query_logs
         RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner = @backtrace_cleaner
+        SemanticLogger.call_site_level                                     = @call_site_level
       end
 
-      it "logs the code that ran the query as its source" do
+      it "records the code that ran the query as its call site, rather than a source in its payload" do
         line     = __LINE__ + 2
         messages = semantic_logger_events do
           Sample.first
         end
 
         assert_equal 1, messages.count, messages
-        assert_match(/\A#{Regexp.escape(__FILE__)}:#{line}:in /, messages[0].payload[:source])
+        assert_equal [__FILE__, line], call_site_of(messages[0])
+        refute messages[0].payload.key?(:source), messages[0].payload
       end
 
-      it "logs the code that triggered a strict loading violation as its source" do
+      it "records the code that triggered a strict loading violation as its call site" do
         reflection = Struct.new(:name) do
           def polymorphic?
             true
@@ -436,10 +620,11 @@ class ActiveRecordTest < Minitest::Test
         end
 
         assert_equal 1, messages.count, messages
-        assert_match(/\A#{Regexp.escape(__FILE__)}:#{line}:in /, messages[0].payload[:source])
+        assert_equal [__FILE__, line], call_site_of(messages[0])
+        refute messages[0].payload.key?(:source), messages[0].payload
       end
 
-      it "logs no source when it is off" do
+      it "records no call site when it is off" do
         ActiveRecord.verbose_query_logs = false
 
         messages = semantic_logger_events do
@@ -447,10 +632,10 @@ class ActiveRecordTest < Minitest::Test
         end
 
         assert_equal 1, messages.count, messages
-        refute messages[0].payload.key?(:source), messages[0].payload
+        assert_nil messages[0].call_site
       end
 
-      it "logs no source when the cleaner keeps no frame" do
+      it "records no call site when the cleaner keeps no frame" do
         cleaner.add_silencer { true }
 
         messages = semantic_logger_events do
@@ -458,40 +643,20 @@ class ActiveRecordTest < Minitest::Test
         end
 
         assert_equal 1, messages.count, messages
-        refute messages[0].payload.key?(:source), messages[0].payload
+        assert_nil messages[0].call_site
       end
 
-      describe "with Rails' backtrace cleaner" do
-        before { RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner = Rails::BacktraceCleaner.new }
+      it "records the application file under Rails.root with Rails' backtrace cleaner" do
+        skip "Rails does not clean backtraces when BACKTRACE is set" if ENV["BACKTRACE"]
 
-        # Runs a query as if from application code under Rails.root.
-        def query_from_app
-          semantic_logger_events do
-            eval("Sample.first", binding, "#{Rails.root}/app/models/probe.rb", 7) # rubocop:disable Style/EvalWithLocation
-          end
+        RailsSemanticLogger::ActiveRecord::LogSubscriber.backtrace_cleaner = Rails::BacktraceCleaner.new
+        path     = "#{Rails.root}/app/models/probe.rb"
+        messages = semantic_logger_events do
+          eval("Sample.first", binding, path, 7) # rubocop:disable Style/EvalWithLocation
         end
 
-        it "logs the source relative to Rails.root" do
-          skip "Rails does not clean backtraces when BACKTRACE is set" if ENV["BACKTRACE"]
-
-          messages = query_from_app
-
-          assert_equal 1, messages.count, messages
-          assert_match(%r{\Aapp/models/probe\.rb:7:in }, messages[0].payload[:source])
-        end
-
-        # Rails 8.0+'s cleaner then returns the frame's location unchanged.
-        it "logs the source as a String when BACKTRACE is set" do
-          backtrace        = ENV.fetch("BACKTRACE", nil)
-          ENV["BACKTRACE"] = "1"
-
-          messages = query_from_app
-
-          assert_equal 1, messages.count, messages
-          assert_kind_of String, messages[0].payload[:source]
-        ensure
-          ENV["BACKTRACE"] = backtrace
-        end
+        assert_equal 1, messages.count, messages
+        assert_equal [path, 7], call_site_of(messages[0])
       end
     end
   end

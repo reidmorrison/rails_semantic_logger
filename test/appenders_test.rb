@@ -1,21 +1,6 @@
 require_relative "test_helper"
 
 class AppendersTest < Minitest::Test
-  # Run the block while capturing any deprecation warnings emitted by the gem's
-  # deprecator. The deprecated option setters record their warnings rather than
-  # emitting them (see Options#flush_deprecations!), so the supplied options are
-  # flushed afterwards, standing in for the engine initializer that does so at boot.
-  def self.capture_deprecations(options = nil)
-    collected = []
-    original  = RailsSemanticLogger.deprecator.behavior
-    RailsSemanticLogger.deprecator.behavior = ->(message, *) { collected << message }
-    yield
-    options&.flush_deprecations!
-    collected
-  ensure
-    RailsSemanticLogger.deprecator.behavior = original
-  end
-
   describe RailsSemanticLogger::Appenders do
     let(:appenders) { RailsSemanticLogger::Appenders.new }
 
@@ -76,6 +61,22 @@ class AppendersTest < Minitest::Test
         appenders.add_server(io: $stderr, formatter: :json, level: :warn)
 
         assert_equal({formatter: :json, io: $stderr, level: :warn}, appenders.server.first[0])
+      end
+
+      it "gives a metric appender, an appender instance, or a logger no formatter" do
+        appender = SemanticLogger::Appender::IO.new($stdout)
+        logger   = Logger.new($stdout)
+        appenders.add_server(metric: :otlp)
+        appenders.add_server(appender: appender)
+        appenders.add_server(logger: logger)
+
+        assert_equal([{metric: :otlp}, {appender: appender}, {logger: logger}], appenders.server.map(&:first))
+      end
+
+      it "gives a file the :color formatter by default" do
+        appenders.add_server(file_name: "log/server.log")
+
+        assert_equal({formatter: :color, file_name: "log/server.log"}, appenders.server.first[0])
       end
 
       it "is chainable and accumulates" do
@@ -144,87 +145,32 @@ class AppendersTest < Minitest::Test
       end
     end
 
-    describe "deprecated options" do
-      it "warns when assigning format but still sets it" do
-        messages = AppendersTest.capture_deprecations(options) { options.format = :json }
-
-        assert_match(/format/, messages.first)
-        assert_equal :json, options.format
-      end
-
-      it "warns when assigning ap_options but still sets it" do
-        messages = AppendersTest.capture_deprecations(options) { options.ap_options = {multiline: true} }
-
-        assert_match(/ap_options/, messages.first)
-        assert_equal({multiline: true}, options.ap_options)
-      end
-
-      it "warns when assigning filter but still sets it" do
-        filter   = /MyClass/
-        messages = AppendersTest.capture_deprecations(options) { options.filter = filter }
-
-        assert_match(/filter/, messages.first)
-        assert_same filter, options.filter
-      end
-
-      it "warns when assigning console_logger but still sets it" do
-        messages = AppendersTest.capture_deprecations(options) { options.console_logger = false }
-
-        assert_match(/console_logger/, messages.first)
-        refute options.console_logger
-      end
-
-      it "warns when assigning add_file_appender but still sets it" do
-        messages = AppendersTest.capture_deprecations(options) { options.add_file_appender = false }
-
-        assert_match(/add_file_appender/, messages.first)
-        refute options.add_file_appender
-      end
-
-      it "records the warning instead of emitting it until it is flushed" do
-        messages = AppendersTest.capture_deprecations { options.format = :json }
-
-        assert_empty messages
-      end
-
-      it "attributes the warning to the code that set the option, not to the setter" do
-        messages = AppendersTest.capture_deprecations(options) { options.format = :json }
-
-        assert_match(/appenders_test\.rb/, messages.first)
-        refute_match(/options\.rb/, messages.first)
-      end
-
-      it "reports each option once however often it is set" do
-        messages = AppendersTest.capture_deprecations(options) do
-          options.format     = :json
-          options.format     = :color
-          options.ap_options = {multiline: true}
+    describe "the default file appender" do
+      it "writes log/<environment>.log in color, with single-line Amazing Print" do
+        appender = SemanticLogger.appenders.find do |app|
+          app.is_a?(SemanticLogger::Appender::File) && app.file_name.to_s.end_with?("log/test.log")
         end
 
-        assert_equal 1, messages.grep(/\.format=/).size
-        assert_equal 1, messages.grep(/\.ap_options=/).size
+        assert appender, "no default file appender"
+        assert_kind_of SemanticLogger::Formatters::Color, appender.formatter
+        assert_equal({multiline: false}, appender.formatter.instance_variable_get(:@ai_options))
       end
+    end
 
-      it "emits nothing on a second flush" do
-        AppendersTest.capture_deprecations(options) { options.format = :json }
-        messages = AppendersTest.capture_deprecations { options.flush_deprecations! }
+    describe "the appender options removed in v6" do
+      %i[format ap_options filter console_logger add_file_appender].each do |option|
+        it "no longer accepts #{option}, naming the generator that replaces it" do
+          error = assert_raises(NoMethodError) { options.public_send(:"#{option}=", nil) }
 
-        assert_empty messages
-      end
-
-      it "names the generator that replaces the option" do
-        messages = AppendersTest.capture_deprecations(options) { options.format = :json }
-
-        assert_includes messages.first, "bin/rails generate rails_semantic_logger:install"
-      end
-
-      it "does not warn while `rails generate` runs, but still sets the option" do
-        messages = RailsSemanticLogger::Options.stub(:generating?, true) do
-          AppendersTest.capture_deprecations(options) { options.format = :json }
+          assert_includes error.message, "bin/rails generate rails_semantic_logger:install"
+          refute_respond_to options, option
         end
+      end
 
-        assert_empty messages
-        assert_equal :json, options.format
+      it "ignores them while `rails generate` runs, so that the install generator can boot the app" do
+        RailsSemanticLogger::Options.stub(:generating?, true) { options.format = :json }
+
+        refute_respond_to options, :format
       end
 
       it "counts `rails destroy` as a generator run, since it loads the application too" do
@@ -236,21 +182,12 @@ class AppendersTest < Minitest::Test
       ensure
         Rails::Command.send(:remove_const, :DestroyCommand) unless defined
       end
+    end
 
-      it "gives the default log file the formatter that the generator lists" do
-        defaults = RailsSemanticLogger::Options.new
-
-        assert_equal :default, defaults.format
-        assert_equal({color: {ap: defaults.ap_options}}, RailsSemanticLogger.default_file_formatter)
+    describe ".default_file_formatter" do
+      it "is the default log file's: single-line Amazing Print in color, or plain text" do
+        assert_equal({color: {ap: {multiline: false}}}, RailsSemanticLogger.default_file_formatter)
         assert_equal :default, RailsSemanticLogger.default_file_formatter(colorize: false)
-      end
-
-      it "warns immediately once flushed, so later assignments are not swallowed" do
-        options.flush_deprecations!
-
-        messages = AppendersTest.capture_deprecations { options.format = :json }
-
-        assert_match(/format/, messages.first)
       end
     end
 
@@ -265,14 +202,6 @@ class AppendersTest < Minitest::Test
 
         assert_operator registers, :<, names.index("load_environment_config"),
                         "the deprecator must be registered before config/environments/*.rb is read"
-      end
-
-      it "flushes after Rails has applied the deprecation configuration" do
-        names   = Rails.application.initializers.tsort.map { |i| i.name.to_s }
-        flushes = names.index("rails_semantic_logger.flush_deprecations")
-
-        assert_operator flushes, :>, names.index("active_support.deprecation_behavior"),
-                        "recorded deprecations must be flushed after config.active_support.* is applied"
       end
     end
 
@@ -303,16 +232,6 @@ class AppendersTest < Minitest::Test
         _out, err = capture_io { options.appenders }
 
         assert_empty err
-      end
-
-      it "warns when filter is set too late" do
-        options.logger_initialized!
-
-        _out, err = capture_io do
-          AppendersTest.capture_deprecations(options) { options.filter = /MyClass/ }
-        end
-
-        assert_match(/filter.*no effect/m, err)
       end
 
       it "warns when a logger-init setting (semantic) is set after logger initialization" do
@@ -448,15 +367,6 @@ class AppendersTest < Minitest::Test
       assert_predicate SemanticLogger.appenders, :console_output?
     end
 
-    it "adds no appender when console_logger is disabled and no appenders are declared (legacy)" do
-      options = Rails.application.config.rails_semantic_logger
-      options.stub(:console_logger, false) do
-        RailsSemanticLogger.add_console_appenders
-      end
-
-      refute_predicate SemanticLogger.appenders, :console_output?
-    end
-
     it "is idempotent when a console appender already exists" do
       RailsSemanticLogger.add_console_appenders
       count = SemanticLogger.appenders.size
@@ -468,47 +378,145 @@ class AppendersTest < Minitest::Test
   end
 
   describe ".add_appenders" do
-    it "creates each declared appender and uses the first file appender as the internal logger" do
-      io                = StringIO.new
-      dir               = Dir.mktmpdir
-      path              = File.join(dir, "custom.log")
-      original_internal = SemanticLogger::Processor.logger
-      original_count    = SemanticLogger.appenders.size
-
-      appenders = RailsSemanticLogger::Appenders.new
-      appenders.add(io: io, formatter: :json)
-      appenders.add(file_name: path, formatter: :default)
-
-      RailsSemanticLogger.add_appenders(appenders)
-
-      added = SemanticLogger.appenders.to_a.last(2)
-
-      assert_equal 2, SemanticLogger.appenders.size - original_count
-      assert_kind_of SemanticLogger::Appender::File, SemanticLogger::Processor.logger
-      assert_equal path, SemanticLogger::Processor.logger.file_name
-    ensure
-      added&.each { |appender| SemanticLogger.remove_appender(appender) }
-      SemanticLogger::Processor.logger = original_internal
-      FileUtils.remove_entry(dir) if dir
+    before do
+      @dir            = Dir.mktmpdir
+      @original_count = SemanticLogger.appenders.size
+      @calls          = []
     end
 
-    it "creates the directory of a declared log file, as it does for the default log file" do
-      dir  = Dir.mktmpdir
-      path = File.join(dir, "log", "custom.log")
+    after do
+      SemanticLogger.appenders.to_a.drop(@original_count).each { |appender| SemanticLogger.remove_appender(appender) }
+      FileUtils.remove_entry(@dir)
+    end
 
+    # Adds the declared appenders, recording the arguments that add_appenders gives
+    # SemanticLogger.add_appender, and adds each one without its internal_logger:, so that the test
+    # app's internal logger stays in place.
+    def add_appenders(appenders)
+      original = SemanticLogger.method(:add_appender)
+      record   = lambda do |**args, &block|
+        @calls << args
+        original.call(**args.except(:internal_logger), &block)
+      end
+      SemanticLogger.stub(:add_appender, record) { RailsSemanticLogger.add_appenders(appenders) }
+    end
+
+    it "creates each declared appender and reports to the file of the first file appender" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(io: StringIO.new, formatter: :json)
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, async: true)
+      appenders.add(file_name: File.join(@dir, "other.log"), formatter: :json)
+
+      add_appenders(appenders)
+
+      assert_equal 3, SemanticLogger.appenders.size - @original_count
+      assert_equal([nil, true, nil], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "builds the internal logger's formatter from a formatter declared as a Symbol or Hash" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: {color: {ap: {multiline: false}}})
+
+      add_appenders(appenders)
+
+      assert_equal([true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    {
+      "a block"   => [nil, ->(log, _logger) { log.message }],
+      "an object" => [SemanticLogger::Formatters::Json.new, nil],
+      "a Proc"    => [->(log, _logger) { log.message }, nil]
+    }.each do |what, (formatter, block)|
+      it "gives the internal logger the default format for #{what}, which is not shared" do
+        appenders = RailsSemanticLogger::Appenders.new
+        appenders.add(file_name: File.join(@dir, "custom.log"), **{formatter: formatter}.compact, &block)
+
+        add_appenders(appenders)
+
+        assert_equal([{formatter: :default}], @calls.map { |args| args[:internal_logger] })
+      end
+    end
+
+    it "leaves the internal logger unchanged without a declared file appender" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(io: StringIO.new, formatter: :json)
+
+      add_appenders(appenders)
+
+      assert_equal([nil], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "keeps the internal_logger: that the application declared, on any appender" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default)
+      appenders.add(io: StringIO.new, formatter: :json, internal_logger: true)
+
+      add_appenders(appenders)
+
+      assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "claims the next declared file after one declared with internal_logger: false" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, internal_logger: false)
+      appenders.add(file_name: File.join(@dir, "other.log"), formatter: :default)
+
+      add_appenders(appenders)
+
+      assert_equal([false, true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    [false, nil].each do |append|
+      it "claims the next declared file after one declared with append: #{append.inspect}" do
+        appenders = RailsSemanticLogger::Appenders.new
+        appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, append: append)
+        appenders.add(file_name: File.join(@dir, "other.log"), formatter: :default)
+
+        add_appenders(appenders)
+
+        assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
+      end
+    end
+
+    it "claims a declared file with internal_logger: nil, the same as none" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default, internal_logger: nil)
+
+      add_appenders(appenders)
+
+      assert_equal([true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "claims the internal logger beside an appender declared with internal_logger: nil" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(io: StringIO.new, formatter: :json, internal_logger: nil)
+      appenders.add(file_name: File.join(@dir, "custom.log"), formatter: :default)
+
+      add_appenders(appenders)
+
+      assert_equal([nil, true], @calls.map { |args| args[:internal_logger] })
+    end
+
+    it "has Semantic Logger create the directory of a declared log file, once its directives are applied" do
+      path      = File.join(@dir, "log", "custom.log")
       appenders = RailsSemanticLogger::Appenders.new
       appenders.add(file_name: path, formatter: :default)
-      original_internal = SemanticLogger::Processor.logger
 
-      RailsSemanticLogger.add_appenders(appenders)
-      added = SemanticLogger.appenders.to_a.last
+      add_appenders(appenders)
 
-      assert File.directory?(File.join(dir, "log"))
-      assert_equal path, added.file_name
-    ensure
-      SemanticLogger.remove_appender(added) if added
-      SemanticLogger::Processor.logger = original_internal
-      FileUtils.remove_entry(dir) if dir
+      assert File.directory?(File.join(@dir, "log"))
+      assert_equal path, SemanticLogger.appenders.to_a.last.file_name
+    end
+
+    it "creates no directory named after the directives of a declared log file" do
+      appenders = RailsSemanticLogger::Appenders.new
+      appenders.add(file_name: File.join(@dir, "log", "%Y", "custom.log"), formatter: :default)
+
+      add_appenders(appenders)
+      opened = File.basename(File.dirname(SemanticLogger.appenders.to_a.last.current_file_name))
+
+      assert_equal [opened], Dir.children(File.join(@dir, "log"))
+      refute_equal "%Y", opened
     end
   end
 end

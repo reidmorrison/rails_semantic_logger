@@ -19,93 +19,58 @@ module RailsSemanticLogger
   #     config.rails_semantic_logger.processing = false
   #
   # * Change Action View render log messages to debug so that they do not appear in production
+  #   (true logs them at info). It applies to both the "Rendering" and the "Rendered" messages.
   #
   #     ActionView::Base --   Rendered data/search/_user.html.haml (46.7ms)
   #
   #     config.rails_semantic_logger.rendered = false
   #
-  # * Override the Amazing Print options for logging Hash data as text:
+  # * Log each query that takes at least this many milliseconds at :warn, with where it ran (the file,
+  #   line, and method of the application code that ran it), even where :debug, at which Active
+  #   Record's queries are logged, is not, as in production. nil, the default, logs no query as slow.
   #
-  #     Any valid Amazing Print option for rendering data.
-  #     The defaults can changed be creating a `~/.aprc` file.
-  #     See: https://github.com/amazing-print/amazing_print
+  #     ActiveRecord::Base -- Sample Load -- { :sql => "SELECT ...", :binds => { :id => 1 } } (612.4ms)
   #
-  #     Note: The option :multiline is set to false if not supplied.
-  #     Note: Has no effect if Amazing Print is not installed.
+  #     config.rails_semantic_logger.slow_query_duration = 500 # or 0.5.seconds
   #
-  #        config.rails_semantic_logger.ap_options = {multiline: false}
+  #   Its entry carries the query's SQL, as at :debug. Bind values are filtered by
+  #   `config.filter_parameters`, as Active Record filters them, but values written into the SQL
+  #   itself, such as `where("email = 'user@example.com'")`, are not: pass values as binds, such as
+  #   `where(email: email)`, in code whose queries may be slow.
   #
-  # * Whether to automatically add an environment specific log file appender.
-  #     For Example: 'log/development.log'
+  #   The level a slow query is logged at, :info, :warn (the default, which nil keeps), :error, or
+  #   :fatal:
+  #
+  #     config.rails_semantic_logger.slow_query_log_level = :info
+  #
+  # * Where logs go
+  #
+  #     Unless the application declares its own appenders (see #appenders), Rails Semantic Logger
+  #     writes to `log/<environment>.log`, in color unless `config.colorize_logging` is false, and to
+  #     the screen under `rails server`, Sidekiq in server mode, and `rails console`.
   #
   #     Note:
-  #       When Semantic Logger fails to log to an appender it logs the error to an
-  #       internal logger, which by default writes to STDERR.
-  #       Example, change the default internal logger to log to stdout:
-  #         SemanticLogger::Processor.logger = SemanticLogger::Appender::IO.new($stdout, level: :warn)
+  #       When Semantic Logger fails to log to an appender it logs the error, at :warn and above, to
+  #       its internal logger: the default log file, or, when the application declares its own
+  #       appenders, the first file declared with `appenders.add(file_name: ...)` that is not
+  #       declared with `internal_logger: false`, nor with `append:` false or nil, else STDERR. To
+  #       send them elsewhere, give another declared appender `internal_logger: true`, or the file
+  #       `internal_logger: false`. Or, from an initializer, send them to stdout:
+  #         SemanticLogger.set_internal_logger(io: $stdout)
   #
-  #       config.rails_semantic_logger.add_file_appender = true
+  # * Do not record the Rails metrics, such as `http.server.request.duration`, nor the Sidekiq job
+  #   metrics (`sidekiq.queue.duration` and `messaging.process.duration`).
   #
-  #   DEPRECATED: declare appenders via #appenders instead. Declaring any appender there already
-  #   replaces the default file appender, so this flag is no longer needed:
-  #     config.rails_semantic_logger.appenders { |appenders| appenders.add(file_name: ...) }
+  #     They are named after the OpenTelemetry semantic conventions where one exists, recorded
+  #     whatever is logged, and cost almost nothing until a metric appender is added. Set it in
+  #     `config/application.rb` or `config/environments/*.rb`, since the request metrics middleware
+  #     is added while the logger is initialized.
+  #
+  #     config.rails_semantic_logger.metrics = false
   #
   # * Silence asset logging
   #
   #     config.rails_semantic_logger.quiet_assets = false
-  #
-  # * Disable automatic logging to stderr when running a Rails console.
-  #
-  #     config.rails_semantic_logger.console_logger = false
-  #
-  #   DEPRECATED: declare a console appender explicitly via #appenders instead, or
-  #   declare none to disable it:
-  #     config.rails_semantic_logger.appenders { |appenders| appenders.add_console(...) }
-  #
-  # * Override the output format for the primary Rails log file.
-  #
-  #     Valid options:
-  #     * :default
-  #         Plain text output with no color.
-  #     * :color
-  #         Plain text output with color.
-  #     * :json
-  #         JSON output format.
-  #     * class
-  #
-  #     * Proc
-  #         A block that will be called to format the output.
-  #         It is supplied with the `log` entry and should return the formatted data.
-  #
-  #     Note:
-  #     * `:default` is automatically changed to `:color` if `config.colorize_logging` is `true`.
-  #
-  #     JSON Example, in `application.rb`:
-  #        config.rails_semantic_logger.format = :json
-  #
-  #     Custom Example, create `app/lib/my_formatter.rb`:
-  #
-  #       # My Custom colorized formatter
-  #       class MyFormatter < SemanticLogger::Formatters::Color
-  #         # Return the complete log level name in uppercase
-  #         def level
-  #           "#{color}log.level.upcase#{color_map.clear}"
-  #         end
-  #       end
-  #
-  #      # In application.rb:
-  #      config.rails_semantic_logger.format = MyFormatter.new
-  #
-  #
-  #      config.rails_semantic_logger.format = :default
-  #
-  # * Add a filter to the file logger [Regexp|Proc]
-  #   RegExp: Only include log messages where the class name matches the supplied
-  #           regular expression. All other messages will be ignored.
-  #   Proc: Only include log messages where the supplied Proc returns true.
-  #         The Proc must return true or false.
-  #
-  #     config.rails_semantic_logger.filter = nil
   #
   # * Change the message format of Action Controller action.
   #   A block that will be called to format the message.
@@ -157,19 +122,17 @@ module RailsSemanticLogger
     # Settings consumed while the logger itself is built, during Rails'
     # `:initialize_logger` initializer. Changing them after that (e.g. from
     # `config/initializers/*`, which Rails loads later) has no effect.
-    LOGGER_INIT_SETTINGS = %i[semantic replace_sidekiq_logger replace_solid_queue_logger].freeze
+    LOGGER_INIT_SETTINGS = %i[semantic metrics replace_sidekiq_logger replace_solid_queue_logger].freeze
 
     # Settings consumed as Rails finishes initializing (`config.after_initialize`),
     # which runs *after* `config/initializers/*`. They may still be set there, but
     # changing them after the application has booted has no effect.
     POST_INIT_SETTINGS = %i[
       started processing rendered quiet_assets action_message_format redact_filter_parameters
+      slow_query_duration slow_query_log_level
     ].freeze
 
     attr_reader(*LOGGER_INIT_SETTINGS, *POST_INIT_SETTINGS)
-
-    # DEPRECATED: configure these on the appender instead, via #appenders.
-    attr_reader :ap_options, :format, :filter, :console_logger, :add_file_appender
 
     LOGGER_INIT_SETTINGS.each do |setting|
       define_method("#{setting}=") do |value|
@@ -185,9 +148,22 @@ module RailsSemanticLogger
       end
     end
 
-    # The appender options that `config.rails_semantic_logger.appenders` replaces, deprecated, and
+    # The appender options that `config.rails_semantic_logger.appenders` replaces, deprecated in v5 and
     # removed in v6. `bin/rails generate rails_semantic_logger:install` converts them into appenders.
     DEPRECATED_APPENDER_OPTIONS = %i[format ap_options filter add_file_appender console_logger].freeze
+
+    # Setting one raises NoMethodError, naming the generator, except while that generator runs:
+    # `rails generate` loads config/application.rb, so raising there would keep it from rewriting it.
+    DEPRECATED_APPENDER_OPTIONS.each do |option|
+      define_method(:"#{option}=") do |_value|
+        next if self.class.generating?
+
+        raise NoMethodError,
+              "config.rails_semantic_logger.#{option} was removed in Rails Semantic Logger v6. Run " \
+              "`bin/rails generate rails_semantic_logger:install`, which replaces it with the appenders it " \
+              "stood for, in config.rails_semantic_logger.appenders."
+      end
+    end
 
     # Whether `rails generate` (or `rails destroy`) is running, which loads the application's
     # configuration to run a generator, such as rails_semantic_logger:install.
@@ -198,19 +174,17 @@ module RailsSemanticLogger
     # Setup default values
     def initialize
       @semantic                   = true
+      @metrics                    = true
       @started                    = false
       @processing                 = false
       @rendered                   = false
-      @ap_options                 = {multiline: false}
-      @add_file_appender          = true
       @quiet_assets               = false
-      @format                     = :default
-      @filter                     = nil
-      @console_logger             = true
       @action_message_format      = nil
       @replace_sidekiq_logger     = true
       @replace_solid_queue_logger = true
       @redact_filter_parameters   = true
+      @slow_query_duration        = nil
+      @slow_query_log_level       = nil
     end
 
     # Declare the appenders for Rails Semantic Logger to create, replacing the
@@ -238,9 +212,8 @@ module RailsSemanticLogger
     #   on_booted { RailsSemanticLogger.add_server_appenders }
     #
     # Returns the underlying RailsSemanticLogger::Appenders collection. When at
-    # least one appender has been declared, the default file appender (and the
-    # `format`, `ap_options`, `filter`, and `add_file_appender` options) is no
-    # longer used.
+    # least one appender has been declared, the default file appender and the default
+    # screen appenders of `rails server` and `rails console` are no longer created.
     def appenders
       @appenders ||= RailsSemanticLogger::Appenders.new
       if block_given?
@@ -271,91 +244,7 @@ module RailsSemanticLogger
       @fully_initialized = true
     end
 
-    def ap_options=(value)
-      deprecate_appender_option(:ap_options)
-      warn_if_logger_initialized(:ap_options)
-      @ap_options = value
-    end
-
-    def format=(value)
-      deprecate_appender_option(:format)
-      warn_if_logger_initialized(:format)
-      @format = value
-    end
-
-    def filter=(value)
-      deprecate_appender_option(:filter)
-      warn_if_logger_initialized(:filter)
-      @filter = value
-    end
-
-    def console_logger=(value)
-      deprecate_appender_option(:console_logger, via: "appenders.add_console(...)")
-      @console_logger = value
-    end
-
-    def add_file_appender=(value)
-      deprecate_appender_option(:add_file_appender)
-      warn_if_logger_initialized(:add_file_appender)
-      @add_file_appender = value
-    end
-
-    # Emit the deprecation warnings recorded by the deprecated appender option
-    # setters, and warn immediately from any later call. Called by the engine once
-    # Rails has applied the application's deprecation configuration.
-    #
-    # The deprecated options are documented to be set in `config/application.rb` or
-    # `config/environments/*.rb`, which Rails reads in `load_environment_config`,
-    # long before `active_support.deprecation_behavior` applies
-    # `config.active_support.report_deprecations`, `config.active_support.deprecation`,
-    # and any per-deprecator settings. Warning from the setter itself would therefore
-    # land in a window where nothing the application configures can reach it. The
-    # setters record instead, and this flushes once the settings are in place.
-    #
-    # Each option is reported once, attributed to the first place it was set, so an
-    # application setting several deprecated options gets one warning per option
-    # rather than one per assignment.
-    def flush_deprecations!
-      @deprecations_flushed = true
-      pending = pending_deprecations
-      @pending_deprecations = {}
-      pending.each_value { |message, callstack| RailsSemanticLogger.deprecator.warn(message, callstack) }
-      nil
-    end
-
     private
-
-    # Not while `rails generate` runs: it loads the application's configuration, and the
-    # rails_semantic_logger:install generator that the warning names is what removes the option.
-    def deprecate_appender_option(option, via: "appenders.add(...)")
-      return if self.class.generating?
-
-      message =
-        "`config.rails_semantic_logger.#{option}=` is deprecated and will be removed in a future release. " \
-        "Run `bin/rails generate rails_semantic_logger:install`, which replaces it with the appenders it " \
-        "stands for, or declare the destination and formatting directly, via " \
-        "`config.rails_semantic_logger.appenders { |appenders| #{via} }`."
-
-      # Skip this method and the setter that called it, so the warning is attributed
-      # to the application code that set the option, whether it is emitted now or
-      # flushed later by #flush_deprecations!.
-      callstack = caller_locations(2)
-
-      return RailsSemanticLogger.deprecator.warn(message, callstack) if deprecations_flushed?
-
-      pending_deprecations[option] ||= [message, callstack]
-      nil
-    end
-
-    # Deprecations recorded before Rails applied its deprecation configuration,
-    # keyed by option so that each is reported only once. See #flush_deprecations!.
-    def pending_deprecations
-      @pending_deprecations ||= {}
-    end
-
-    def deprecations_flushed?
-      defined?(@deprecations_flushed) && @deprecations_flushed
-    end
 
     # Warn when an init-time setting is changed after the logger and its
     # appenders have already been built. This is the classic footgun of putting

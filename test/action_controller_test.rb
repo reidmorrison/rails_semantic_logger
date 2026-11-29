@@ -47,7 +47,7 @@ class ActionControllerTest < Minitest::Test
         assert_instance_of Float, payload[:idle_time]
       end
 
-      it "emits the rails.controller.process_action metric" do
+      it "carries no metric: the controller metrics record it" do
         event = ActiveSupport::Notifications::Event.new(
           "process_action.action_controller",
           5.seconds.ago,
@@ -65,12 +65,93 @@ class ActionControllerTest < Minitest::Test
         end
 
         assert_equal 1, messages.count, messages
-        assert_equal "rails.controller.process_action", messages[0].metric
+        assert_nil messages[0].metric
+      end
+    end
+
+    # The exception is logged on its own entry by ActionDispatch::DebugExceptions, and Rails' own
+    # Completed line does not name it either.
+    describe "#process_action of an action that raised" do
+      it "does not log the exception in its payload" do
+        error = ActiveRecord::RecordNotFound.new("Couldn't find Article")
+        event = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {
+            controller:       "ArticlesController",
+            action:           "show",
+            exception:        [error.class.name, error.message],
+            exception_object: error
+          }
+        )
+
+        messages = semantic_logger_events { subscriber.process_action(event) }
+
+        assert_equal 1, messages.count, messages
+        refute_includes messages[0].payload, :exception_object
+        refute_includes messages[0].payload, :exception
+        assert_equal 404, messages[0].payload[:status]
+      end
+    end
+
+    describe "fragment cache events" do
+      before do
+        @fragment_cache_logging = ActionController::Base.enable_fragment_cache_logging
+        ActionController::Base.enable_fragment_cache_logging = true
+      end
+
+      after { ActionController::Base.enable_fragment_cache_logging = @fragment_cache_logging }
+
+      def cache_event(name, payload)
+        ActiveSupport::Notifications::Event.new(
+          "#{name}.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+          {controller: "articles", action: "index"}.merge(payload)
+        )
+      end
+
+      # expand_cache_key prefixes ENV["RAILS_CACHE_ID"], or else ENV["RAILS_APP_VERSION"].
+      def with_cache_id(cache_id)
+        saved = %w[RAILS_CACHE_ID RAILS_APP_VERSION].to_h { |name| [name, ENV.fetch(name, nil)] }
+        ENV["RAILS_CACHE_ID"]    = cache_id
+        ENV["RAILS_APP_VERSION"] = nil
+        yield
+      ensure
+        saved.each { |name, value| ENV[name] = value }
+      end
+
+      it "logs the key expanded, as Rails' log does" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id(nil) { semantic_logger_events { subscriber.read_fragment(event) } }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+      end
+
+      it "logs the key with the cache id that Rails prefixes" do
+        event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
+        messages = with_cache_id("abc") { semantic_logger_events { subscriber.read_fragment(event) } }
+
+        assert_equal "Read fragment abc/views/articles/index:5f66/list", messages[0].message
+      end
+
+      # expand_cache_key would prefix ENV["RAILS_APP_VERSION"] to a page's path.
+      it "logs the path of a cached page as it is" do
+        app_version = ENV.fetch("RAILS_APP_VERSION", nil)
+        ENV["RAILS_APP_VERSION"] = "1.2.3"
+        path     = "/var/app/public/articles.html"
+        messages = semantic_logger_events { subscriber.write_page(cache_event("write_page", path: path)) }
+
+        assert_equal 1, messages.count, messages
+        assert_equal "Write page #{path}", messages[0].message
+      ensure
+        ENV["RAILS_APP_VERSION"] = app_version
       end
     end
 
     describe "#redirect_to" do
-      it "emits the rails.controller.redirect_to metric" do
+      it "logs the redirect without a metric" do
         event = ActiveSupport::Notifications::Event.new(
           "redirect_to.action_controller",
           5.seconds.ago,
@@ -88,8 +169,42 @@ class ActionControllerTest < Minitest::Test
           messages[0],
           level:   :info,
           message: "Redirected to",
-          metric:  "rails.controller.redirect_to"
+          metric:  :nil
         )
+      end
+
+      it "does not look for the call site with verbose_redirect_logs while the logger does not log :info" do
+        skip "verbose_redirect_logs added in Rails 8.1" unless ActionDispatch.respond_to?(:verbose_redirect_logs)
+
+        verbose = ActionDispatch.verbose_redirect_logs
+        cleaner = RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner
+        frames  = 0
+        begin
+          ActionDispatch.verbose_redirect_logs = true
+          RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner =
+            ActiveSupport::BacktraceCleaner.new.tap do |c|
+              c.add_silencer do
+                frames += 1
+                false
+              end
+            end
+          event = ActiveSupport::Notifications::Event.new(
+            "redirect_to.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+            {location: "https://example.com/", request: nil}
+          )
+
+          ActionController::Base.logger.stub(:info?, false) { subscriber.redirect_to(event) }
+
+          assert_equal 0, frames
+
+          # It does while the logger logs :info.
+          semantic_logger_events { subscriber.redirect_to(event) }
+
+          assert_operator frames, :>, 0
+        ensure
+          ActionDispatch.verbose_redirect_logs                                   = verbose
+          RailsSemanticLogger::ActionController::LogSubscriber.backtrace_cleaner = cleaner
+        end
       end
     end
 
@@ -152,19 +267,15 @@ class ActionControllerTest < Minitest::Test
           level:   :warn,
           message: "Open redirect detected",
           payload: {location: "https://elsewhere.example.com/", request_method: "POST", request_path: "/articles"},
-          metric:  "rails.controller.open_redirect"
+          metric:  :nil
         )
         assert_equal ["app/x.rb:1"], messages[0].backtrace
       end
 
-      # semantic_logger 5.2+ keeps a backtrace captured at the backtrace_level over one returned from
-      # a logging block. The dummy app captures at :trace, so the other redirect tests cover this too,
-      # but this one sets the level itself, as the Rails console does with
-      # `backtrace_level = default_level`, so that it does not depend on the dummy app's setting.
-      it "keeps the redirect's stack trace when the backtrace_level also captures one" do
-        original                       = SemanticLogger.backtrace_level
-        SemanticLogger.backtrace_level = :warn
-        event                          = ActiveSupport::Notifications::Event.new(
+      # semantic_logger 5.2+ keeps a backtrace captured at the deprecated backtrace_level over one
+      # returned from a logging block, so the redirect's stack trace goes with the log call.
+      it "keeps the redirect's stack trace when the deprecated backtrace_level also captures one" do
+        event = ActiveSupport::Notifications::Event.new(
           "open_redirect.action_controller",
           5.seconds.ago,
           Time.zone.now,
@@ -172,15 +283,13 @@ class ActionControllerTest < Minitest::Test
           {location: "https://elsewhere.example.com/", request: nil, stack_trace: ["app/x.rb:1"]}
         )
 
-        messages = semantic_logger_events do
-          subscriber.open_redirect(event)
+        messages = with_backtrace_level(:warn) do
+          semantic_logger_events { subscriber.open_redirect(event) }
         end
 
         assert_equal 1, messages.count, messages
         assert_equal ["app/x.rb:1"], messages[0].backtrace
         refute messages[0].payload.key?(:backtrace), messages[0].payload
-      ensure
-        SemanticLogger.backtrace_level = original
       end
 
       it "leaves request details out when the event has no request" do
@@ -357,7 +466,7 @@ class ActionControllerTest < Minitest::Test
           level:   :warn,
           message: 'Path relative URL redirect detected: "foo"',
           payload: {url: "foo"},
-          metric:  "rails.controller.unsafe_redirect"
+          metric:  :nil
         )
         assert_equal ["app/x.rb:1"], messages[0].backtrace
       end
@@ -475,7 +584,7 @@ class ActionControllerTest < Minitest::Test
             name:    "ArticlesController",
             message: "Can't verify CSRF token authenticity.",
             payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
-            metric:  "rails.controller.csrf_request_blocked"
+            metric:  :nil
           )
         end
       end
@@ -495,7 +604,7 @@ class ActionControllerTest < Minitest::Test
             name:    "ArticlesController",
             message: "Security warning: an embedded <script> tag",
             payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
-            metric:  "rails.controller.csrf_javascript_blocked"
+            metric:  :nil
           )
         end
       end
@@ -515,7 +624,7 @@ class ActionControllerTest < Minitest::Test
             name:    "ArticlesController",
             message: "Falling back to CSRF token verification",
             payload: {controller: "ArticlesController", action: "create"},
-            metric:  "rails.controller.csrf_token_fallback"
+            metric:  :nil
           )
         end
       end

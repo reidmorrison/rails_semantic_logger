@@ -69,6 +69,11 @@ module RailsSemanticLogger
           payload[:path]   = extract_path(payload[:path]) if payload.key?(:path)
 
           exception = payload.delete(:exception)
+          # Rails' Completed line does not name the exception either. ActionDispatch::DebugExceptions logs
+          # it on its own entry when it renders it, so not when it raises it again (`show_exceptions` is
+          # :none, or :rescuable for an exception that is not), nor for a rescued response with
+          # `config.action_dispatch.log_rescued_responses = false`.
+          payload.delete(:exception_object)
           if payload[:status].nil? && exception.present?
             exception_class_name = exception.first
             payload[:status]     = ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
@@ -93,8 +98,7 @@ module RailsSemanticLogger
           {
             message:  action_message("Completed", event.payload),
             duration: event.duration,
-            payload:  payload,
-            metric:   "rails.controller.process_action"
+            payload:  payload
           }
         end
       end
@@ -103,8 +107,7 @@ module RailsSemanticLogger
         logger = controller_logger(event)
         logger&.info(call_site: call_site(event, logger, :info, from_stack: false)) do
           {
-            message: "Filter chain halted as #{event.payload[:filter].inspect} rendered or redirected",
-            metric:  "rails.controller.halted_callback"
+            message: "Filter chain halted as #{event.payload[:filter].inspect} rendered or redirected"
           }
         end
       end
@@ -126,8 +129,7 @@ module RailsSemanticLogger
               exception:         exception.class.name,
               exception_message: exception.message,
               backtrace:         backtrace
-            },
-            metric:  "rails.controller.rescue_from_callback"
+            }
           }
         end
       end
@@ -135,23 +137,17 @@ module RailsSemanticLogger
       def send_file(event)
         logger = controller_logger(event)
         logger&.info(message: "Sent file", payload: {path: event.payload[:path]}, duration: event.duration,
-                     metric: "rails.controller.send_file", call_site: call_site(event, logger, :info))
+                     call_site: call_site(event, logger, :info))
       end
 
+      # Rails 8.1+ logs the source location of the redirect, a "↳ source" line, when
+      # ActionDispatch.verbose_redirect_logs is on. The entry records its call site instead, at any
+      # level, as it does at and above SemanticLogger.call_site_level.
       def redirect_to(event)
-        payload = {location: event.payload[:location]}
-
-        # Rails 8.1+ optionally logs the source location of the redirect when
-        # ActionDispatch.verbose_redirect_logs is enabled. The same frame is the entry's call site.
-        if ActionDispatch.respond_to?(:verbose_redirect_logs) && ActionDispatch.verbose_redirect_logs
-          frame            = RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner, for_source: true)
-          source           = frame.source
-          payload[:source] = source if source
-        end
-
-        logger = controller_logger(event)
-        logger&.info(message: "Redirected to", payload: payload, metric: "rails.controller.redirect_to",
-                     call_site: call_site(event, logger, :info, frame: frame))
+        logger  = controller_logger(event)
+        verbose = ActionDispatch.respond_to?(:verbose_redirect_logs) && ActionDispatch.verbose_redirect_logs
+        logger&.info(message: "Redirected to", payload: {location: event.payload[:location]},
+                     call_site: call_site(event, logger, :info, always: verbose))
       end
 
       # Rails 8.1+ emits this event for a redirect to another host when
@@ -169,8 +165,7 @@ module RailsSemanticLogger
             location:       event.payload[:location],
             request_method: request&.method,
             request_path:   request&.path
-          }.compact,
-          metric:  "rails.controller.open_redirect"
+          }.compact
         )
       end
 
@@ -181,15 +176,14 @@ module RailsSemanticLogger
         log_redirect_warning(
           event,
           message: event.payload[:message],
-          payload: {url: event.payload[:url]},
-          metric:  "rails.controller.unsafe_redirect"
+          payload: {url: event.payload[:url]}
         )
       end
 
       def send_data(event)
         logger = controller_logger(event)
         logger&.info(message: "Sent data", payload: {file_name: event.payload[:filename]}, duration: event.duration,
-                     metric: "rails.controller.send_data", call_site: call_site(event, logger, :info))
+                     call_site: call_site(event, logger, :info))
       end
 
       def unpermitted_parameters(event)
@@ -213,15 +207,15 @@ module RailsSemanticLogger
       # directly from RequestForgeryProtection. On earlier Rails versions the events are never
       # instrumented, so these handlers are dormant.
       def csrf_token_fallback(event)
-        log_csrf_warning(__method__, event, "Falling back to CSRF token verification")
+        log_csrf_warning(event, "Falling back to CSRF token verification")
       end
 
       def csrf_request_blocked(event)
-        log_csrf_warning(__method__, event, event.payload[:message])
+        log_csrf_warning(event, event.payload[:message])
       end
 
       def csrf_javascript_blocked(event)
-        log_csrf_warning(__method__, event, event.payload[:message])
+        log_csrf_warning(event, event.payload[:message])
       end
 
       %w[write_fragment read_fragment exist_fragment?
@@ -231,8 +225,12 @@ module RailsSemanticLogger
             return unless ::ActionController::Base.enable_fragment_cache_logging
             logger = controller_logger(event)
             logger&.info(call_site: call_site(event, logger, :info)) do
-              key_or_path = event.payload[:key] || event.payload[:path]
-              {message: "#{method.to_s.humanize} \#{key_or_path}", duration: event.duration, metric: "rails.controller.#{method.delete('?')}"}
+              # A fragment's key expanded, as in Rails' log, such as "views/pages/home:5f66.../home-orders".
+              # A page, cached by actionpack-page_caching, has a path instead, which is logged as it is,
+              # since expanding it would prefix ENV["RAILS_CACHE_ID"] or ENV["RAILS_APP_VERSION"].
+              payload     = event.payload
+              key_or_path = payload.key?(:key) ? ::ActiveSupport::Cache.expand_cache_key(payload[:key]) : payload[:path]
+              {message: "#{method.to_s.humanize} \#{key_or_path}", duration: event.duration}
             end
           end
         METHOD
@@ -249,12 +247,13 @@ module RailsSemanticLogger
       # action once the action has returned. False when neither is known, so that the entry records
       # no call site rather than Active Support's frame.
       #
-      # The frame, a RailsSemanticLogger::ApplicationFrame, is the one already found for the entry's
-      # source, if any.
-      def call_site(event, logger, level, from_stack: true, frame: nil)
-        return unless logger && RailsSemanticLogger.call_site?(logger, level)
+      # With always, it is found at any level that the logger logs, which Semantic Logger records for a
+      # call site supplied here, rather than only at and above SemanticLogger.call_site_level.
+      def call_site(event, logger, level, from_stack: true, always: false)
+        return unless logger
+        return unless always ? logger.public_send(:"#{level}?") : RailsSemanticLogger.call_site?(logger, level)
 
-        frame ||= RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if from_stack
+        frame = RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if from_stack
         frame&.call_site || action_call_site(event.payload) || false
       end
 
@@ -331,20 +330,20 @@ module RailsSemanticLogger
       # as the entry's backtrace. The backtrace goes with the log call rather than in a logging block's
       # result: since semantic_logger 5.2 a block cannot replace a backtrace the entry already has,
       # and the entry captures this subscriber's own stack whenever :warn is at or above the
-      # `backtrace_level`, as it is in the Rails console.
-      def log_redirect_warning(event, message:, payload:, metric:)
+      # deprecated `backtrace_level`. An appender that captures its own backtraces, such as
+      # `:sentry_ruby` at :warn, keeps the one the entry already has.
+      def log_redirect_warning(event, message:, payload:)
         logger = controller_logger(event)
         return unless logger&.warn?
 
         controller = event.payload[:request]&.controller_instance
         logger.warn(message:   message,
                     payload:   payload,
-                    backtrace: clean_backtrace(event.payload[:stack_trace], controller),
-                    metric:    metric)
+                    backtrace: clean_backtrace(event.payload[:stack_trace], controller))
       end
 
       # Rails logs every CSRF event at :warn, and only while log_warning_on_csrf_failure is on.
-      def log_csrf_warning(event_name, event, message)
+      def log_csrf_warning(event, message)
         return unless ::ActionController::Base.log_warning_on_csrf_failure
 
         logger = controller_logger(event)
@@ -356,8 +355,7 @@ module RailsSemanticLogger
               controller:     payload[:controller],
               action:         payload[:action],
               sec_fetch_site: payload[:sec_fetch_site]
-            }.compact,
-            metric:  "rails.controller.#{event_name}"
+            }.compact
           }
         end
       end

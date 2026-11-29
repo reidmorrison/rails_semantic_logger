@@ -25,6 +25,7 @@ module RailsSemanticLogger
 
   module Rack
     autoload :Logger, "rails_semantic_logger/rack/logger"
+    autoload :Metrics, "rails_semantic_logger/rack/metrics"
   end
 
   module Sidekiq
@@ -38,13 +39,17 @@ module RailsSemanticLogger
   end
 
   autoload :ApplicationFrame, "rails_semantic_logger/application_frame"
+  autoload :BacktraceCleaner, "rails_semantic_logger/backtrace_cleaner"
+  autoload :LoggedArguments, "rails_semantic_logger/logged_arguments"
+  autoload :SilencedBelowLevel, "rails_semantic_logger/silenced_below_level"
+  autoload :Metrics, "rails_semantic_logger/metrics"
   autoload :Appenders, "rails_semantic_logger/appenders"
   autoload :Options, "rails_semantic_logger/options"
 
-  # Deprecator used for options that are being phased out in favor of declaring
-  # appenders directly (see RailsSemanticLogger::Appenders).
+  # Deprecator for this gem's deprecations, registered with the application as
+  # Rails.application.deprecators[:rails_semantic_logger].
   def self.deprecator
-    @deprecator ||= ActiveSupport::Deprecation.new("6.0", "rails_semantic_logger")
+    @deprecator ||= ActiveSupport::Deprecation.new("7.0", "rails_semantic_logger")
   end
 
   # Whether an entry that the logger logs at the level records a call site: the logger logs at that
@@ -52,8 +57,7 @@ module RailsSemanticLogger
   # to look for the entry's call site. The level is any that Semantic Logger accepts, such as :info
   # or ::Logger::INFO.
   def self.call_site?(logger, level)
-    index = SemanticLogger::Levels.index(level)
-    index >= SemanticLogger.call_site_level_index && logger.public_send(:"#{SemanticLogger::Levels.level(index)}?")
+    SemanticLogger.call_site?(level) && logger.public_send(:"#{SemanticLogger.normalize_level(level)}?")
   end
 
   # Returns the call site of an entry about the exception that the logger logs at the level, or nil
@@ -87,12 +91,16 @@ module RailsSemanticLogger
     nil
   end
 
-  # Record where each entry was logged in development, at every level, unless the application has
-  # already chosen a call site level. The engine calls this before the application's configuration
-  # is read, so that config/application.rb, config/environments/development.rb or an initializer can
-  # choose another level, or turn it off with `config.semantic_logger.call_site_level = nil`.
+  # Record where each entry was logged in development, at every level, rather than only at the call
+  # site level that Semantic Logger starts with. The engine calls this before the application's
+  # configuration is read, so that config/application.rb, config/environments/development.rb or an
+  # initializer can choose another level, or turn it off with
+  # `config.semantic_logger.call_site_level = nil`. It replaces a level set before then, such as by a
+  # gem or above the application's class in config/application.rb. Other environments keep Semantic
+  # Logger's level. Rails' verbose_query_logs, verbose_enqueue_logs and verbose_redirect_logs record
+  # the call sites of their entries whatever the level, even nil.
   def self.record_call_sites_in_development(env)
-    SemanticLogger.call_site_level = :trace if env.development? && SemanticLogger.call_site_level.nil?
+    SemanticLogger.call_site_level = :trace if env.development?
   end
 
   # Redact the application's filter parameters (`config.filter_parameters`) from every log entry,
@@ -147,55 +155,144 @@ module RailsSemanticLogger
   #   on_booted { RailsSemanticLogger.add_server_appenders }
   def self.add_server_appenders
     options = Rails.application.config.rails_semantic_logger
-    # Backward compatibility
-    if !options.appenders? && options.console_logger && !SemanticLogger.appenders.console_output?
+    # The default screen appender, when the application declared no appenders of its own.
+    if !options.appenders? && !SemanticLogger.appenders.console_output?
       SemanticLogger.add_appender(io: $stdout, formatter: :color)
     end
 
-    options.appenders.server.each { |args, block| add_declared_appender(args, &block) }
+    options.appenders.server.each { |args, block| SemanticLogger.add_appender(**args, &block) }
   end
 
   # Console (REPL) counterpart of .add_server_appenders, used by the `rails console`
   # hook. When the application declared its own appenders, its `add_console`
-  # declarations apply; otherwise the deprecated `console_logger` toggle decides
-  # whether the default stderr console appender is added.
+  # declarations apply; otherwise the default stderr console appender is added.
   def self.add_console_appenders
     options = Rails.application.config.rails_semantic_logger
-    # Backward compatibility: honor the deprecated console_logger toggle.
-    if !options.appenders? && options.console_logger && !SemanticLogger.appenders.console_output?
+    # The default console appender, when the application declared no appenders of its own.
+    if !options.appenders? && !SemanticLogger.appenders.console_output?
       SemanticLogger.add_appender(io: $stderr, formatter: :color)
     end
 
-    options.appenders.console.each { |args, block| add_declared_appender(args, &block) }
+    options.appenders.console.each { |args, block| SemanticLogger.add_appender(**args, &block) }
   end
 
-  # Returns [Hash|Symbol] the formatter of the default log file, log/<environment>.log, while the
-  # deprecated `format` and `ap_options` options are unset: in color, with single-line Amazing Print,
-  # or plain text when the application turned colorized logging off. The
+  # Returns [Hash|Symbol] the formatter of the default log file, log/<environment>.log: in color,
+  # with single-line Amazing Print, or plain text when the application turned colorized logging off. The
   # rails_semantic_logger:install generator writes it into the appenders it lists.
   def self.default_file_formatter(colorize: true)
     colorize ? {color: {ap: {multiline: false}}} : :default
   end
 
-  # Create each appender declared via `config.rails_semantic_logger.appenders`.
-  # The first file appender (if any) becomes the internal logger, so that any
-  # failures writing to other appenders are still recorded somewhere durable.
-  def self.add_appenders(appenders)
-    internal_logger = nil
-    appenders.each do |args, block|
-      appender = add_declared_appender(args, &block)
-      internal_logger ||= appender if appender.is_a?(SemanticLogger::Appender::File)
-    end
-    SemanticLogger::Processor.logger = internal_logger if internal_logger
+  # Returns [String] the application's log file, `config.paths["log"].first`, as a file name for
+  # Semantic Logger, which reads a `%` in a file name as a format directive, such as `%p`: with each
+  # `%` of `config.root` doubled, since that is where the application lives, not a pattern, as under a
+  # directory named `my%20app`. A directive in what the application set, such as
+  # `config.paths["log"] = "log/app-%p.log"`, is left for Semantic Logger to expand. A relative path is
+  # expanded against the root, as Rails expands it, also when it leaves the root, as
+  # `../../shared/log/production.log` does in a release directory; an absolute one gets the escape
+  # where it starts with the root, as `Rails.root.join("log/app.log")` does. The default log file uses
+  # it, and so does the appenders block that the rails_semantic_logger:install generator writes.
+  def self.default_log_file_name(config)
+    root = config.root.to_s
+    path = config.paths["log"].to_ary.first.to_s
+    return File.expand_path(path, root.gsub("%", "%%")) unless File.absolute_path?(path)
+    return path unless path.start_with?("#{root}/")
+
+    root.gsub("%", "%%") + path.delete_prefix(root)
   end
 
-  # Adds one declared appender, creating the directory of its log file, if any, as the engine does for
-  # the default log file, log/<environment>.log, since Semantic Logger's file appender does not.
-  def self.add_declared_appender(args, &)
-    FileUtils.mkdir_p(File.dirname(args[:file_name].to_s)) if args[:file_name]
-    SemanticLogger.add_appender(**args, &)
+  # Returns [SemanticLogger::Logger] the Rails logger, once the appenders that the application
+  # declared, or else the default log file, log/<environment>.log, and the internal logger are set.
+  # A log file that cannot be opened or written, an IOError or SystemCallError, leaves the logs on
+  # $stderr at :warn, so that the application still starts. Any other error stops the boot, such as
+  # the ArgumentError or TypeError of an option that Semantic Logger refuses, of a declared appender
+  # or of the internal logger: a configuration error is fatal.
+  def self.create_logger(config)
+    if config.rails_semantic_logger.appenders?
+      # The application declared its own appenders; create those and skip the default file appender.
+      RailsSemanticLogger.add_appenders(config.rails_semantic_logger.appenders)
+    else
+      # The default file appender, log/<environment>.log, in color unless the application turned
+      # colorized logging off.
+      path = config.paths["log"].first
+
+      formatter = RailsSemanticLogger.default_file_formatter(colorize: config.colorize_logging != false)
+
+      file_name = default_log_file_name(config)
+
+      # Semantic Logger reports its own problems, such as an appender that fails to write, to the log
+      # file too, at :warn and above.
+      SemanticLogger.add_appender(file_name: file_name, formatter: formatter, internal_logger: true)
+    end
+
+    SemanticLogger[Rails]
+  rescue IOError, SystemCallError => e
+    # If unable to create the appenders, log to standard error with warning level only
+    SemanticLogger.default_level = :warn
+
+    SemanticLogger.set_internal_logger(io: $stderr)
+    SemanticLogger.add_appender(io: $stderr)
+
+    message =
+      if path
+        "Rails Error: Unable to access log file. Please ensure that #{path} exists and is chmod 0666."
+      else
+        "Rails Error: Unable to create the configured appenders."
+      end
+    logger = SemanticLogger[Rails]
+    logger.warn(
+      "#{message} The log level has been raised to WARN and the output directed to STDERR " \
+      "until the problem is fixed.",
+      e
+    )
+    logger
   end
-  private_class_method :add_declared_appender
+
+  # Create each appender declared via `config.rails_semantic_logger.appenders`.
+  # Semantic Logger reports its own problems, such as failures writing to the other appenders, to the
+  # file of the first appender declared with `add(file_name: ...)` (if any; not `add_server` or
+  # `add_console`), at :warn and above, so that they are still recorded somewhere durable: it is added
+  # with `internal_logger:`, from which Semantic Logger builds the internal logger with the file's own
+  # options, such as `reopen_period:` and `permissions:`, and a formatter of its own. A file appender
+  # declared as an instance, with `appender:`, does not count, nor does a file declared with
+  # `internal_logger: false`, which leaves the next one to be claimed (nil is the same as none), nor
+  # one declared with `append: false`, which would write over the internal logger's reports. When
+  # the application gave an appender declared with `add` its own `internal_logger:`, that one is the
+  # internal logger's and none is claimed.
+  def self.add_appenders(appenders)
+    claimed = appenders.declares?(:internal_logger)
+    appenders.each do |args, block|
+      if !claimed && args[:file_name] && args[:internal_logger].nil? && appended?(args)
+        args    = args.merge(internal_logger: internal_logger_claim(args[:formatter], block))
+        claimed = true
+      end
+      SemanticLogger.add_appender(**args, &block)
+    end
+  end
+
+  # Returns the `internal_logger:` of the declared log file: `true`, so that the internal logger's
+  # formatter is built from the file's own, a Symbol or Hash. Semantic Logger cannot build one from a
+  # formatter object, Proc, Method or block, which must not be shared between two writers, so the
+  # internal logger then writes in the default format.
+  def self.internal_logger_claim(formatter, block)
+    return {formatter: :default} if block || !(formatter.nil? || formatter.is_a?(Symbol) || formatter.is_a?(Hash))
+
+    true
+  end
+  private_class_method :internal_logger_claim
+
+  # Whether the declared file is appended to, as it is unless the declaration sets `append:` to false
+  # or nil.
+  def self.appended?(args)
+    !args.key?(:append) || args[:append]
+  end
+  private_class_method :appended?
+
+  # Gives the framework that loads as `load_hook`, such as :active_job, the logger, as it loads,
+  # unless the application configured one of its own: only while it has Rails' logger.
+  def self.give_logger(load_hook, logger)
+    ActiveSupport.on_load(load_hook) { self.logger = logger if self.logger.equal?(::Rails.logger) }
+  end
 
   # Swap an existing subscriber with a new one
   def self.swap_subscriber(old_class, new_class, notifier)
@@ -240,3 +337,4 @@ end
 
 require("rails_semantic_logger/extensions/mongoid/config") if defined?(Mongoid)
 require("rails_semantic_logger/extensions/active_support/logger") if defined?(ActiveSupport::Logger)
+require("rails_semantic_logger/extensions/action_view/structured_event_start")

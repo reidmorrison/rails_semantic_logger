@@ -16,6 +16,8 @@ module RailsSemanticLogger
   module ActionView
     # Output Semantic logs from Action View.
     class LogSubscriber < ActiveSupport::LogSubscriber
+      include RailsSemanticLogger::SilencedBelowLevel
+
       VIEWS_PATTERN = %r{^app/views/}
 
       # The application's, to find the application code that rendered a template: the action, or
@@ -23,7 +25,14 @@ module RailsSemanticLogger
       class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
 
       class << self
-        attr_accessor :rendered_log_level
+        attr_reader :rendered_log_level
+
+        # Sets the level of the render entries, "Rendering" and "Rendered", such as :info. Refuses a
+        # level that Semantic Logger does not know, as `Start` logs at it from the code that renders,
+        # so that a mistake fails here, as the application starts, rather than every render.
+        def rendered_log_level=(level)
+          @rendered_log_level = SemanticLogger.normalize_level(level)
+        end
 
         # Looked up on first use rather than when this file loads: referencing ActionView::Base
         # loads it, and Rails 8.2+ reports that when it happens before the application has
@@ -64,7 +73,6 @@ module RailsSemanticLogger
           "Rendered",
           payload:   payload,
           duration:  event.duration,
-          metric:    "rails.view.render.template",
           call_site: call_site
         )
       end
@@ -85,7 +93,6 @@ module RailsSemanticLogger
           "Rendered",
           payload:   payload,
           duration:  event.duration,
-          metric:    "rails.view.render.partial",
           call_site: call_site
         )
       end
@@ -104,7 +111,6 @@ module RailsSemanticLogger
           "Rendered layout",
           payload:   payload,
           duration:  event.duration,
-          metric:    "rails.view.render.layout",
           call_site: call_site
         )
       end
@@ -127,39 +133,39 @@ module RailsSemanticLogger
           "Rendered",
           payload:   payload,
           duration:  event.duration,
-          metric:    "rails.view.render.collection",
           call_site: call_site
         )
       end
 
-      def start(name, id, payload)
-        if ["render_template.action_view", "render_layout.action_view"].include?(name) && should_log?
-          qualifier        = " layout" if name == "render_layout.action_view"
-          payload          = {template: from_rails_root(payload[:identifier])}
-          payload[:within] = from_rails_root(payload[:layout]) if payload[:layout]
-
-          logger.send(self.class.rendered_log_level, message: "Rendering#{qualifier}", payload: payload,
-                                                     call_site: call_site)
-        end
-
-        super
-      end
-
+      # Logs "Rendering" as a template or layout starts to render, at the rendered level, as the
+      # "Rendered" entries are, so that `config.rails_semantic_logger.rendered` shows both. Rails' own
+      # Start logs them at :debug whatever the level of its "Rendered" lines.
+      #
+      # Active Support may leave it out of the render events below that level (see
+      # SilencedBelowLevel).
       class Start
+        include RailsSemanticLogger::SilencedBelowLevel
+
         def start(name, _id, payload)
           return unless %w[render_template.action_view render_layout.action_view].include?(name)
 
-          qualifier        = " layout" if name == "render_layout.action_view"
-          payload          = {template: from_rails_root(payload[:identifier])}
-          payload[:within] = from_rails_root(payload[:layout]) if payload[:layout]
+          qualifier      = " layout" if name == "render_layout.action_view"
+          entry          = {template: from_rails_root(payload[:identifier])}
+          entry[:within] = from_rails_root(payload[:layout]) if payload[:layout]
+          level          = log_level_of(name)
 
-          logger.debug(message: "Rendering#{qualifier}", payload: payload, call_site: call_site)
+          logger.public_send(level, message: "Rendering#{qualifier}", payload: entry, call_site: call_site(level))
         end
 
         def finish(name, id, payload)
         end
 
         private
+
+        # The rendered level, which the log subscriber owns, as it is set now.
+        def log_level_of(_name)
+          LogSubscriber.rendered_log_level
+        end
 
         def from_rails_root(string)
           string = string.sub(rails_root, "")
@@ -175,21 +181,37 @@ module RailsSemanticLogger
           @logger ||= ::ActionView::Base.logger
         end
 
-        def call_site
-          LogSubscriber.call_site(logger, :debug)
+        def call_site(level)
+          LogSubscriber.call_site(logger, level)
         end
       end
 
       def self.attach_to(*)
-        ActiveSupport::Notifications.unsubscribe("render_template.action_view")
-        ActiveSupport::Notifications.unsubscribe("render_layout.action_view")
-        ActiveSupport::Notifications.subscribe("render_template.action_view",
-                                               RailsSemanticLogger::ActionView::LogSubscriber::Start.new)
-        ActiveSupport::Notifications.subscribe("render_layout.action_view",
-                                               RailsSemanticLogger::ActionView::LogSubscriber::Start.new)
+        %w[render_template.action_view render_layout.action_view].each do |name|
+          detach_start_listeners(name)
+          ActiveSupport::Notifications.subscribe(name, RailsSemanticLogger::ActionView::LogSubscriber::Start.new)
+        end
 
         super
       end
+
+      # Detaches the listeners that log "Rendering" when a render starts, Rails' own and any this
+      # subscriber attached before, and no other: the render events also reach the metrics, Rails'
+      # structured event subscriber, and any the application or another gem attached.
+      def self.detach_start_listeners(name)
+        ActiveSupport::Notifications.notifier.all_listeners_for(name).each do |listener|
+          next unless start_listener?(listener.instance_variable_get(:@delegate))
+
+          ActiveSupport::Notifications.unsubscribe(listener)
+        end
+      end
+
+      def self.start_listener?(delegate)
+        delegate.is_a?(RailsSemanticLogger::ActionView::LogSubscriber::Start) ||
+          (defined?(::ActionView::LogSubscriber::Start) && delegate.is_a?(::ActionView::LogSubscriber::Start))
+      end
+
+      private_class_method :detach_start_listeners, :start_listener?
 
       EMPTY = "".freeze
 
@@ -213,6 +235,12 @@ module RailsSemanticLogger
 
       def logger
         self.class.logger
+      end
+
+      # Every render is logged at the rendered level, which the application can change at any time,
+      # as are the "Rendering" entries, which are Start's.
+      def log_level_of(_name)
+        self.class.rendered_log_level
       end
 
       def call_site

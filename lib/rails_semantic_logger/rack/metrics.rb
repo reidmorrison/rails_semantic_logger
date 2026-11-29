@@ -1,4 +1,3 @@
-require "action_dispatch/http/request"
 require "rack/body_proxy"
 
 module RailsSemanticLogger

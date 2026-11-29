@@ -76,6 +76,8 @@ class RailsTest < Minitest::Test
       end
 
       it "keeps the framework's frames, shortened, when the application has none, as Rails' log does" do
+        skip "BACKTRACE turns off Rails' backtrace filters" if ENV["BACKTRACE"]
+
         assert_equal ["actionpack (8.1.4) lib/action_controller/metal.rb:9:in 'dispatch'"],
                      SemanticLogger.backtrace_cleaner.clean([gem_frame])
       end

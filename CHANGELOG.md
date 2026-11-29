@@ -221,7 +221,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `ActionController::InvalidAuthenticityToken`, is logged with the framework's frames shortened by
   the application's backtrace cleaner, as in Rails' log, such as `actionpack (8.1.4) lib/...`, rather
   than with the absolute path of every gem. `SemanticLogger.backtrace_cleaner` is now a
-  `RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`.
+  `RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`, and has only
+  `#clean(backtrace)`: add silencers and filters to `Rails.backtrace_cleaner`, as
+  `config/initializers/backtrace_silencers.rb` does, rather than to `SemanticLogger.backtrace_cleaner`.
 
 ## [Unreleased]
 

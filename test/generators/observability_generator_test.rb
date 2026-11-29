@@ -239,6 +239,31 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "does not end a statement at a semicolon inside a nested block or an interpolation" do
+    [
+      "{ |a| a.add(formatter: :json); [1].each { |x| x; x }; a.add_server(metric: :otlp) }",
+      "{ |a| a.add(file_name: \"log/\#{ENV['X']; 'a'}.log\"); a.add_server(metric: :otlp) }"
+    ].each do |block|
+      write("config/environments/development.rb",
+            "Rails.application.configure do\n  config.rails_semantic_logger.appenders #{block}\nend\n")
+
+      assert_includes run_generator, "sends its metrics to OTLP only sometimes", block
+    end
+  end
+
+  test "counts an add_server after an add on one line of an appenders block as sending only sometimes" do
+    several = <<~RUBY
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders do |appenders|
+          appenders.add(io: $stdout); appenders.add_server(metric: :otlp)
+        end
+      end
+    RUBY
+    write("config/environments/development.rb", several)
+
+    assert_includes run_generator, "sends its metrics to OTLP only sometimes"
+  end
+
   test "adds nothing to an appenders block with a condition on its end" do
     conditional = <<~RUBY
       Rails.application.configure do

@@ -84,9 +84,9 @@ module RailsSemanticLogger
 
       private
 
-      # What the appenders block that starts at the line always sends to OTLP (see #sends_to_otlp): its
-      # `add` lines at the block's own top level, with no condition of their own. Nothing when the
-      # block's statement has a condition.
+      # What the appenders block that starts at the line always sends to OTLP (see #sends_to_otlp): the
+      # `add` statements of its lines at the block's own top level that start with its parameter, each
+      # with no condition of its own. Nothing when the block's statement has a condition.
       def block_sends_to_otlp(index)
         last = statement_end(index)
         return [] if conditional?(without_comments(@lines[index..last].join))
@@ -98,24 +98,24 @@ module RailsSemanticLogger
 
         depth = indentation(@lines[inner.first])
         inner.flat_map do |i|
-          next [] unless indentation(@lines[i]) == depth && @lines[i].match?(/\A\s*#{name}\.add\b(?!_)/)
+          next [] unless indentation(@lines[i]) == depth && @lines[i].match?(/\A\s*#{name}\./)
 
-          statement = without_comments(@lines[i..statement_end(i)].join)
-          conditional?(statement) ? [] : otlp_kinds(statement)
+          adds_send_to_otlp(statements(without_comments(@lines[i..statement_end(i)].join)), name)
         end
       end
 
-      # `appenders { |a| a.add(...) }`, under the same rules as a block of several lines: each of its
-      # statements that is an `add` with no condition of its own, not an `add_server` or `add_console`
-      # beside it.
+      # `appenders { |a| a.add(...) }`: the `add` statements of its body, each with no condition of its
+      # own.
       def one_line_block_sends_to_otlp(source)
         block = source.match(/\{\s*\|\s*(?<name>\w+)\s*\|(?<body>.*)\}\s*\z/m)
-        return [] unless block
+        block ? adds_send_to_otlp(statements(block[:body]), block[:name]) : []
+      end
 
-        statements(block[:body]).flat_map do |statement|
-          next [] unless statement.match?(/\A#{block[:name]}\.add\b(?!_)/) && !conditional?(statement)
-
-          otlp_kinds(statement)
+      # What the statements of an appenders block whose parameter is `name` always send to OTLP: those
+      # of each `add` with no condition of its own, not of an `add_server` or `add_console` beside it.
+      def adds_send_to_otlp(statements, name)
+        statements.flat_map do |statement|
+          statement.match?(/\A#{name}\.add\b(?!_)/) && !conditional?(statement) ? otlp_kinds(statement) : []
         end
       end
 

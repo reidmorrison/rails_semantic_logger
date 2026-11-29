@@ -292,13 +292,24 @@ module RailsSemanticLogger
       end
 
       # Returns [Array<String>] the statements of the source, such as the body of a one-line block, as
-      # its semicolons separate them; a semicolon in a string is not one. The whole source, as one
-      # statement, when a piece does not parse, as for a semicolon inside a nested block.
+      # its top-level semicolons separate them. A semicolon inside a nested block or a string
+      # interpolation does not end one: the text up to it does not parse, so it is joined to what
+      # follows until it does. What still does not parse at the end is the last statement, as for a
+      # heredoc opened before a top-level semicolon, whose body Ripper reads after the rest of its line.
       def statements(source)
         pieces = [+""]
         Ripper.lex(source).each { |(_, type, token)| type == :on_semicolon ? pieces << +"" : pieces.last << token }
-        pieces = pieces.map(&:strip).reject(&:empty?)
-        pieces.all? { |piece| Ripper.sexp(piece) } ? pieces : [source.strip]
+        found   = []
+        pending = nil
+        pieces.each do |piece|
+          pending = pending ? "#{pending};#{piece}" : piece
+          next unless Ripper.sexp(pending)
+
+          found << pending
+          pending = nil
+        end
+        found << pending if pending
+        found.map(&:strip).reject(&:empty?)
       end
 
       # Whether the line is at the top level of the file's settings: as indented as the first line of

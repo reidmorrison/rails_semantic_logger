@@ -2,9 +2,9 @@ source "https://rubygems.org"
 
 gemspec
 
-# Semantic Logger v6 is not released yet. Until it is, take it from its v6 branch; then remove this
+# Semantic Logger v6 is not released yet. Until it is, take it from its main branch; then remove this
 # line and run `appraisal generate`, since CI installs from the gemfiles/ that it generates.
-gem "semantic_logger", github: "reidmorrison/semantic_logger", branch: "v6"
+gem "semantic_logger", github: "reidmorrison/semantic_logger", branch: "main"
 
 gem "appraisal"
 gem "puma"

@@ -49,7 +49,10 @@ module RailsSemanticLogger
         if @missing.empty?
           @sends_to_otlp = true
           # There are no appenders to add, but the hint to run this generator is out of date.
-          create_file(DEVELOPMENT, unhinted, force: true, verbose: false) unless unhinted == config
+          unless unhinted == config
+            create_file(DEVELOPMENT, unhinted, force: true, verbose: false)
+            say_status :update, "#{DEVELOPMENT}: remove the hint to run this generator"
+          end
           say_status :skip, "#{DEVELOPMENT} already sends its logs and metrics to OTLP", :yellow
           return
         end

@@ -345,14 +345,16 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     assert_match hint, configured
 
-    run_generator %w[--pretend]
-
+    assert_match(/update .*development.rb: remove the hint/, run_generator(%w[--pretend]))
     assert_file "config/environments/development.rb", configured
 
     output = run_generator
 
+    assert_match(/update .*development.rb: remove the hint/, output)
     assert_match(/already sends its logs and metrics to OTLP/, output)
     assert_file "config/environments/development.rb", configured.sub(hint, "")
+
+    refute_match(/remove the hint/, run_generator)
   end
 
   test "adds nothing to an appenders block inside a condition, and does not say the logs go to the stack" do

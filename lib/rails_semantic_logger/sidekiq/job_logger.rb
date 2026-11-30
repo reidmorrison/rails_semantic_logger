@@ -129,10 +129,11 @@ module RailsSemanticLogger
       end
 
       # Whether Sidekiq raised the exception after it interrupted an iterable job, such as at a deploy, and
-      # re-queued it, which its own metrics do not count as a failure. Only a Skip that Interrupted
-      # caused: a job can be skipped for other reasons. Sidekiq 7.3 added iterable jobs.
+      # re-queued it, which Sidekiq::Metrics does not count as a failure. Only a Skip that Interrupted
+      # caused: a job can be skipped for other reasons. Sidekiq 7.3 added iterable jobs, and only its
+      # server loads JobRetry.
       def interruption?(error)
-        return false unless defined?(::Sidekiq::Job::Interrupted)
+        return false unless defined?(::Sidekiq::JobRetry::Skip) && defined?(::Sidekiq::Job::Interrupted)
 
         error.is_a?(::Sidekiq::JobRetry::Skip) && error.cause.is_a?(::Sidekiq::Job::Interrupted)
       end

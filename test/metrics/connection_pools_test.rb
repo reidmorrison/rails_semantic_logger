@@ -47,6 +47,12 @@ module Metrics
         assert_equal [7, "{connection}"], reported[key("limit", pool: "animals")]
       end
 
+      it "reports once a pool that several roles share" do
+        shared = pool
+
+        assert_equal report(shared), report(shared, shared)
+      end
+
       it "reports no limit when a pool of that name has none" do
         reported = report(pool, pool(size: nil))
 

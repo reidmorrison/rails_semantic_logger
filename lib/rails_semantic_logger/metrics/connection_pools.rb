@@ -28,8 +28,10 @@ module RailsSemanticLogger
       end
 
       # pools: [Array<ActiveRecord::ConnectionAdapters::ConnectionPool>]
+      #   Each pool is reported once: Active Record lists one that several roles share, as they do in
+      #   transactional tests, once for each role.
       def initialize(pools)
-        @pools = pools
+        @pools = pools.uniq
       end
 
       # Reports the current state of the pools to `metrics`, as Semantic Logger's observe_metrics yields.

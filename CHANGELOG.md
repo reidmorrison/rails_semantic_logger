@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [6.0.0] - Unreleased
+## [6.0.0.beta1] - Unreleased
 
 - `rails generate rails_semantic_logger:install`, from 5.4, converts the appender options that v6
   removed. Setting one of them raises `NoMethodError`, which names the generator, except while
@@ -17,7 +17,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
   Docker Compose with sample traffic. CI runs it end to end and checks that every dashboard panel
   returns data.
-- Requires Semantic Logger v6 (`~> 6.0`). The two gems keep their major versions in step. See
+- Requires Semantic Logger v6, 6.0.0.beta1 or later (`~> 6.0.beta1`). The two gems keep their major
+  versions in step. See
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
   it records a `metric:` at every log level once a metric appender is added, and its metric
   appenders send a snapshot each interval.

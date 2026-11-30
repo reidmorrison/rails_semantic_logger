@@ -11,10 +11,17 @@ module RailsSemanticLogger
     # ActionDispatch::ShowExceptions renders, and the class of any exception that escapes. A
     # hijacked connection, such as a WebSocket, is not an HTTP response, so it is not recorded.
     #
+    # As each request arrives, including one whose connection is then hijacked, it also records
+    # `rack.request.queue.duration`: how long the request waited since the proxy's time, in seconds,
+    # without dimensions. It records none when the proxy gives no valid time. No convention covers it.
+    #
     # Knows: OpenTelemetry's attribute rules for HTTP server requests.
-    # Asks:  the Rack logger to record the metric.
+    # Asks:  RequestQueue how long the request waited, and the Rack logger to record the metrics.
     class Metrics
       NAME = "http.server.request.duration".freeze
+
+      # Outside `http.server`, which is OpenTelemetry's.
+      QUEUE_DURATION = "rack.request.queue.duration".freeze
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[http.request.method url.scheme http.route http.response.status_code error.type].freeze
@@ -71,6 +78,7 @@ module RailsSemanticLogger
       end
 
       def timed_call(env)
+        record_queue(env)
         start                 = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
         arrival               = Arrival.new(env, self)
         status, headers, body = @app.call(env)
@@ -83,6 +91,14 @@ module RailsSemanticLogger
       rescue Exception => e # rubocop:disable Lint/RescueException -- recorded, then raised again
         record(env, start, nil, e, arrival: arrival)
         raise
+      end
+
+      # Records how long the request waited before it arrived. Never raises, as for #record.
+      def record_queue(env)
+        duration_ms = RequestQueue.new(env).duration_ms
+        logger.time(QUEUE_DURATION, duration: duration_ms) if duration_ms
+      rescue StandardError
+        nil
       end
 
       # Records the request. Never raises, so that a metric cannot fail the request, nor hide the

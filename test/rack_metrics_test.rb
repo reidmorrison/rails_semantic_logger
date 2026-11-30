@@ -66,6 +66,35 @@ class RackMetricsTest < Minitest::Test
       )
     end
 
+    describe "the request queue" do
+      def env(headers) = ::Rack::MockRequest.env_for("http://example.com/articles/1", headers)
+
+      def queued(metrics) = metrics.select { |metric| metric.name == "rack.request.queue.duration" }
+
+      it "records how long the request waited, in seconds, without dimensions, as it arrives" do
+        env     = env("HTTP_X_REQUEST_START" => "t=#{Time.now.to_f - 2}")
+        metrics = semantic_logger_metrics { @body = middleware.call(env)[2] }
+
+        metric = assert_metric(metrics, name: "rack.request.queue.duration", kind: :histogram, unit: "s")
+
+        assert_in_delta 2, metric.value, 1
+        assert_empty metric.dimensions.to_h
+        assert_empty(queued(semantic_logger_metrics { @body.close }))
+      end
+
+      it "records nothing when the proxy gives no valid time" do
+        assert_empty queued(request)
+        assert_empty queued(request(env("HTTP_X_REQUEST_START" => "now")))
+      end
+
+      it "never fails the request for a header that is not valid UTF-8" do
+        metrics = request(env("HTTP_X_REQUEST_START" => "t=\xff"))
+
+        assert_empty queued(metrics)
+        assert_metric(metrics, name: "http.server.request.duration")
+      end
+    end
+
     it "prefixes the route with the application root" do
       env = ::Rack::MockRequest.env_for("https://example.com/blog/articles/1", "SCRIPT_NAME" => "/blog")
 

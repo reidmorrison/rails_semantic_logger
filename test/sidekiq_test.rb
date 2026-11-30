@@ -324,6 +324,56 @@ class SidekiqTest < Minitest::Test
                        assert_metric(metrics, name: "messaging.process.duration").dimensions["error.type"]
         end
 
+        it "records no error.type for an iterable job that Sidekiq interrupted and re-queued" do
+          skip "Sidekiq 7.3 added iterable jobs" unless defined?(Sidekiq::Job::InterruptHandler)
+
+          job_logger     = RailsSemanticLogger::Sidekiq::JobLogger.new(config)
+          item           = {"class" => "BadJob", "jid" => "1", "enqueued_at" => Time.now.to_f}
+          handler        = Sidekiq::Job::InterruptHandler.new
+          handler.config = config
+          requeued       = []
+          client         = Object.new
+          client.define_singleton_method(:push) { |job| requeued << job }
+          raised = nil
+
+          metrics = semantic_logger_metrics do
+            Sidekiq::Client.stub(:new, client) do
+              raised = assert_raises(Sidekiq::JobRetry::Skip) do
+                job_logger.call(item, "default") do
+                  handler.call(nil, item, "default") { raise Sidekiq::Job::Interrupted }
+                end
+              end
+            end
+          end
+
+          # Sidekiq still gets the exception that it acknowledges the job for, with its cause.
+          assert_kind_of Sidekiq::Job::Interrupted, raised.cause
+          assert_equal [item], requeued
+
+          duration = assert_metric(metrics, name: "messaging.process.duration", kind: :histogram)
+
+          refute duration.dimensions.key?("error.type")
+          assert_equal "BadJob", duration.dimensions["messaging.sidekiq.job.class"]
+        end
+
+        it "records the error.type of a job skipped for any other reason" do
+          job_logger = RailsSemanticLogger::Sidekiq::JobLogger.new(config)
+          item       = {"class" => "BadJob", "jid" => "1", "enqueued_at" => Time.now.to_f}
+
+          metrics = semantic_logger_metrics do
+            assert_raises(Sidekiq::JobRetry::Skip) do
+              job_logger.call(item, "default") do
+                raise ArgumentError, "boom"
+              rescue ArgumentError
+                raise Sidekiq::JobRetry::Skip
+              end
+            end
+          end
+
+          assert_equal "ArgumentError",
+                       assert_metric(metrics, name: "messaging.process.duration").dimensions["error.type"]
+        end
+
         it "records the exception class as the error.type of the job's duration" do
           metrics = semantic_logger_metrics do
             assert_raises(ArgumentError) { processor.send(:process, uow) }

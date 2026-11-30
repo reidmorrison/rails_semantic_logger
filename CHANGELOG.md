@@ -74,7 +74,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     would record as a counter. A job with no `enqueued_at` records none.
   - `messaging.process.duration` (was `sidekiq.job.perform`): how long the job ran, a histogram in
     seconds, with the same dimensions plus `messaging.operation.name` (`process`),
-    `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raises.
+    `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raises. An
+    iterable job that Sidekiq interrupts and re-queues, such as at a deploy, has no `error.type`.
   - `RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false` and Sidekiq 8's
     `skip_default_job_logging` turn off only the log entries now. The entries no longer carry a
     `metric`.

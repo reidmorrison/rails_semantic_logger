@@ -333,6 +333,30 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  test "drops only the hint to run it when development already sends to OTLP, unless pretending" do
+    Rails::Generators.invoke("rails_semantic_logger:install", [], destination_root: destination_root, behavior: :invoke,
+                                                                  quiet: true)
+    hint       = %r{\n *# To also send the logs and metrics to a local.*\n *#   bin/rails generate .*:observability\n}
+    configured = File.read(destination_path("config/environments/development.rb")).sub(
+      "    appenders.add_server",
+      "    appenders.add(appender: :otlp)\n    appenders.add(metric: :otlp)\n    appenders.add_server"
+    )
+    write("config/environments/development.rb", configured)
+
+    assert_match hint, configured
+
+    assert_match(/update .*development.rb: remove the hint/, run_generator(%w[--pretend]))
+    assert_file "config/environments/development.rb", configured
+
+    output = run_generator
+
+    assert_match(/update .*development.rb: remove the hint/, output)
+    assert_match(/already sends its logs and metrics to OTLP/, output)
+    assert_file "config/environments/development.rb", configured.sub(hint, "")
+
+    refute_match(/remove the hint/, run_generator)
+  end
+
   test "adds nothing to an appenders block inside a condition, and does not say the logs go to the stack" do
     conditional = <<~RUBY
       Rails.application.configure do

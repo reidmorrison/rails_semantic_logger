@@ -17,7 +17,8 @@ module Metrics
         metric = assert_metric(metrics, name: "db.client.operation.duration", kind: :histogram, unit: "s")
 
         assert_equal "sqlite", metric.dimensions["db.system.name"]
-        assert_equal "SELECT", metric.dimensions["db.operation.name"]
+        assert_equal "Sample Load", metric.dimensions["db.query.summary"]
+        refute metric.dimensions.key?("db.operation.name")
         assert_equal "test", metric.dimensions["db.namespace"]
         refute metric.dimensions.key?("rails.active_record.query.name")
       end
@@ -71,12 +72,12 @@ module Metrics
         assert_equal 1, db_metrics(metrics).size, metrics.map(&:to_h)
       end
 
-      it "never fails a query whose SQL is not valid UTF-8" do
+      it "records a query whose SQL is not valid UTF-8, without a summary" do
         sql = "SELECT * FROM samples WHERE name = '\xff'".dup.force_encoding("UTF-8")
 
         metrics = db_metrics(semantic_logger_metrics { Sample.connection.select_all(sql) })
 
-        refute assert_metric(metrics, name: "db.client.operation.duration").dimensions.key?("db.operation.name")
+        refute assert_metric(metrics, name: "db.client.operation.duration").dimensions.key?("db.query.summary")
       end
 
       it "records the error.type of a query that failed" do
@@ -96,46 +97,55 @@ module Metrics
         assert_equal "_OTHER", subscriber.send(:dimensions, payload)["error.type"]
       end
 
-      describe "operation" do
+      describe "query summary" do
         let(:subscriber) { RailsSemanticLogger::Metrics::ActiveRecord.new }
 
-        def operation(sql) = subscriber.send(:operation, sql)
+        def query_summary(name) = subscriber.send(:query_summary, name)
 
-        it "is the leading keyword, after any comments" do
-          assert_equal "SELECT", operation("/*application:Dummy*/ select 1")
-          assert_equal "BEGIN", operation("BEGIN")
+        it "is the name that Rails gives a query" do
+          ["Article Load", "Admin::User Count", "Article Update All", "Article Exists?", "Article Bulk Upsert",
+           "TRANSACTION"].each { |name| assert_equal name, query_summary(name) }
         end
 
-        it "is nil for several statements" do
-          assert_nil operation("SELECT 1; SELECT 2")
+        it "is nil for a query without a name of its own" do
+          [nil, "", "SQL", :load].each { |name| assert_nil query_summary(name) }
         end
 
-        it "is the keyword after a line comment" do
-          assert_equal "SELECT", operation("-- report\nSELECT 1")
+        it "is nil for a name that the application gave, which can hold changing or sensitive values" do
+          ["Monthly report", "Report for a@b.com", "User 42 Load", "Article Load 42", "article Load", "Article",
+           "Article Load\n", "Article Load \xff"].each { |name| assert_nil query_summary(name) }
         end
 
-        it "is the keyword of one statement with a semicolon in a string" do
-          assert_equal "INSERT", operation("INSERT INTO notes (body) VALUES ('a; b')")
+        it "is nil for an anonymous model, whose name holds its address" do
+          assert_nil query_summary("#{Class.new} Create")
         end
+      end
 
-        it "is the keyword of one statement with a semicolon in a MySQL escaped string or a trailing comment" do
-          assert_equal "INSERT", operation("INSERT INTO t VALUES ('a\\'; b')")
-          assert_equal "SELECT", operation("SELECT 1 /* a; b */")
-          assert_equal "SELECT", operation("SELECT 1; -- done")
+      it "records each name that Rails gives a model's queries" do
+        # Rolled back, as the database is checked in.
+        metrics = semantic_logger_metrics do
+          Sample.transaction do
+            sample = Sample.create!(name: "summary")
+            sample.update!(name: "changed")
+            Sample.where(name: "none").update_all(name: "other")
+            Sample.where(name: "none").pluck(:name)
+            Sample.exists?(name: "none")
+            Sample.count
+            Sample.maximum(:id)
+            Sample.insert_all([{name: "a"}, {name: "b"}])
+            sample.destroy!
+            Sample.where(name: %w[a b]).delete_all
+            raise ActiveRecord::Rollback
+          end
         end
+        summaries = db_metrics(metrics).filter_map { |metric| metric.dimensions["db.query.summary"] }
 
-        it "reads an apostrophe in a comment as part of the comment" do
-          assert_equal "SELECT", operation("SELECT 1 /* it's */, 'a;b'")
-          assert_nil operation("SELECT 1 -- it's\n; DELETE FROM t WHERE a = 'x'")
-        end
-
-        it "is nil for SQL that is not valid UTF-8" do
-          assert_nil operation("SELECT '\xff'".dup.force_encoding("UTF-8"))
-        end
-
-        it "is the keyword of one statement that ends with a semicolon" do
-          assert_equal "DELETE", operation("DELETE FROM samples;")
-        end
+        assert_equal(
+          ["Sample Bulk Insert", "Sample Count", "Sample Create", "Sample Delete All", "Sample Destroy",
+           "Sample Exists?", "Sample Maximum", "Sample Pluck", "Sample Update",
+           "Sample Update All", "TRANSACTION"],
+          summaries.uniq.sort
+        )
       end
     end
   end

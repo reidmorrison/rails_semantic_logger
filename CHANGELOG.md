@@ -116,9 +116,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   Rails 8.1+ Rails' structured event subscriber: only the listeners that log "Rendering".
 - Active Record: record `db.client.operation.duration`, OpenTelemetry's stable database client
   metric, a histogram in seconds of each query sent to the database, with `db.system.name`
-  (`postgresql`, `mysql`, `sqlite`, ...), `db.namespace`, `db.operation.name` (the statement's leading
-  keyword, for a single statement), and `error.type`. Queries served from the query cache, and
-  `SCHEMA` and `EXPLAIN` queries, are left out. Active Record had no metric before.
+  (`postgresql`, `mysql`, `sqlite`, ...), `db.namespace`, `db.query.summary`, and `error.type`. The
+  summary is the name that Rails gives the query: `TRANSACTION`, or a model and an operation, such as
+  `Article Load` or `Admin::User Update All`. A query with any other name, which an application can
+  choose and could hold values that change or are sensitive, has no summary. Only the shape of the
+  name is checked, so do not put changing values in names of that shape, such as `Tenant42 Load`.
+  Queries served from the query cache, and `SCHEMA` and `EXPLAIN` queries, are left out. Active
+  Record had no metric before.
 - Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was
   `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
   `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and

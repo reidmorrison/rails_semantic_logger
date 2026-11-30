@@ -121,6 +121,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Article Load` or `Admin::User Update All`. A query with any other name, which an application can
   choose and could hold values that change or are sensitive, has no summary. Only the shape of the
   name is checked, so do not put changing values in names of that shape, such as `Tenant42 Load`.
+  Rails names some of its own queries `SQL`, so they have none: before Rails 8.1, the one that loads
+  the records of `eager_load`, and on any version, the one that first finds their ids, as when there
+  is also a limit on a collection association.
   Queries served from the query cache, and `SCHEMA` and `EXPLAIN` queries, are left out. Active
   Record had no metric before.
 - Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was

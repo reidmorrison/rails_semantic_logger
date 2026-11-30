@@ -38,7 +38,10 @@ module RailsSemanticLogger
         "OracleEnhanced" => "oracle.db"
       }.freeze
 
-      # The operations that Rails ends the name of a model's query with, such as "Article Load".
+      # The operations that Rails ends the name of a model's query with, such as "Article Load". Rails
+      # names the query that loads the records of eager_load "Eager Load" from 8.1, and "SQL" before, as
+      # it always names the one that first finds their ids for a limit. It names that of ids "Ids" until
+      # 8.1, and "Pluck" after.
       QUERY_OPERATIONS = [
         "Load", "Eager Load", "Create", "Update", "Update All", "Destroy", "Delete All",
         "Insert", "Bulk Insert", "Upsert", "Bulk Upsert", "Pluck", "Ids", "Exists?",
@@ -108,8 +111,9 @@ module RailsSemanticLogger
         nil
       end
 
-      # The name that Rails gave the query, or nil when it is not one of Rails' own names. Never taken
-      # from the SQL, as OpenTelemetry's SQL conventions ask.
+      # The name that Rails gave the query, or nil when it is not one of Rails' own names. OpenTelemetry's
+      # conventions take a summary from instrumentation hooks, such as this one, or from parsing the
+      # SQL, which this does not do.
       def query_summary(name)
         name if name.is_a?(String) && name.valid_encoding? && QUERY_SUMMARY.match?(name)
       end

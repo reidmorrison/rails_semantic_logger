@@ -11,7 +11,7 @@ module Metrics
         metrics.select { |metric| metric.name == "db.client.operation.duration" }
       end
 
-      it "records a query with the system, database, operation and query name" do
+      it "records a query with the system, database and summary, and without an operation" do
         metrics = db_metrics(semantic_logger_metrics { Sample.where(name: "x").to_a })
 
         metric = assert_metric(metrics, name: "db.client.operation.duration", kind: :histogram, unit: "s")
@@ -103,8 +103,10 @@ module Metrics
         def query_summary(name) = subscriber.send(:query_summary, name)
 
         it "is the name that Rails gives a query" do
-          ["Article Load", "Admin::User Count", "Article Update All", "Article Exists?", "Article Bulk Upsert",
-           "TRANSACTION"].each { |name| assert_equal name, query_summary(name) }
+          ["Article Load", "Article Eager Load", "Admin::User Count", "Article Update All", "Article Exists?",
+           "Article Bulk Upsert", "TRANSACTION"].each do |name|
+            assert_equal name, query_summary(name)
+          end
         end
 
         it "is nil for a query without a name of its own" do
@@ -121,31 +123,38 @@ module Metrics
         end
       end
 
-      it "records each name that Rails gives a model's queries" do
+      it "records the summary of the queries of a model" do
         # Rolled back, as the database is checked in.
         metrics = semantic_logger_metrics do
           Sample.transaction do
             sample = Sample.create!(name: "summary")
             sample.update!(name: "changed")
             Sample.where(name: "none").update_all(name: "other")
+            Sample.where(name: "none").to_a
             Sample.where(name: "none").pluck(:name)
+            Sample.where(name: "none").ids
             Sample.exists?(name: "none")
             Sample.count
+            Sample.sum(:id)
+            Sample.average(:id)
+            Sample.minimum(:id)
             Sample.maximum(:id)
+            Sample.insert_all([{name: "a"}])
             Sample.insert_all([{name: "a"}, {name: "b"}])
+            Sample.upsert_all([{id: sample.id, name: "a"}])
+            Sample.upsert_all([{id: sample.id, name: "a"}, {id: sample.id + 1, name: "b"}])
             sample.destroy!
             Sample.where(name: %w[a b]).delete_all
             raise ActiveRecord::Rollback
           end
         end
         summaries = db_metrics(metrics).filter_map { |metric| metric.dimensions["db.query.summary"] }
+        expected  = ["Average", "Bulk Insert", "Bulk Upsert", "Count", "Create", "Delete All", "Destroy", "Exists?",
+                     "Insert", "Load", "Maximum", "Minimum", "Pluck", "Sum", "Update", "Update All", "Upsert"]
+        # Rails 8.2 names the query of ids "Pluck".
+        expected << "Ids" if ActiveRecord.version < Gem::Version.new("8.2.0.alpha")
 
-        assert_equal(
-          ["Sample Bulk Insert", "Sample Count", "Sample Create", "Sample Delete All", "Sample Destroy",
-           "Sample Exists?", "Sample Maximum", "Sample Pluck", "Sample Update",
-           "Sample Update All", "TRANSACTION"],
-          summaries.uniq.sort
-        )
+        assert_equal (expected.map { |operation| "Sample #{operation}" } + ["TRANSACTION"]).sort, summaries.uniq.sort
       end
     end
   end

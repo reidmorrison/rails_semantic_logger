@@ -75,6 +75,18 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # The metrics are sent every 10 seconds, so a shorter interval would divide 10 seconds of them by less.
+  test "gives every rate an interval longer than the one between the metrics" do
+    run_generator
+
+    rates = dashboard_panels.select do |panel|
+      panel.fetch("targets", []).any? { |target| target["rawSql"].include?("$__interval_s") }
+    end
+
+    refute_empty rates
+    rates.each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
+  end
+
   test "lists every environment's appenders, then adds the OTLP ones to development" do
     run_generator
 

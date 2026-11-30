@@ -42,10 +42,14 @@ module RailsSemanticLogger
         # `rails destroy` must not delete development's settings.
         return if behavior == :revoke
 
-        settings = ObservabilitySettings.new(AppendersBlock.without_observability_hint(development_config))
+        config   = development_config
+        unhinted = AppendersBlock.without_observability_hint(config)
+        settings = ObservabilitySettings.new(unhinted)
         @missing = missing_otlp(settings)
         if @missing.empty?
           @sends_to_otlp = true
+          # There are no appenders to add, but the hint to run this generator is out of date.
+          create_file(DEVELOPMENT, unhinted, force: true, verbose: false) unless unhinted == config
           say_status :skip, "#{DEVELOPMENT} already sends its logs and metrics to OTLP", :yellow
           return
         end

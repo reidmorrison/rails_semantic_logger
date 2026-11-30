@@ -229,7 +229,25 @@
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "action"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the logs of this action",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-action=${__data.fields.action:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {},
       "description": "Controller actions by p95 of rails.action_controller.process_action.duration.",

@@ -87,7 +87,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this job",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -124,7 +130,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this error",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -160,7 +172,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s"
+          "unit": "s",
+          "links": [
+            {
+              "title": "Show the logs of this job",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -232,7 +250,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this job",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },

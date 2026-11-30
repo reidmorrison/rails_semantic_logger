@@ -121,7 +121,9 @@ def add_demo_database_endpoints
         number = params[:taken] == "1" || rand < 0.2 ? 1 : rand(1..1000)
         Customer.create!(name: "Customer \#{number}", email: "customer-\#{number}@example.com")
         render json: {status: "created"}
-      rescue ActiveRecord::RecordNotUnique
+      rescue ActiveRecord::RecordNotUnique => e
+        # Logged with its exception, which the Database dashboard's link to the logs finds.
+        logger.warn("Email is taken", e)
         render json: {status: "taken"}, status: :conflict
       end
     end

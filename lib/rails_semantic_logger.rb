@@ -26,6 +26,7 @@ module RailsSemanticLogger
   module Rack
     autoload :Logger, "rails_semantic_logger/rack/logger"
     autoload :Metrics, "rails_semantic_logger/rack/metrics"
+    autoload :RequestQueue, "rails_semantic_logger/rack/request_queue"
   end
 
   module Sidekiq

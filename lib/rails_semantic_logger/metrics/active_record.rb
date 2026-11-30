@@ -3,6 +3,7 @@ module RailsSemanticLogger
     # Records each query that Active Record sends to its database as `db.client.operation.duration`,
     # OpenTelemetry's stable database client metric, in seconds. It leaves out the queries that never
     # reach the database (served from the query cache) and those that Rails runs to read the schema.
+    # Each is summarized by the name that Rails gives it, such as "Article Load" (see QUERY_SUMMARY).
     #
     # Counts each strict loading violation that Active Record reports instead of raising, while
     # `action_on_strict_loading_violation` is :log, as `rails.active_record.strict_loading_violations`,
@@ -15,7 +16,7 @@ module RailsSemanticLogger
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[
-        db.system.name db.namespace db.operation.name error.type rails.active_record.model
+        db.system.name db.namespace db.query.summary error.type rails.active_record.model
         rails.active_record.association
       ].freeze
 
@@ -37,15 +38,24 @@ module RailsSemanticLogger
         "OracleEnhanced" => "oracle.db"
       }.freeze
 
-      # Comments that Rails' query log tags, or the application, put before the statement.
-      LEADING_COMMENTS = %r{\A\s*(?:(?:/\*.*?\*/|--[^\n]*)\s*)*}m
+      # The operations that Rails ends the name of a model's query with, such as "Article Load". Rails
+      # names the query that loads the records of eager_load "Eager Load" from 8.1, and "SQL" before, as
+      # it always names the one that first finds their ids for a limit. It names that of ids "Ids" until
+      # 8.1, and "Pluck" after.
+      QUERY_OPERATIONS = [
+        "Load", "Eager Load", "Create", "Update", "Update All", "Destroy", "Delete All",
+        "Insert", "Bulk Insert", "Upsert", "Bulk Upsert", "Pluck", "Ids", "Exists?",
+        "Count", "Sum", "Average", "Minimum", "Maximum"
+      ].freeze
 
-      # String literals and comments, which can hold a semicolon that does not end the statement, such as
-      # the query log tags that Rails appends. One pattern, so that whichever starts first wins: an
-      # apostrophe in a comment is not a literal. A literal takes the '' escape of the standard and the
-      # \' escape of MySQL, so on PostgreSQL and SQLite a literal that ends in a backslash is misread,
-      # and the statement is then recorded without an operation.
-      LITERALS_AND_COMMENTS = %r{'(?:[^'\\]|\\.|'')*'|/\*.*?\*/|--[^\n]*}m
+      # The query names that Rails gives: "TRANSACTION", or the name of a model and an operation. An
+      # application can give a query any other name, which could hold values that change or are
+      # sensitive, as could the name of an anonymous model, so those are left out. Only the shape of the
+      # name is checked, not whether it names a model.
+      QUERY_SUMMARY = /
+        \A(?:TRANSACTION|
+        [[:upper:]][[:word:]]*(?:::[[:upper:]][[:word:]]*)*[ ](?:#{Regexp.union(QUERY_OPERATIONS).source}))\z
+      /x
 
       def sql(event)
         payload = event.payload
@@ -75,8 +85,8 @@ module RailsSemanticLogger
           namespace                    = namespace(connection)
           dimensions["db.namespace"]   = namespace if namespace
         end
-        operation = operation(payload[:sql])
-        dimensions["db.operation.name"] = operation if operation
+        summary                        = query_summary(payload[:name])
+        dimensions["db.query.summary"] = summary if summary
         failure                  = raised_error_type(payload)
         dimensions["error.type"] = failure if failure
         dimensions
@@ -101,23 +111,11 @@ module RailsSemanticLogger
         nil
       end
 
-      # The statement's leading keyword, such as SELECT or BEGIN, for a single statement only: the
-      # conventions name no single operation for several.
-      def operation(sql)
-        return unless sql.is_a?(String) && sql.valid_encoding?
-
-        statement = sql.sub(LEADING_COMMENTS, "")
-        return if several_statements?(statement)
-
-        statement[/\A\w+/]&.upcase
-      end
-
-      # Whether the SQL holds more than one statement: a semicolon with more SQL after it, outside any
-      # string literal or comment. Only SQL with a semicolon is scanned, since a bulk insert can be large.
-      def several_statements?(statement)
-        return false unless statement.include?(";")
-
-        statement.gsub(LITERALS_AND_COMMENTS, "").rstrip.chomp(";").include?(";")
+      # The name that Rails gave the query, or nil when it is not one of Rails' own names. OpenTelemetry's
+      # conventions take a summary from instrumentation hooks, such as this one, or from parsing the
+      # SQL, which this does not do.
+      def query_summary(name)
+        name if name.is_a?(String) && name.valid_encoding? && QUERY_SUMMARY.match?(name)
       end
     end
   end

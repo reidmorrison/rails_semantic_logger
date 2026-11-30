@@ -44,7 +44,13 @@ class DemoTraffic
   # seconds between the readings of the connection pool, so that some readings see it.
   def connections(threads: 3, seconds: 40)
     deadline = Time.now + seconds
-    Array.new(threads) { Thread.new { get("/totals") while Time.now < deadline } }.each(&:join)
+    load     = lambda do
+      while Time.now < deadline
+        get("/totals")
+        sleep(0.05) # Do not spin while the app cannot be reached.
+      end
+    end
+    Array.new(threads) { Thread.new(&load) }.each(&:join)
   end
 
   private

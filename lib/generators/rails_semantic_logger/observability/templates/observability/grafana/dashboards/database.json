@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])) AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])) AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -388,7 +388,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Used and idle connections, and the most allowed, from the last reading of each process, added together. A process that ended during an interval still counts in it, so a restart can show as a brief rise. A pool without a limit has no limit line.",
+      "description": "Used and idle connections, and the most allowed, from the last reading of each process, added together. A process that ended during an interval still counts in it, so a restart can show as a brief rise, and the newest point is low until every process has sent its reading. A pool without a limit has no limit line.",
       "id": 11
     },
     {
@@ -415,7 +415,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])) AS series,\n       maxIf(Value, MetricName = 'db.client.connection.count') / maxIf(Value, MetricName = 'db.client.connection.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'db.client.connection.limit'\n       OR (MetricName = 'db.client.connection.count' AND Attributes['db.client.connection.state'] = 'used'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nHAVING maxIf(Value, MetricName = 'db.client.connection.limit') > 0\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series,\n       maxIf(Value, MetricName = 'db.client.connection.count') / maxIf(Value, MetricName = 'db.client.connection.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'db.client.connection.limit'\n       OR (MetricName = 'db.client.connection.count' AND Attributes['db.client.connection.state'] = 'used'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nHAVING maxIf(Value, MetricName = 'db.client.connection.limit') > 0\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -477,7 +477,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])) AS series, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'db.client.connection.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'db.client.connection.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nORDER BY time"
         }
       ],
       "fieldConfig": {

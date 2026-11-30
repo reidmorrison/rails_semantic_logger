@@ -134,10 +134,10 @@ def add_demo_database_endpoints
       THREADS = 8
 
       def show
-        threads = Array.new(THREADS) { Thread.new { Rails.application.executor.wrap { total } } }
-        # Lets the threads load classes, which this request would otherwise keep them from in development.
-        totals  = ActiveSupport::Dependencies.interlock.permit_concurrent_loads { threads.map(&:value) }
-        render json: {total: totals.first}
+        # Not in the executor, as Rails does not reload the code until this request ends: a thread that
+        # waited for a reload to start would never end, nor would this request, which waits for it.
+        threads = Array.new(THREADS) { Thread.new { total } }
+        render json: {total: threads.map(&:value).first}
       end
 
       private

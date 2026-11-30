@@ -136,6 +136,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   is also a limit on a collection association.
   Queries served from the query cache, and `SCHEMA` and `EXPLAIN` queries, are left out. Active
   Record had no metric before.
+- Active Record: report the state of its connection pools each time the metrics are collected, with
+  OpenTelemetry's up-down counters: `db.client.connection.count`, the open connections by
+  `db.client.connection.state` (`used` or `idle`), `db.client.connection.limit`, and
+  `db.client.connection.pending_requests`, the threads waiting for a connection. Each has
+  `db.client.connection.pool.name`, the name of the database configuration, such as `primary`, and
+  pools of the same name are added together. A dead connection, which a thread checked out and never
+  returned before it ended, counts as `used` until Rails reclaims it. On Rails 8.1 and later, a pool
+  without a limit has no `db.client.connection.limit`. Each process reports its own pools.
 - Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was
   `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
   `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and

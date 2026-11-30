@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-rails",
   "title": "Rails",
-  "description": "Requests, views, cache and database, from the Rails metrics that Rails Semantic Logger records.",
+  "description": "Requests, views and cache, from the Rails metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "rails"
@@ -319,92 +319,6 @@
       "options": {},
       "description": "Cache reads per second from rails.cache.operation.duration, hits against misses.",
       "id": 9
-    },
-    {
-      "type": "row",
-      "title": "Database",
-      "collapsed": false,
-      "gridPos": {
-        "x": 0,
-        "y": 26,
-        "w": 24,
-        "h": 1
-      },
-      "panels": [],
-      "id": 10
-    },
-    {
-      "type": "timeseries",
-      "title": "Queries by summary",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 27,
-        "w": 12,
-        "h": 8
-      },
-      "interval": "30s",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "queryType": "timeseries",
-          "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Count) DESC LIMIT 10\n  )\nGROUP BY time, summary\nORDER BY time"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops"
-        },
-        "overrides": []
-      },
-      "options": {},
-      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries. Cached and schema queries are not counted.",
-      "id": 11
-    },
-    {
-      "type": "timeseries",
-      "title": "Query latency p95 by summary",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 27,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "queryType": "timeseries",
-          "format": 0,
-          "rawSql": "SELECT time, summary, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Sum) DESC LIMIT 10\n  )\n  GROUP BY time, summary\n)\nORDER BY time"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "options": {},
-      "description": "p95 of db.client.operation.duration, for the 10 summaries that take the most time in total.",
-      "id": 12
     }
   ]
 }

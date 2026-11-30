@@ -15,10 +15,10 @@ require "uri"
 
 class DashboardCheck
   # The text that each dashboard variable takes while checking. A search or request id left empty
-  # matches every entry.
+  # matches every entry, and the process "all" matches every process.
   def initialize(dashboards_dir:, service:, grafana_url:, since_minutes:, skip:)
     @dashboards_dir = dashboards_dir
-    @variables      = {"service" => service, "search" => "", "request_id" => ""}
+    @variables      = {"service" => service, "search" => "", "request_id" => "", "process" => "all"}
     @grafana        = URI(grafana_url)
     @since_ms       = since_minutes * 60_000
     @skip           = skip

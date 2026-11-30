@@ -11,7 +11,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   block it writes also lists, commented out, text on stdout plus the logs and metrics over OTLP.
 - Add `rails generate rails_semantic_logger:observability`, which adds a local observability stack
   for development: an OpenTelemetry Collector, ClickHouse and Grafana in `compose.observability.yml`,
-  with Grafana's ClickHouse data source and the Rails, Jobs and Logs dashboards provisioned. It runs
+  with Grafana's ClickHouse data source and the Rails, Database, Jobs and Logs dashboards provisioned. It runs
   `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp` appender
   to the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in

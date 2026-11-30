@@ -1,0 +1,515 @@
+{
+  "uid": "semantic-logger-database",
+  "title": "Database",
+  "description": "Queries, the actions that run them, and connection pools, from the Active Record and Action Controller metrics that Rails Semantic Logger records.",
+  "tags": [
+    "semantic_logger",
+    "database"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "refresh": 2,
+        "sort": 1,
+        "current": {}
+      },
+      {
+        "name": "process",
+        "label": "Process",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "refresh": 2,
+        "sort": 0,
+        "current": {}
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Semantic Logger",
+      "type": "dashboards",
+      "tags": [
+        "semantic_logger"
+      ],
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "type": "row",
+      "title": "Queries",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 1
+    },
+    {
+      "type": "timeseries",
+      "title": "Queries by summary",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Count) DESC LIMIT 10\n  )\nGROUP BY time, summary\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "displayName": "${__field.labels.summary}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries. Cached and schema queries are not counted.",
+      "id": 2
+    },
+    {
+      "type": "timeseries",
+      "title": "Time in queries by summary",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary, sum(Sum) / $__interval_s AS busy\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Sum) DESC LIMIT 10\n  )\nGROUP BY time, summary\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "displayName": "${__field.labels.summary}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Seconds spent in queries per second, for the 10 summaries that take the most time in total: 1 is the same as one query always running.",
+      "id": 3
+    },
+    {
+      "type": "timeseries",
+      "title": "Query latency p95 by summary",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, summary, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Sum) DESC LIMIT 10\n  )\n  GROUP BY time, summary\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "displayName": "${__field.labels.summary}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p95 of db.client.operation.duration, for the 10 summaries that take the most time in total.",
+      "id": 4
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed queries by error",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] != ''\nGROUP BY time, error\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "displayName": "${__field.labels.error}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Queries that raised, per second, by error.type. Empty while no query fails.",
+      "id": 5
+    },
+    {
+      "type": "table",
+      "title": "Queries by total time",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT summary,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1), 3) AS total_s,\n       round(100 * sumIf(Sum, i = 1) / sum(sumIf(Sum, i = 1)) OVER (), 1) AS percent_of_time,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 2) AS mean_ms,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 2) AS p95_ms,\n       sumIf(Count, i = 1 AND failed) AS failed_calls\nFROM (\n  SELECT if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary, Attributes['error.type'] != '' AS failed, PositiveOffset, Scale, Count, Sum, c, i\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY summary\nORDER BY total_s DESC\nLIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "description": "The summaries that take the most time in total: a fast query that runs often can cost more than a slow one. percent_of_time is of the time of every query.",
+      "id": 6
+    },
+    {
+      "type": "row",
+      "title": "Queries per action",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 7
+    },
+    {
+      "type": "table",
+      "title": "Actions with the most queries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1), 1) AS mean_queries,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c)) AS p95_queries,\n       max(Max) AS max_queries,\n       sumIf(Sum, i = 1) AS total_queries\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, Max, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_queries DESC, total_queries DESC\nLIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "description": "Queries that each call of an action sent to the database, from rails.action_controller.process_action.queries. A high count is a sign of N+1 queries. p95_queries is an estimate, within about 5%.",
+      "id": 8
+    },
+    {
+      "type": "table",
+      "title": "Strict loading violations",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT Attributes['rails.active_record.model'] AS model,\n       Attributes['rails.active_record.association'] AS association,\n       sum(Value) AS violations, max(TimeUnix) AS last_seen\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.active_record.strict_loading_violations' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY model, association\nORDER BY violations DESC\nLIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "description": "Associations that were lazily loaded despite strict loading: where the N+1 queries are. Empty unless the application uses strict loading with action_on_strict_loading_violation = :log.",
+      "id": 9
+    },
+    {
+      "type": "row",
+      "title": "Connection pools",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "Connections by pool",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, concat(pool, ' ', state) AS series, sum(latest) AS connections\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['db.client.connection.pool.name'] AS pool,\n         if(MetricName = 'db.client.connection.limit', 'limit', Attributes['db.client.connection.state']) AS state,\n         ResourceAttributes['host.name'] AS host, ResourceAttributes['process.pid'] AS pid,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName IN ('db.client.connection.count', 'db.client.connection.limit') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, pool, state, host, pid, instance\n)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Used and idle connections, and the most allowed, from the last reading of each process, added together. A process that ended during an interval still counts in it, so a restart can show as a brief rise, and the newest point is low until every process has sent its reading. A pool without a limit has no limit line.",
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Pool use by process",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 41,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series,\n       maxIf(Value, MetricName = 'db.client.connection.count') / maxIf(Value, MetricName = 'db.client.connection.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'db.client.connection.limit'\n       OR (MetricName = 'db.client.connection.count' AND Attributes['db.client.connection.state'] = 'used'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nHAVING maxIf(Value, MetricName = 'db.client.connection.limit') > 0\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The highest share of its limit that each process's pool used: one process can run out of connections while the others have some free. Pools without a limit are left out.",
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "Threads waiting for a connection",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 41,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'db.client.connection.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The most threads waiting for a connection, by pool and process. Each process is read once per metric interval, so a short wait can be missed. Any that stay above 0 need a larger pool, or fewer threads.",
+      "id": 13
+    }
+  ]
+}

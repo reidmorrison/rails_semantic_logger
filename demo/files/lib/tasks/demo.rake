@@ -5,10 +5,12 @@ require "net/http"
 class DemoTraffic
   # The endpoints of a steady mix, each with its share of the requests.
   MIX = [
-    [60, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
+    [50, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
     [15, -> { "/orders/#{rand(1..220)}" }],
     [15, -> { "/reports/#{rand(1..50)}" }],
-    [10, -> { "/checkout" }]
+    [10, -> { "/checkout" }],
+    [5, -> { "/invoices" }],
+    [5, -> { "/signup" }]
   ].freeze
 
   def initialize(url: ENV.fetch("APP_URL", "http://localhost:3000"))
@@ -29,9 +31,26 @@ class DemoTraffic
     Array.new(threads) { Thread.new { requests.times { get(pick) } } }.each(&:join)
   end
 
-  # A burst of failing checkouts, for the errors panels and a log search that finds the cause.
+  # A burst of failing checkouts, for the errors panels and a log search that finds the cause, and of
+  # signups whose email is taken, for the failed queries.
   def errors(count: 40)
-    count.times { get("/checkout?fail=1") }
+    count.times do
+      get("/checkout?fail=1")
+      get("/signup?taken=1")
+    end
+  end
+
+  # Keeps every connection in use, with threads waiting for one, for `seconds`: longer than the 10
+  # seconds between the readings of the connection pool, so that some readings see it.
+  def connections(threads: 3, seconds: 40)
+    deadline = Time.now + seconds
+    load     = lambda do
+      while Time.now < deadline
+        get("/totals")
+        sleep(0.05) # Do not spin while the app cannot be reached.
+      end
+    end
+    Array.new(threads) { Thread.new(&load) }.each(&:join)
   end
 
   private
@@ -65,8 +84,13 @@ namespace :demo do
     DemoTraffic.new.spike
   end
 
-  desc "Send a burst of failing checkouts to the demo app"
+  desc "Send a burst of failing checkouts and signups to the demo app"
   task :errors do
     DemoTraffic.new.errors
+  end
+
+  desc "Use up the demo app's database connections for 40 seconds"
+  task :connections do
+    DemoTraffic.new.connections
   end
 end

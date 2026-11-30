@@ -6,6 +6,7 @@
 #
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
+#   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
 name: rails-semantic-logger-demo
 
 include:

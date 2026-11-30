@@ -5,15 +5,17 @@ built from this checkout. It needs only Docker.
 
 ```sh
 docker compose -f demo/compose.yml up --build -d
-open http://localhost:3001     # Grafana: the Rails, Jobs and Logs dashboards
+open http://localhost:3001     # Grafana: the Rails, Database, Jobs and Logs dashboards
 open http://localhost:3000     # the app
 ```
 
-The `traffic` service sends a steady mix of requests. For a burst, or a burst of errors:
+The `traffic` service sends a steady mix of requests. For a burst, a burst of
+errors, or to use up the database connections:
 
 ```sh
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
+docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
 ```
 
 ClickHouse answers SQL at http://localhost:8123/play (user `dev`, password `dev`). Stop the demo,
@@ -33,6 +35,9 @@ and dashboards that the generator writes.
 | `GET /orders/:id` | A lookup; a 404 for a missing order |
 | `GET /reports/:id` | Slow: a `measure_info` block with the `demo.report.duration` metric, then a `ReportJob` that is sometimes retried and sometimes fails |
 | `GET /checkout` | One in ten raise, giving a 500 |
+| `GET /invoices` | N+1 queries, each reported as a strict loading violation |
+| `GET /signup` | One in five or more uses an email that is taken, so its query fails, giving a 409 |
+| `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 
 Every log entry carries the `request_id` and `user_id` named tags, so the Logs dashboard can follow
 one request.

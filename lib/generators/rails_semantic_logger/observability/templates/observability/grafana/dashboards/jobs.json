@@ -71,6 +71,7 @@
         "w": 12,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -107,6 +108,7 @@
         "w": 12,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -214,6 +216,7 @@
         "w": 12,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -250,6 +253,7 @@
         "w": 12,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",

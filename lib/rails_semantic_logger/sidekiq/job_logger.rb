@@ -70,13 +70,28 @@ module RailsSemanticLogger
       #
       # Sidekiq's logger times the job, and asks for its dimensions once it has ended, with the
       # exception it raised, if any.
+      #
+      # A job that Sidekiq interrupted and re-queued did not fail, so the timed block ends normally, as
+      # Semantic Logger adds an error.type whenever it raises. The exception is then raised again,
+      # since Sidekiq acknowledges the job when it gets it.
       def process(logger, klass, dimensions, &block)
         return perform(logger, &block) unless dimensions
 
-        metrics_logger.time(
+        interruption = nil
+        result       = metrics_logger.time(
           PROCESS_DURATION,
           dimensions: ->(_result, error) { process_dimensions(dimensions, klass, error) }
-        ) { perform(logger, &block) }
+        ) do
+          perform(logger, &block)
+        rescue StandardError => e
+          raise unless interruption?(e)
+
+          interruption = e
+          nil
+        end
+        raise(interruption) if interruption
+
+        result
       end
 
       # Runs the job, logging it unless perform messages are turned off.
@@ -111,6 +126,16 @@ module RailsSemanticLogger
       def job_error(error)
         handled = defined?(::Sidekiq::JobRetry::Handled) && error.is_a?(::Sidekiq::JobRetry::Handled)
         handled && error.cause ? error.cause : error
+      end
+
+      # Whether Sidekiq raised the exception after it interrupted an iterable job, such as at a deploy, and
+      # re-queued it, which Sidekiq::Metrics does not count as a failure. Only a Skip that Interrupted
+      # caused: a job can be skipped for other reasons. Sidekiq 7.3 added iterable jobs, and only its
+      # server loads JobRetry.
+      def interruption?(error)
+        return false unless defined?(::Sidekiq::JobRetry::Skip) && defined?(::Sidekiq::Job::Interrupted)
+
+        error.is_a?(::Sidekiq::JobRetry::Skip) && error.cause.is_a?(::Sidekiq::Job::Interrupted)
       end
 
       # The logger that records the job metrics: Sidekiq's, the instance that the engine gave Sidekiq,

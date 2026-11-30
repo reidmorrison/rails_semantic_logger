@@ -46,7 +46,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     datasource_uid = datasource[/uid: (\S+)/, 1]
     dashboards     = Dir[destination_path("observability/grafana/dashboards/*.json")]
 
-    assert_equal %w[jobs.json logs.json rails.json], dashboards.map { |path| File.basename(path) }.sort
+    assert_equal %w[database.json jobs.json logs.json rails.json], dashboards.map { |path| File.basename(path) }.sort
     dashboards.each do |path|
       panels = JSON.parse(File.read(path)).fetch("panels").reject { |panel| panel["type"] == "row" }
 

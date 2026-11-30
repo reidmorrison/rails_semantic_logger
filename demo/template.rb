@@ -25,6 +25,9 @@ environment(<<~RUBY, env: "development")
 
   # Cache in memory, so that the cache panels have reads, hits and misses to show.
   config.cache_store = :memory_store
+
+  # Report strict loading violations, rather than raise, for the Database dashboard.
+  config.active_record.action_on_strict_loading_violation = :log
 RUBY
 
 # The demo's routes and controllers: a fast list, a slow report and a checkout that fails.
@@ -91,7 +94,66 @@ def add_demo_endpoints
   RUBY
 end
 
-# A job that is sometimes retried and sometimes fails for good, and the orders the app lists.
+# The endpoints that show each database problem on the Database dashboard: N+1 queries, queries that
+# fail, and a connection pool that runs out.
+def add_demo_database_endpoints
+  route <<~RUBY
+    get "invoices", to: "invoices#index"
+    get "signup", to: "signups#show"
+    get "totals", to: "totals#show"
+  RUBY
+
+  file "app/controllers/invoices_controller.rb", <<~RUBY
+    # N+1 queries: loads the customer of each order on its own. Strict loading reports each one.
+    class InvoicesController < ApplicationController
+      def index
+        orders = Order.strict_loading.order(:id).limit(5)
+        render json: orders.map { |order| {id: order.id, customer: order.customer.name} }
+      end
+    end
+  RUBY
+
+  file "app/controllers/signups_controller.rb", <<~RUBY
+    # A query that fails: one signup in five, or every one with ?taken=1, uses an email that is taken,
+    # which the database refuses. Any other email may be taken too, once enough customers signed up.
+    class SignupsController < ApplicationController
+      def show
+        number = params[:taken] == "1" || rand < 0.2 ? 1 : rand(1..1000)
+        Customer.create!(name: "Customer \#{number}", email: "customer-\#{number}@example.com")
+        render json: {status: "created"}
+      rescue ActiveRecord::RecordNotUnique
+        render json: {status: "taken"}, status: :conflict
+      end
+    end
+  RUBY
+
+  file "app/controllers/totals_controller.rb", <<~RUBY
+    # Uses more connections than the pool has: each thread keeps one while it waits, so the others wait
+    # for a connection.
+    class TotalsController < ApplicationController
+      THREADS = 8
+
+      def show
+        threads = Array.new(THREADS) { Thread.new { Rails.application.executor.wrap { total } } }
+        # Lets the threads load classes, which this request would otherwise keep them from in development.
+        totals  = ActiveSupport::Dependencies.interlock.permit_concurrent_loads { threads.map(&:value) }
+        render json: {total: totals.first}
+      end
+
+      private
+
+      def total
+        Order.with_connection do
+          sum = Order.sum(:total)
+          sleep(0.3)
+          sum
+        end
+      end
+    end
+  RUBY
+end
+
+# A job that is sometimes retried and sometimes fails for good, and the customers and their orders.
 def add_demo_job
   file "app/jobs/report_job.rb", <<~RUBY
     # Stores a report. One attempt in five fails and is retried, and every tenth report fails for good,
@@ -115,22 +177,28 @@ def add_demo_job
 
   append_to_file "db/seeds.rb", <<~RUBY
     if Order.none?
+      customers = Array.new(25) do |i|
+        Customer.create!(name: "Customer \#{i + 1}", email: "customer-\#{i + 1}@example.com")
+      end
       200.times do |i|
-        Order.create!(status: %w[open paid shipped].sample, total: rand(5.0..500.0).round(2), items: rand(1..5))
+        Order.create!(customer: customers.sample, status: %w[open paid shipped].sample, total: rand(5.0..500.0).round(2), items: rand(1..5))
       end
     end
   RUBY
 end
 
-# The demo:traffic, demo:spike and demo:errors tasks.
+# The demo:traffic, demo:spike, demo:errors and demo:connections tasks.
 def add_demo_traffic_tasks
   copy_file File.expand_path("files/lib/tasks/demo.rake", __dir__), "lib/tasks/demo.rake"
 end
 
 after_bundle do
   generate "rails_semantic_logger:observability"
-  generate :model, "Order", "status:string", "total:decimal{10,2}", "items:integer", "--no-test-framework"
+  generate :model, "Customer", "name:string", "email:string:uniq", "--no-test-framework"
+  generate :model, "Order", "customer:references", "status:string", "total:decimal{10,2}", "items:integer",
+           "--no-test-framework"
   add_demo_endpoints
+  add_demo_database_endpoints
   add_demo_job
   add_demo_traffic_tasks
 end

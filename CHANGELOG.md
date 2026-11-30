@@ -123,12 +123,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
   `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and
   `active_job.job.class`:
-  - `messaging.client.sent.messages`, a counter of the jobs enqueued, and
-    `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`
-    (`enqueue`, `enqueue_at`, `enqueue_all`), the adapter, and `error.type` (for `enqueue_all`,
-    `failed` when no job was enqueued and `partial` when only some were). When an adapter such as
-    Sidekiq's enqueued only some jobs without saying which, they are counted by their queue and
-    class if all share them, else by `messaging.system.name` alone.
+  - `messaging.client.sent.messages`, a counter of the attempts to enqueue a job, by
+    `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), and `error.type` when the
+    attempt failed: a successful one has none. A job that a callback halted is not counted, as it was
+    never sent. For `enqueue_all`, a failed job has the class of its `enqueue_error`, else of the
+    exception that `enqueue_all` raised, else `failed`. When it raises, every job that is not marked as
+    enqueued is counted as failed, including any that the adapter had yet to try. When an adapter such
+    as Sidekiq's enqueued only some jobs without saying which, the enqueued and the failed ones are
+    counted by their queue and class if all share them, else by the system and the operation alone.
+  - `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`,
+    `active_job.adapter.name`, and `error.type` (for `enqueue_all`, the exception it raised, `failed`
+    when no job was enqueued, and `partial` when only some were).
   - `messaging.process.duration`, how long the job ran, with `error.type` when it raised (`aborted`
     when a callback halted it).
   - `active_job.queue.duration`, how long a job taken from its queue waited, from when it was due

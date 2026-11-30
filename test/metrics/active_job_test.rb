@@ -24,12 +24,23 @@ module Metrics
         }
       end
 
+      def sent_dimensions(operation, error_type = nil)
+        dimensions = job_dimensions.merge("messaging.operation.name" => operation)
+        error_type ? dimensions.merge("error.type" => error_type) : dimensions
+      end
+
+      # The value and dimensions of each count of sent messages.
+      def sent(metrics)
+        metrics.select { |metric| metric.name == "messaging.client.sent.messages" }.
+          map { |metric| [metric.value, metric.dimensions] }
+      end
+
       describe "enqueuing" do
         it "counts the job as sent and times the enqueue" do
           metrics = semantic_logger_metrics { ReportJob.perform_later }
 
-          assert_metric(metrics, name: "messaging.client.sent.messages", kind: :counter, value: 1,
-dimensions: job_dimensions)
+          assert_metric(metrics, name: "messaging.client.sent.messages", kind: :counter, value: 1, unit: "{message}",
+                                 dimensions: job_dimensions.merge("messaging.operation.name" => "enqueue"))
           assert_metric(
             metrics,
             name:       "messaging.client.operation.duration",
@@ -49,6 +60,37 @@ dimensions: job_dimensions)
           metric = assert_metric(metrics, name: "messaging.client.operation.duration")
 
           assert_equal "enqueue_at", metric.dimensions["messaging.operation.name"]
+          assert_metric(metrics, name: "messaging.client.sent.messages", value: 1,
+                                 dimensions: job_dimensions.merge("messaging.operation.name" => "enqueue_at"))
+        end
+
+        it "counts a job that raised as it was enqueued, with its error.type" do
+          metrics = semantic_logger_metrics do
+            ReportJob.queue_adapter.stub(:enqueue, ->(_job) { raise IOError, "down" }) do
+              assert_raises(IOError) { ReportJob.perform_later }
+            end
+          end
+
+          assert_equal [[1, sent_dimensions("enqueue", "IOError")]], sent(metrics)
+        end
+
+        it "counts a job that the adapter refused, with the error.type of its enqueue_error" do
+          metrics = semantic_logger_metrics do
+            ReportJob.queue_adapter.stub(:enqueue, ->(_job) { raise ActiveJob::EnqueueError, "full" }) do
+              ReportJob.perform_later
+            end
+          end
+
+          assert_equal [[1, sent_dimensions("enqueue", "ActiveJob::EnqueueError")]], sent(metrics)
+        end
+
+        it "does not count a job that a callback halted, which was never sent" do
+          halted = Class.new(ReportJob) { before_enqueue { throw :abort } }
+          metrics = semantic_logger_metrics { halted.perform_later }
+
+          assert_empty sent(metrics)
+          assert_equal "aborted",
+                       assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end
       end
 
@@ -140,25 +182,51 @@ dimensions: job_dimensions)
         it "counts every job when an adapter enqueued them all without marking them, as Sidekiq's does" do
           metrics = record(jobs: jobs, enqueued_count: 2)
 
-          assert_metric(metrics, name: "messaging.client.sent.messages", value: 2, dimensions: job_dimensions)
+          assert_equal [[2, sent_dimensions("enqueue_all")]], sent(metrics)
           duration = assert_metric(metrics, name: "messaging.client.operation.duration")
 
           refute duration.dimensions.key?("error.type")
         end
 
-        it "counts only the jobs marked as enqueued when some failed" do
+        it "counts the jobs marked as enqueued, and the others as failed" do
           jobs.first.successfully_enqueued = true
           metrics = record(jobs: jobs, enqueued_count: 1)
 
-          assert_metric(metrics, name: "messaging.client.sent.messages", value: 1)
+          assert_equal [[1, sent_dimensions("enqueue_all")], [1, sent_dimensions("enqueue_all", "failed")]],
+                       sent(metrics)
           assert_equal "partial",
                        assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end
 
-        it "counts the enqueued count when an adapter marked none of the jobs it enqueued" do
+        it "counts a failed job with the error.type of its own enqueue_error" do
+          jobs.first.successfully_enqueued = true
+          jobs.last.enqueue_error = ActiveJob::EnqueueError.new("full")
+
+          assert_equal [[1, sent_dimensions("enqueue_all")],
+                        [1, sent_dimensions("enqueue_all", "ActiveJob::EnqueueError")]],
+                       sent(record(jobs: jobs, enqueued_count: 1))
+        end
+
+        it "counts as failed the jobs with an enqueue_error when an adapter marked none as enqueued" do
+          jobs.first.enqueue_error = ActiveJob::EnqueueError.new("full")
+
+          assert_equal [[1, sent_dimensions("enqueue_all")],
+                        [1, sent_dimensions("enqueue_all", "ActiveJob::EnqueueError")]],
+                       sent(record(jobs: jobs, enqueued_count: 1))
+        end
+
+        it "counts by the system alone when jobs of several classes failed and which ones is not known" do
+          system = {"messaging.system.name" => "active_job", "messaging.operation.name" => "enqueue_all"}
+
+          assert_equal [[2, system], [1, system.merge("error.type" => "failed")]],
+                       sent(record(jobs: jobs + [Class.new(ReportJob).new], enqueued_count: 2))
+        end
+
+        it "counts the enqueued and the failed jobs when an adapter marked none of those it enqueued" do
           metrics = record(jobs: jobs, enqueued_count: 1)
 
-          assert_metric(metrics, name: "messaging.client.sent.messages", value: 1, dimensions: job_dimensions)
+          assert_equal [[1, sent_dimensions("enqueue_all")], [1, sent_dimensions("enqueue_all", "failed")]],
+                       sent(metrics)
           assert_equal "partial",
                        assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end
@@ -167,13 +235,14 @@ dimensions: job_dimensions)
           jobs.first.successfully_enqueued = true
           metrics = record(jobs: jobs + [ReportJob.new], enqueued_count: 2)
 
-          assert_metric(metrics, name: "messaging.client.sent.messages", value: 2, dimensions: job_dimensions)
+          assert_equal [[2, sent_dimensions("enqueue_all")], [1, sent_dimensions("enqueue_all", "failed")]],
+                       sent(metrics)
         end
 
         it "records failed when no job was enqueued" do
           metrics = record(jobs: jobs, enqueued_count: 0)
 
-          assert_empty(metrics.select { |metric| metric.name == "messaging.client.sent.messages" })
+          assert_equal [[2, sent_dimensions("enqueue_all", "failed")]], sent(metrics)
           assert_equal "failed",
                        assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end
@@ -181,6 +250,7 @@ dimensions: job_dimensions)
         it "records the exception class when enqueuing raised" do
           metrics = record(jobs: jobs, exception_object: IOError.new("down"))
 
+          assert_equal [[2, sent_dimensions("enqueue_all", "IOError")]], sent(metrics)
           assert_equal "IOError",
                        assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end

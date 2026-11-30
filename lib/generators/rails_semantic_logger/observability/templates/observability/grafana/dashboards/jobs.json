@@ -224,7 +224,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -234,7 +234,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Jobs enqueued per second, from the messaging.client.sent.messages counter.",
+      "description": "Jobs enqueued per second, from the messaging.client.sent.messages counter, without the attempts that failed.",
       "id": 6
     },
     {

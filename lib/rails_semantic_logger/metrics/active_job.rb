@@ -23,6 +23,12 @@ module RailsSemanticLogger
 
       SYSTEM = "active_job".freeze
 
+      # Counts each message that a producer attempted to send, with an error.type when it failed.
+      SENT_MESSAGES = "messaging.client.sent.messages".freeze
+
+      # The error.type of a job that was not enqueued, for a reason that the adapter did not give.
+      FAILED = "failed".freeze
+
       def enqueue(event)
         enqueued("enqueue", event)
       end
@@ -39,9 +45,7 @@ module RailsSemanticLogger
         count   = payload[:enqueued_count].to_i
         sent    = sent_jobs(jobs, count, error)
         if sent
-          sent.group_by { |job| job_dimensions(job) }.each do |dimensions, group|
-            increment("messaging.client.sent.messages", "{message}", dimensions, group.size)
-          end
+          count_attempts(jobs, sent, error)
         else
           count_unmarked(jobs, count)
         end
@@ -110,13 +114,13 @@ module RailsSemanticLogger
 
       private
 
-      # Counts a job as sent only once it was enqueued, as the convention asks, and times the attempt
-      # either way.
+      # Counts the attempt to send the job, whether or not it failed, and times it. A job that a
+      # callback halted was never sent, so it is only timed.
       def enqueued(operation, event)
         payload = event.payload
         job     = payload[:job]
         error   = enqueue_error(payload)
-        increment("messaging.client.sent.messages", "{message}", job_dimensions(job)) unless error || payload[:aborted]
+        count_sends(job_dimensions(job), operation, 1, error && error_type(error)) if error || !payload[:aborted]
 
         dimensions = job_dimensions(job).merge(operation_dimensions(operation, "send"))
         dimensions["active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
@@ -160,18 +164,44 @@ module RailsSemanticLogger
         return error_type(error) if error
         return if enqueued >= jobs.size
 
-        enqueued.zero? ? "failed" : "partial"
+        enqueued.zero? ? FAILED : "partial"
+      end
+
+      # Adds `count` attempts to send a message with `operation`, which failed when there is an error_type.
+      def count_sends(dimensions, operation, count, error_type = nil)
+        dimensions = dimensions.merge("messaging.operation.name" => operation)
+        dimensions["error.type"] = error_type if error_type
+        increment(SENT_MESSAGES, "{message}", dimensions, count)
+      end
+
+      # Counts the jobs of enqueue_all when it is known which were sent: the rest failed. When it raised,
+      # which of those it had yet to attempt is not known, so all of them are counted as failed.
+      def count_attempts(jobs, sent, error)
+        sent.group_by { |job| job_dimensions(job) }.each do |dimensions, group|
+          count_sends(dimensions, "enqueue_all", group.size)
+        end
+        failed = (jobs - sent).group_by { |job| [job_dimensions(job), failed_job_type(job, error)] }
+        failed.each do |(dimensions, failure), group|
+          count_sends(dimensions, "enqueue_all", group.size, failure)
+        end
       end
 
       # An adapter that enqueues jobs all at once, as Sidekiq's does, returns how many it enqueued and
-      # marks none, so when it enqueued only some, which ones is not known: they are counted by the
-      # jobs' queue and class when all share them, else by the system alone.
+      # marks none, so when it enqueued only some, which ones is not known: both those and the ones that
+      # failed are counted by the jobs' queue and class when all share them, else by the system alone.
       def count_unmarked(jobs, count)
-        return unless count.positive?
-
         groups     = jobs.map { |job| job_dimensions(job) }.uniq
         dimensions = groups.size == 1 ? groups.first : {"messaging.system.name" => SYSTEM}
-        increment("messaging.client.sent.messages", "{message}", dimensions, count)
+        failed     = jobs.size - count
+        count_sends(dimensions, "enqueue_all", count) if count.positive?
+        count_sends(dimensions, "enqueue_all", failed, FAILED) if failed.positive?
+      end
+
+      # The error.type of a job that enqueue_all did not send: that of its own error, else that of the
+      # exception that enqueue_all raised.
+      def failed_job_type(job, error)
+        error = job.enqueue_error || error
+        error ? error_type(error) : FAILED
       end
 
       # Rails reports an enqueue failure either as the event's exception or as the job's enqueue_error.
@@ -187,15 +217,19 @@ module RailsSemanticLogger
       end
 
       # The jobs that enqueue_all sent, when it is known which: all of them when the adapter enqueued as
-      # many as it was given, otherwise those marked as enqueued.
+      # many as it was given, otherwise those marked as enqueued, or those without an enqueue_error of
+      # their own, whichever agrees with the adapter's count.
       #
-      # Nil when the marks do not agree with the adapter's count: an adapter that enqueues them all at
-      # once, as Sidekiq's does, marks none, and a job enqueued before keeps its mark.
+      # Nil when neither does: an adapter that enqueues them all at once, as Sidekiq's does, marks none
+      # and gives no errors, and a job enqueued before keeps its mark.
       def sent_jobs(jobs, enqueued_count, error)
         return jobs if error.nil? && enqueued_count == jobs.size
 
         marked = jobs.select(&:successfully_enqueued?)
-        marked if error || marked.size == enqueued_count
+        return marked if error || marked.size == enqueued_count
+
+        without_error = jobs.reject(&:enqueue_error)
+        without_error if without_error.size == enqueued_count
       end
 
       # A time Active Job holds as a Time, a Date (wait_until: Date.tomorrow), or seconds since the epoch.

@@ -46,7 +46,7 @@ class DemoTraffic
   end
 
   def get(path)
-    Net::HTTP.start(@uri.host, @uri.port) do |http|
+    Net::HTTP.start(@uri.host, @uri.port, open_timeout: 5) do |http|
       http.get(path, "X-Demo-User" => "user-#{rand(1..25)}")
     end
   rescue SystemCallError, SocketError, IOError, Net::OpenTimeout, Net::ReadTimeout => e

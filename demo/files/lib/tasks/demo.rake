@@ -49,7 +49,7 @@ class DemoTraffic
     Net::HTTP.start(@uri.host, @uri.port) do |http|
       http.get(path, "X-Demo-User" => "user-#{rand(1..25)}")
     end
-  rescue SystemCallError, IOError, Net::ReadTimeout => e
+  rescue SystemCallError, SocketError, IOError, Net::OpenTimeout, Net::ReadTimeout => e
     warn("#{path}: #{e.class}: #{e.message}")
   end
 end

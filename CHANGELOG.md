@@ -74,7 +74,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     would record as a counter. A job with no `enqueued_at` records none.
   - `messaging.process.duration` (was `sidekiq.job.perform`): how long the job ran, a histogram in
     seconds, with the same dimensions plus `messaging.operation.name` (`process`),
-    `messaging.sidekiq.job.class`, and `error.type`, the exception class, when the job raises. An
+    `sidekiq.job.class`, and `error.type`, the exception class, when the job raises. An
     iterable job that Sidekiq interrupts and re-queues, such as at a deploy, has no `error.type`.
   - `RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false` and Sidekiq 8's
     `skip_default_job_logging` turn off only the log entries now. The entries no longer carry a
@@ -122,7 +122,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was
   `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
   `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and
-  `messaging.active_job.job.class`:
+  `active_job.job.class`:
   - `messaging.client.sent.messages`, a counter of the jobs enqueued, and
     `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`
     (`enqueue`, `enqueue_at`, `enqueue_all`), the adapter, and `error.type` (for `enqueue_all`,

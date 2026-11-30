@@ -30,8 +30,9 @@ module Metrics
                      loggers.values.first(6).map(&:name)
       end
 
-      it "attaches every subscriber, and Solid Queue's only when told to" do
+      it "attaches every subscriber, and Solid Queue's only when told to, and the connection pools" do
         attached = []
+        pools    = 0
         stubbed  = []
         RailsSemanticLogger::Metrics::SUBSCRIBERS.each_key do |name|
           subscriber = RailsSemanticLogger::Metrics.const_get(name)
@@ -39,14 +40,18 @@ module Metrics
           stubbed << subscriber
         end
 
-        RailsSemanticLogger::Metrics.attach(solid_queue: false)
+        RailsSemanticLogger::Metrics::ConnectionPools.stub(:attach, -> { pools += 1 }) do
+          RailsSemanticLogger::Metrics.attach(solid_queue: false)
 
-        assert_equal RailsSemanticLogger::Metrics::SUBSCRIBERS.except("SolidQueue").to_a, attached
+          assert_equal RailsSemanticLogger::Metrics::SUBSCRIBERS.except("SolidQueue").to_a, attached
+          assert_equal 1, pools
 
-        attached.clear
-        RailsSemanticLogger::Metrics.attach
+          attached.clear
+          RailsSemanticLogger::Metrics.attach
 
-        assert_equal RailsSemanticLogger::Metrics::SUBSCRIBERS.to_a, attached
+          assert_equal RailsSemanticLogger::Metrics::SUBSCRIBERS.to_a, attached
+          assert_equal 2, pools
+        end
       ensure
         stubbed.each { |subscriber| subscriber.singleton_class.send(:remove_method, :attach_to) }
       end

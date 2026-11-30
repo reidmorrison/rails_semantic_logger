@@ -13,6 +13,7 @@ module RailsSemanticLogger
     autoload :ActiveJob, "rails_semantic_logger/metrics/active_job"
     autoload :ActiveRecord, "rails_semantic_logger/metrics/active_record"
     autoload :Cache, "rails_semantic_logger/metrics/cache"
+    autoload :ConnectionPools, "rails_semantic_logger/metrics/connection_pools"
     autoload :SolidQueue, "rails_semantic_logger/metrics/solid_queue"
     autoload :Subscriber, "rails_semantic_logger/metrics/subscriber"
 
@@ -28,9 +29,10 @@ module RailsSemanticLogger
       "SolidQueue"       => :solid_queue
     }.freeze
 
-    # Attaches the subscribers that record the metrics of each Rails component. Called once, by the
-    # engine, unless `config.rails_semantic_logger.metrics` is false. Attaching to a component loads
-    # none of it, so it is safe for a component the application does not use.
+    # Attaches the subscribers that record the metrics of each Rails component, and reports the state of
+    # Active Record's connection pools. Called once, by the engine, unless
+    # `config.rails_semantic_logger.metrics` is false. Attaching to a component loads none of it, so it
+    # is safe for a component the application does not use.
     #
     # solid_queue: whether to record Solid Queue's metrics, which are recorded through its logger, a
     # Semantic Logger one only while Rails Semantic Logger replaces it, as the Sidekiq job metrics are
@@ -38,14 +40,17 @@ module RailsSemanticLogger
     def self.attach(solid_queue: true)
       subscribers = solid_queue ? SUBSCRIBERS : SUBSCRIBERS.except("SolidQueue")
       subscribers.each { |subscriber, namespace| const_get(subscriber).attach_to(namespace) }
+      ConnectionPools.attach
     end
 
     # Returns [Array<Class>] the recorders of the Rails metrics, each of which names the dimension keys
-    # it records: the subscribers, the request middleware and the Sidekiq job logger.
+    # it records: the subscribers, the connection pools, the request middleware and the Sidekiq job
+    # logger.
     def self.recorders
       [
         RailsSemanticLogger::Rack::Metrics,
         *SUBSCRIBERS.keys.map { |subscriber| const_get(subscriber) },
+        ConnectionPools,
         RailsSemanticLogger::Sidekiq::JobLogger
       ]
     end

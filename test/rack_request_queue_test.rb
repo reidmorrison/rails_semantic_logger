@@ -38,6 +38,30 @@ class RackRequestQueueTest < Minitest::Test
        "9" * 400, "0"].each { |value| assert_nil request_start(value), value }
     end
 
+    it "reads X-Queue-Start when X-Request-Start is not valid UTF-8" do
+      env = {"HTTP_X_REQUEST_START" => "t=\xff", "HTTP_X_QUEUE_START" => "t=1796002793.5"}
+
+      assert_in_delta 1_000, duration_ms(env), 0.01
+    end
+
+    it "leaves out how long Puma waited for the body" do
+      env = {"HTTP_X_REQUEST_START" => "t=1796002793.5", "puma.request_body_wait" => 600.0}
+
+      assert_in_delta 400, duration_ms(env), 0.01
+    end
+
+    it "is zero when Puma waited for the body for longer than since the proxy's time" do
+      env = {"HTTP_X_REQUEST_START" => "t=1796002793.5", "puma.request_body_wait" => 1_200}
+
+      assert_in_delta(0.0, duration_ms(env))
+    end
+
+    it "ignores an implausible time however long Puma waited for the body" do
+      %w[1796002795 1795999194].each do |value|
+        assert_nil duration_ms("HTTP_X_REQUEST_START" => value, "puma.request_body_wait" => 5_000.0), value
+      end
+    end
+
     it "is nil for a time in the future" do
       %w[1796002795 1796002794501 1796002794500100].each { |value| assert_nil request_start(value), value }
     end

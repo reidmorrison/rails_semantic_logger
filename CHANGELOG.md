@@ -96,8 +96,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   request waited between the proxy and the application, such as for a free Puma thread. The same
   middleware reads when the proxy received the request from its `X-Request-Start` header, or else
   `X-Queue-Start`: the seconds, milliseconds or microseconds since the epoch, with or without a `t=`
-  before them, such as with NGINX's `proxy_set_header X-Request-Start "t=${msec}";`. A time that is
-  invalid, in the future, or over an hour old is ignored, and no header records nothing. The proxy
+  before them, such as with NGINX's `proxy_set_header X-Request-Start "t=${msec}";`, or HAProxy's
+  `http-request set-header X-Request-Start t=%[date(0,ms)]`, but not `t=%[date()]%[date_us()]`, whose
+  microseconds have no leading zeros. A time that is
+  invalid, in the future, or over an hour old is ignored, and no header records nothing. The time that
+  Puma waited for a slow client to send the body (`puma.request_body_wait`) is left out. The proxy
   must overwrite both headers, as a client can send them too.
 - Action Controller: record its metrics apart from its log entries, which no longer carry a
   `metric`, and rename them under `rails.action_controller`, since no OpenTelemetry convention covers

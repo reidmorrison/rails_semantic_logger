@@ -6,7 +6,7 @@
 # would, then adds the demo's endpoints, job and traffic tasks. The demo then always matches what
 # the generator writes, and doubles as its end-to-end test.
 
-# Semantic Logger 6.0 is not released yet. Until it is, take it from its main branch.
+# Semantic Logger 6.0.0 is not released yet. Until it is, take it from its main branch (see the Gemfile).
 gem "semantic_logger", github: "reidmorrison/semantic_logger", branch: "main"
 gem "rails_semantic_logger", path: File.expand_path("..", __dir__)
 

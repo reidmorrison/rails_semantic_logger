@@ -84,6 +84,35 @@ module Metrics
           assert_equal [[1, sent_dimensions("enqueue", "ActiveJob::EnqueueError")]], sent(metrics)
         end
 
+        it "counts a job as sent when a callback raised once it was enqueued" do
+          raising = Class.new(ReportJob) { after_enqueue { raise ArgumentError, "after" } }
+          metrics = semantic_logger_metrics { assert_raises(ArgumentError) { raising.perform_later } }
+
+          assert_equal([[1, sent_dimensions("enqueue").merge("active_job.job.class" => "_OTHER")]], sent(metrics))
+          assert_equal "ArgumentError",
+                       assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
+        end
+
+        it "does not count a job that a callback skipped, which was never sent" do
+          skipped = Class.new(ReportJob) { around_enqueue { |_job, _block| nil } }
+
+          assert_empty(sent(semantic_logger_metrics { skipped.perform_later }))
+        end
+
+        it "does not count a halted job that keeps the enqueue_error of an earlier attempt" do
+          halted = Class.new(ReportJob) do
+            before_enqueue do |job|
+              job.enqueue_error = ActiveJob::EnqueueError.new("earlier")
+              throw :abort
+            end
+          end
+          metrics = semantic_logger_metrics { halted.perform_later }
+
+          assert_empty sent(metrics)
+          assert_equal "aborted",
+                       assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
+        end
+
         it "does not count a job that a callback halted, which was never sent" do
           halted = Class.new(ReportJob) { before_enqueue { throw :abort } }
           metrics = semantic_logger_metrics { halted.perform_later }

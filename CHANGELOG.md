@@ -125,10 +125,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `active_job.job.class`:
   - `messaging.client.sent.messages`, a counter of the attempts to enqueue a job, by
     `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), and `error.type` when the
-    attempt failed: a successful one has none. A job that a callback halted is not counted, as it was
-    never sent. For `enqueue_all`, a failed job has the class of its `enqueue_error`, else of the
+    attempt failed: a successful one has none. A job that a callback halted or skipped is not
+    counted, as it was never sent, but one whose callback raised before it was sent is counted as
+    failed, as Rails does not tell it apart. One whose callback raised once it was sent is counted
+    as sent. Before Rails 8.1, a job deferred until its transaction commits is counted as sent when it
+    is deferred, even if the transaction rolls back, and a skipped job that failed to be enqueued
+    before is counted as failed, as it keeps that error. For `enqueue_all`, a failed job has the class of its `enqueue_error`, else of the
     exception that `enqueue_all` raised, else `failed`. When it raises, every job that is not marked as
-    enqueued is counted as failed, including any that the adapter had yet to try. When an adapter such
+    enqueued is counted as failed, including any that the adapter had yet to try or sent unmarked. When an adapter such
     as Sidekiq's enqueued only some jobs without saying which, the enqueued and the failed ones are
     counted by their queue and class if all share them, else by the system and the operation alone.
   - `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`,

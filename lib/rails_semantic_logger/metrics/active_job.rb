@@ -114,13 +114,23 @@ module RailsSemanticLogger
 
       private
 
-      # Counts the attempt to send the job, whether or not it failed, and times it. A job that a
-      # callback halted was never sent, so it is only timed.
+      # Counts the attempt to send the job, and times it:
+      # - A job marked as enqueued was sent, even when a callback then raised. The time has its error.type.
+      # - Otherwise, one with an error failed. One that a callback raised for, before it was sent, cannot
+      #   be told apart from one that the adapter raised for, so it is counted too.
+      # - Any other was never sent, as a callback halted or skipped it, so it is only timed.
+      #
+      # Before Rails 8.1, a job deferred until its transaction commits is marked, and its event ends,
+      # when it is deferred, so it is counted as sent whatever happens later.
       def enqueued(operation, event)
         payload = event.payload
         job     = payload[:job]
         error   = enqueue_error(payload)
-        count_sends(job_dimensions(job), operation, 1, error && error_type(error)) if error || !payload[:aborted]
+        if job.successfully_enqueued?
+          count_sends(job_dimensions(job), operation, 1)
+        elsif error
+          count_sends(job_dimensions(job), operation, 1, error_type(error))
+        end
 
         dimensions = job_dimensions(job).merge(operation_dimensions(operation, "send"))
         dimensions["active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
@@ -175,7 +185,11 @@ module RailsSemanticLogger
       end
 
       # Counts the jobs of enqueue_all when it is known which were sent: the rest failed. When it raised,
-      # which of those it had yet to attempt is not known, so all of them are counted as failed.
+      # which of those not marked it had yet to attempt, or had sent, is not known, so all of them are
+      # counted as failed.
+      #
+      # A job that was given to an earlier enqueue may keep the mark or the enqueue_error of that one,
+      # which the event cannot tell from those of this one.
       def count_attempts(jobs, sent, error)
         sent.group_by { |job| job_dimensions(job) }.each do |dimensions, group|
           count_sends(dimensions, "enqueue_all", group.size)
@@ -205,15 +219,14 @@ module RailsSemanticLogger
       end
 
       # Rails reports an enqueue failure either as the event's exception or as the job's enqueue_error.
-      # The job's is read only when it was not enqueued: Rails 7.2 keeps the enqueue_error of an earlier
-      # attempt when the same job is enqueued again.
+      # The job's is read only when it was neither enqueued nor halted: before Rails 8.1, it keeps the
+      # enqueue_error of an earlier attempt when the same job is enqueued again. So one that a callback
+      # skips, which is not halted, then counts as failed.
       def enqueue_error(payload)
         return payload[:exception_object] if payload[:exception_object]
 
         job = payload[:job]
-        return if job.respond_to?(:successfully_enqueued?) && job.successfully_enqueued?
-
-        job.enqueue_error if job.respond_to?(:enqueue_error)
+        job.enqueue_error unless payload[:aborted] || job.successfully_enqueued?
       end
 
       # The jobs that enqueue_all sent, when it is known which: all of them when the adapter enqueued as

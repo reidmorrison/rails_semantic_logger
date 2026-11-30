@@ -64,12 +64,15 @@ class DashboardCheck
   # Some rows may have no log entries to find, such as a query without a summary, so one row is enough.
   def link_failure(title, link, rows)
     entries = log_entries_panel(link.dashboard_uid)
-    found   = rows.count do |row|
+    usable  = rows.select { |row| link.for?(row) }
+    return "#{title}: no row has every value that the link uses" if usable.empty?
+
+    found = usable.count do |row|
       row_count(frames_of(entries, @variables.merge(link.variables(@variables, row)))).positive?
     end
     return "#{title}: no log entries" if found.zero?
 
-    puts "ok   #{title} (found by #{found} of #{rows.size})"
+    puts "ok   #{title} (found by #{found} of #{usable.size})"
     nil
   rescue StandardError => e
     "#{title}: #{e.message}"

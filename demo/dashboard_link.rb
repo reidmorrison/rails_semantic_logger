@@ -25,6 +25,10 @@ class DashboardLink
   # Returns [String] the uid of the dashboard that the link opens.
   def dashboard_uid = @path[%r{\A/d/([^/]+)}, 1]
 
+  # Whether the row has every value that the link uses. Without one the link would leave its filter
+  # empty, which matches every entry.
+  def for?(row) = @query.scan(ROW_VALUE).flatten.none? { |name| row.fetch(name).to_s.empty? }
+
   # Returns [Hash] the variables that the link sets, given those of its panel's dashboard, and the values
   # of the row. The time range, the only other part of a link, is not a variable.
   def variables(current, row)

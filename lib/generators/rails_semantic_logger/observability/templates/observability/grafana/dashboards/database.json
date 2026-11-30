@@ -24,8 +24,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
-        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
         "refresh": 2,
         "sort": 1,
         "current": {}
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -245,7 +245,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Queries that raised, per second, by error.type. Empty while no query fails. The links to the logs find only errors that are logged: one that the application rescues may not be.",
+      "description": "Queries that raised, per second, by error.type. Empty while no query fails. The links to the logs find only errors that are logged: one that the application rescues may not be. Nor do they find _OTHER, an error whose class has no name.",
       "id": 5
     },
     {
@@ -336,7 +336,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1), 1) AS mean_queries,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c)) AS p95_queries,\n       max(Max) AS max_queries,\n       sumIf(Sum, i = 1) AS total_queries\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, Max, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_queries DESC, total_queries DESC\nLIMIT 20"
+          "rawSql": "SELECT if(Attributes['code.function.name'] = '', 'no action', Attributes['code.function.name']) AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1), 1) AS mean_queries,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c)) AS p95_queries,\n       max(Max) AS max_queries,\n       sumIf(Sum, i = 1) AS total_queries\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, Max, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_queries DESC, total_queries DESC\nLIMIT 20"
         }
       ],
       "fieldConfig": {

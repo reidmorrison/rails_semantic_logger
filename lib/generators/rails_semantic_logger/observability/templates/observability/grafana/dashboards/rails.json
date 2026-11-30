@@ -24,8 +24,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
-        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
         "refresh": 2,
         "sort": 1,
         "current": {}
@@ -224,7 +224,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_ms DESC\nLIMIT 10"
+          "rawSql": "SELECT if(Attributes['code.function.name'] = '', 'no action', Attributes['code.function.name']) AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_ms DESC\nLIMIT 10"
         }
       ],
       "fieldConfig": {

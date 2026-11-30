@@ -24,8 +24,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
-        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
         "refresh": 2,
         "sort": 1,
         "current": {}
@@ -82,7 +82,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -141,7 +141,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Jobs whose perform raised, per second, by error.type.",
+      "description": "Jobs whose perform raised, per second, by error.type. The links to the logs find only exceptions with a name: not aborted, for a job that a callback halted, nor _OTHER.",
       "id": 3
     },
     {
@@ -167,7 +167,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
+          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -245,7 +245,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {

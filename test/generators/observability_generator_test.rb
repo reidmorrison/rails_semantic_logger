@@ -123,7 +123,24 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       variables(logs).each { |name| assert_includes sql, "${#{name}:sqlstring}", panel["title"] }
       # Only one entry of a request names its action, so the others are found by its request id.
       assert_includes sql, "OR LogAttributes['request_id'] IN (", panel["title"]
+      # Semantic Logger sends each key of the job_classes of perform_all_later as its own attribute.
+      assert_includes sql, "OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring}))", panel["title"]
+      # A failed query is often the cause of the exception that is logged.
+      assert_includes sql, "OR position(LogAttributes['exception.stacktrace'], concat('Cause: ',", panel["title"]
     end
+  end
+
+  # When the time range changes, Grafana changes a value that its menu does not list, such as a process
+  # from a link, to one that it does.
+  test "covers the time until data expires in the service and process menus" do
+    run_generator
+
+    menus = dashboards.flat_map { |dashboard| dashboard.dig("templating", "list") }.
+            select { |variable| variable["type"] == "query" }
+
+    assert_file "observability/otel-collector.yaml", /ttl: 72h\b/
+    assert_equal({"service" => 4, "process" => 2}, menus.map { |menu| menu["name"] }.tally)
+    menus.each { |menu| assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"] }
   end
 
   test "lists every environment's appenders, then adds the OTLP ones to development" do

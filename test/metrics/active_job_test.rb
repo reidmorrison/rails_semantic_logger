@@ -18,9 +18,9 @@ module Metrics
 
       let(:job_dimensions) do
         {
-          "messaging.system.name"          => "active_job",
-          "messaging.destination.name"     => "reports",
-          "messaging.active_job.job.class" => "Metrics::ActiveJobTest::ReportJob"
+          "messaging.system.name"      => "active_job",
+          "messaging.destination.name" => "reports",
+          "active_job.job.class"       => "Metrics::ActiveJobTest::ReportJob"
         }
       end
 
@@ -36,9 +36,9 @@ dimensions: job_dimensions)
             kind:       :histogram,
             unit:       "s",
             dimensions: job_dimensions.merge(
-              "messaging.operation.name"          => "enqueue",
-              "messaging.operation.type"          => "send",
-              "messaging.active_job.adapter.name" => "Test"
+              "messaging.operation.name" => "enqueue",
+              "messaging.operation.type" => "send",
+              "active_job.adapter.name"  => "Test"
             )
           )
         end
@@ -70,7 +70,7 @@ dimensions: job_dimensions)
 
           metric = assert_metric(metrics, name: "messaging.process.duration")
 
-          assert_equal "_OTHER", metric.dimensions["messaging.active_job.job.class"]
+          assert_equal "_OTHER", metric.dimensions["active_job.job.class"]
         end
 
         it "records the exception class of a job that raised" do

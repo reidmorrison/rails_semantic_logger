@@ -157,10 +157,10 @@ class SidekiqTest < Minitest::Test
           kind:       :histogram,
           unit:       "s",
           dimensions: {
-            "messaging.system.name"       => "sidekiq",
-            "messaging.destination.name"  => "default",
-            "messaging.operation.name"    => "process",
-            "messaging.sidekiq.job.class" => "SimpleJob"
+            "messaging.system.name"      => "sidekiq",
+            "messaging.destination.name" => "default",
+            "messaging.operation.name"   => "process",
+            "sidekiq.job.class"          => "SimpleJob"
           }
         )
       end
@@ -353,7 +353,7 @@ class SidekiqTest < Minitest::Test
           duration = assert_metric(metrics, name: "messaging.process.duration", kind: :histogram)
 
           refute duration.dimensions.key?("error.type")
-          assert_equal "BadJob", duration.dimensions["messaging.sidekiq.job.class"]
+          assert_equal "BadJob", duration.dimensions["sidekiq.job.class"]
         end
 
         it "records the error.type of a job skipped for any other reason" do

@@ -32,7 +32,7 @@ module RailsSemanticLogger
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[
-        messaging.system.name messaging.destination.name messaging.operation.name messaging.sidekiq.job.class
+        messaging.system.name messaging.destination.name messaging.operation.name sidekiq.job.class
         error.type
       ].freeze
 
@@ -109,15 +109,16 @@ module RailsSemanticLogger
         end
       end
 
-      # OpenTelemetry names a system-specific attribute after its system, as `messaging.sidekiq.*`.
+      # The job's class is in Sidekiq's own namespace, as OpenTelemetry's messaging conventions require
+      # of an attribute specific to one system.
       #
       # Gives the error.type itself, which Semantic Logger keeps: for a job that Sidekiq will retry, the
       # exception that ends the block is Sidekiq::JobRetry::Handled, not the one the job raised.
       def process_dimensions(dimensions, klass, error)
         process = dimensions.merge("messaging.operation.name" => "process")
-        process["messaging.sidekiq.job.class"] = klass if klass
+        process["sidekiq.job.class"] = klass if klass
         # An anonymous exception class has no name: OpenTelemetry's fallback for an unknown error.
-        process["error.type"]                  = job_error(error).class.name || "_OTHER" if error
+        process["error.type"] = job_error(error).class.name || "_OTHER" if error
         process
       end
 

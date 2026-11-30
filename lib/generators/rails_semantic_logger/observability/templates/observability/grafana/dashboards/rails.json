@@ -117,7 +117,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, q[1] AS p50, q[2] AS p95, q[3] AS p99\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         quantilesExactWeighted(0.5, 0.95, 0.99)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time\n)\nORDER BY time"
+          "rawSql": "SELECT time, q[1] AS p50, q[2] AS p95, q[3] AS p99\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         quantilesExactWeighted(0.5, 0.95, 0.99)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -189,7 +189,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT concat(Attributes['http.request.method'], ' ', Attributes['http.route']) AS route,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['http.route'] != ''\n)\nGROUP BY route\nORDER BY p95_ms DESC\nLIMIT 10"
+          "rawSql": "SELECT concat(Attributes['http.request.method'], ' ', Attributes['http.route']) AS route,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['http.route'] != ''\n)\nGROUP BY route\nORDER BY p95_ms DESC\nLIMIT 10"
         }
       ],
       "fieldConfig": {
@@ -223,7 +223,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_ms DESC\nLIMIT 10"
+          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_ms DESC\nLIMIT 10"
         }
       ],
       "fieldConfig": {
@@ -270,7 +270,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, kind, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rails.action_view.render.kind'] AS kind,\n         quantilesExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'rails.action_view.render.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, kind\n)\nORDER BY time"
+          "rawSql": "SELECT time, kind, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['rails.action_view.render.kind'] AS kind,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_view.render.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, kind\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -390,7 +390,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, summary, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary,\n         quantilesExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Sum) DESC LIMIT 10\n  )\n  GROUP BY time, summary\n)\nORDER BY time"
+          "rawSql": "SELECT time, summary, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['db.query.summary'] = '', 'no summary', Attributes['db.query.summary']) AS summary,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['db.query.summary'] IN (\n    SELECT Attributes['db.query.summary'] FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'db.client.operation.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\n    GROUP BY Attributes['db.query.summary'] ORDER BY sum(Sum) DESC LIMIT 10\n  )\n  GROUP BY time, summary\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {

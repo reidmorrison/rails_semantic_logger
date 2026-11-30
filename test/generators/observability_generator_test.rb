@@ -60,6 +60,20 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # A value of zero, such as an action that sent no queries, is in no positive bucket of its histogram.
+  test "counts the zeros in every percentile" do
+    run_generator
+
+    queries     = dashboard_panels.flat_map { |panel| panel.fetch("targets", []) }.map { |target| target["rawSql"] }
+    percentiles = queries.select { |sql| sql.include?("ExactWeighted") }
+
+    refute_empty percentiles
+    percentiles.each do |sql|
+      assert_includes sql, "ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c"
+      assert_includes sql, "if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale)))"
+    end
+  end
+
   test "lists every environment's appenders, then adds the OTLP ones to development" do
     run_generator
 
@@ -466,6 +480,13 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     full = destination_path(path)
     FileUtils.mkdir_p(File.dirname(full))
     File.write(full, content)
+  end
+
+  # Returns [Array<Hash>] the panels, and rows, of every dashboard that the generator wrote.
+  def dashboard_panels
+    Dir[destination_path("observability/grafana/dashboards/*.json")].flat_map do |path|
+      JSON.parse(File.read(path)).fetch("panels")
+    end
   end
 
   def destination_path(path) = File.join(destination_root, path)

@@ -153,7 +153,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
+          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['active_job.job.class'] AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -188,7 +188,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(pow(2, (PositiveOffset + i - 1 + 0.5) * pow(2, -Scale)), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN PositiveBucketCounts AS c, arrayEnumerate(PositiveBucketCounts) AS i\n  WHERE MetricName = 'active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
+          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {

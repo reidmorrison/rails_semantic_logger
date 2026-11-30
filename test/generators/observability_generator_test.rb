@@ -69,7 +69,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     refute_empty percentiles
     percentiles.each do |sql|
-      assert_includes sql, "ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c"
+      assert_includes sql, "ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, " \
+                           "arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n"
       assert_includes sql, "if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale)))"
     end
   end

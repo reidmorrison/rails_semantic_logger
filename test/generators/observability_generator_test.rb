@@ -87,6 +87,62 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     rates.each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
   end
 
+  # Grafana shows every entry for a filter that the Logs dashboard does not have, or that its queries do
+  # not use, and cuts a link at a "#", as in OrdersController#index, that is not encoded.
+  test "links panels to the Logs dashboard by filters that it has" do
+    run_generator
+
+    logs    = dashboards.find { |dashboard| dashboard["title"] == "Logs" }
+    filters = variables(logs)
+    links   = dashboards.flat_map { |dashboard| log_links(dashboard).map { |url| [dashboard, url] } }
+
+    assert_equal %w[Database Jobs Logs Rails], links.map { |dashboard, _| dashboard["title"] }.uniq.sort
+    links.each do |dashboard, url|
+      path, query = url.split("?", 2)
+      set         = query.scan(/(?:\A|&)var-(\w+)=/).flatten
+      passed_on   = query.scan(/\$\{(\w+):queryparam\}/).flatten
+
+      assert_equal "/d/#{logs['uid']}/logs", path
+      assert_includes query, "${__url_time_range}", url
+      refute_empty set, url
+      assert_empty (set + passed_on) - filters, url
+      assert_empty passed_on - variables(dashboard), url
+      assert_empty (variables(dashboard) & %w[service process]) - set - passed_on, url
+      assert_empty query.scan(/\$\{__(?:data|field)\.[^}]*\}/).grep_v(/:percentencode\}\z/), url
+    end
+  end
+
+  test "applies every filter of the Logs dashboard to each of its panels" do
+    run_generator
+
+    logs = dashboards.find { |dashboard| dashboard["title"] == "Logs" }
+
+    logs["panels"].each do |panel|
+      sql = panel.dig("targets", 0, "rawSql")
+
+      variables(logs).each { |name| assert_includes sql, "${#{name}:sqlstring}", panel["title"] }
+      # Only one entry of a request names its action, so the others are found by its request id.
+      assert_includes sql, "OR LogAttributes['request_id'] IN (", panel["title"]
+      # Semantic Logger sends each key of the job_classes of perform_all_later as its own attribute.
+      assert_includes sql, "OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring}))", panel["title"]
+      # A failed query is often the cause of the exception that is logged.
+      assert_includes sql, "OR position(LogAttributes['exception.stacktrace'], concat('Cause: ',", panel["title"]
+    end
+  end
+
+  # When the time range changes, Grafana changes a value that its menu does not list, such as a process
+  # from a link, to one that it does.
+  test "covers the time until data expires in the service and process menus" do
+    run_generator
+
+    menus = dashboards.flat_map { |dashboard| dashboard.dig("templating", "list") }.
+            select { |variable| variable["type"] == "query" }
+
+    assert_file "observability/otel-collector.yaml", /ttl: 72h\b/
+    assert_equal({"service" => 4, "process" => 2}, menus.map { |menu| menu["name"] }.tally)
+    menus.each { |menu| assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"] }
+  end
+
   test "lists every environment's appenders, then adds the OTLP ones to development" do
     run_generator
 
@@ -495,11 +551,22 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     File.write(full, content)
   end
 
+  # Returns [Array<Hash>] every dashboard that the generator wrote.
+  def dashboards
+    Dir[destination_path("observability/grafana/dashboards/*.json")].map { |path| JSON.parse(File.read(path)) }
+  end
+
   # Returns [Array<Hash>] the panels, and rows, of every dashboard that the generator wrote.
-  def dashboard_panels
-    Dir[destination_path("observability/grafana/dashboards/*.json")].flat_map do |path|
-      JSON.parse(File.read(path)).fetch("panels")
-    end
+  def dashboard_panels = dashboards.flat_map { |dashboard| dashboard.fetch("panels") }
+
+  def variables(dashboard) = dashboard.dig("templating", "list").map { |variable| variable["name"] }
+
+  # Returns [Array<String>] the URL of each link of the dashboard's series and columns.
+  def log_links(dashboard)
+    configs    = dashboard.fetch("panels").filter_map { |panel| panel["fieldConfig"] }
+    properties = configs.flat_map { |config| config["overrides"] }.flat_map { |override| override["properties"] }
+    links      = properties.select { |property| property["id"] == "links" }.flat_map { |property| property["value"] }
+    links.concat(configs.flat_map { |config| config["defaults"].fetch("links", []) }).map { |link| link["url"] }
   end
 
   def destination_path(path) = File.join(destination_root, path)

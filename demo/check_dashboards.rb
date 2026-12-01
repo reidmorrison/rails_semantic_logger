@@ -2,6 +2,9 @@
 # fails when any of them returns an error or no rows. It proves that the dashboards, the data source,
 # the Collector and ClickHouse fit together, against the data that the demo traffic produced.
 #
+# It also follows each panel's links to the Logs dashboard, with the values of the panel's own rows, and
+# fails when no row's link finds any log entries.
+#
 # Usage:
 #   ruby check_dashboards.rb <dashboards directory> <service name>
 #
@@ -12,61 +15,112 @@
 require "json"
 require "net/http"
 require "uri"
+require_relative "dashboard_link"
 
 class DashboardCheck
-  # The text that each dashboard variable takes while checking. A search or request id left empty
+  # The text that each dashboard variable takes while checking. A filter of the log entries left empty
   # matches every entry, and the process "all" matches every process.
   def initialize(dashboards_dir:, service:, grafana_url:, since_minutes:, skip:)
     @dashboards_dir = dashboards_dir
-    @variables      = {"service" => service, "search" => "", "request_id" => "", "process" => "all"}
+    @variables      = {
+      "service" => service, "process" => "all", "search" => "", "request_id" => "", "action" => "", "job" => "",
+      "exception" => ""
+    }
     @grafana        = URI(grafana_url)
     @since_ms       = since_minutes * 60_000
     @skip           = skip
   end
 
-  # Returns [Array<String>] a line for each panel that failed, empty when every panel returned rows.
+  # Returns [Array<String>] a line for each panel or link that failed, empty when every panel returned
+  # rows, and every link found log entries.
   def failures
-    panels.filter_map do |dashboard, panel|
-      title = "#{dashboard} / #{panel['title']}"
-      next if @skip.include?(panel["title"])
-
-      rows = panel["targets"].sum { |target| rows_of(target) }
-      next "#{title}: no rows" if rows.zero?
-
-      puts "ok   #{title} (#{rows} rows)"
-      nil
-    rescue StandardError => e
-      "#{title}: #{e.message}"
+    dashboards.flat_map do |dashboard|
+      panels(dashboard).reject { |panel| @skip.include?(panel["title"]) }.flat_map do |panel|
+        panel_failures("#{dashboard['title']} / #{panel['title']}", panel)
+      end
     end
   end
 
   private
 
-  def panels
-    Dir[File.join(@dashboards_dir, "*.json")].flat_map do |path|
-      dashboard = JSON.parse(File.read(path))
-      dashboard["panels"].reject { |panel| panel["type"] == "row" }.map { |panel| [dashboard["title"], panel] }
-    end
+  def dashboards
+    @dashboards ||= Dir[File.join(@dashboards_dir, "*.json")].map { |path| JSON.parse(File.read(path)) }
   end
 
-  def rows_of(target)
+  def panels(dashboard) = dashboard["panels"].reject { |panel| panel["type"] == "row" }
+
+  def panel_failures(title, panel)
+    frames = frames_of(panel, @variables)
+    count  = row_count(frames)
+    return ["#{title}: no rows"] if count.zero?
+
+    puts "ok   #{title} (#{count} rows)"
+    rows = link_values(frames)
+    DashboardLink.of(panel).filter_map { |link| link_failure("#{title} / #{link.title}", link, rows) }
+  rescue StandardError => e
+    ["#{title}: #{e.message}"]
+  end
+
+  # Some rows may have no log entries to find, such as a query without a summary, so one row is enough.
+  def link_failure(title, link, rows)
+    entries = log_entries_panel(link.dashboard_uid)
+    usable  = rows.select { |row| link.for?(row) }
+    return "#{title}: no row has every value that the link uses" if usable.empty?
+
+    found = usable.count do |row|
+      row_count(frames_of(entries, @variables.merge(link.variables(@variables, row)))).positive?
+    end
+    return "#{title}: no log entries" if found.zero?
+
+    puts "ok   #{title} (found by #{found} of #{usable.size})"
+    nil
+  rescue StandardError => e
+    "#{title}: #{e.message}"
+  end
+
+  def log_entries_panel(uid)
+    dashboard = dashboards.find { |candidate| candidate["uid"] == uid } || raise("no dashboard #{uid}")
+    panels(dashboard).find { |panel| panel["type"] == "logs" } || raise("no log entries panel in #{uid}")
+  end
+
+  def row_count(frames) = frames.sum { |frame| frame.dig("data", "values")&.first&.size.to_i }
+
+  # Returns [Array<Hash>] the values that a link can use: the labels of each series, or else the columns
+  # of each row.
+  def link_values(frames)
+    frames.flat_map do |frame|
+      fields = frame.dig("schema", "fields")
+      labels = fields.filter_map { |field| field["labels"] }
+      next labels if labels.any?
+
+      frame.dig("data", "values").transpose.map { |row| fields.map { |field| field["name"] }.zip(row).to_h }
+    end.uniq
+  end
+
+  def frames_of(panel, variables)
+    panel["targets"].flat_map { |target| target_frames(target, variables) }
+  end
+
+  def target_frames(target, variables)
     now      = (Time.now.to_f * 1000).to_i
-    query    = target.merge("rawSql" => interpolate(target["rawSql"]), "intervalMs" => 10_000, "maxDataPoints" => 500)
+    query    = target.merge(
+      "rawSql" => interpolate(target["rawSql"], variables), "intervalMs" => 10_000, "maxDataPoints" => 500
+    )
     body     = {"queries" => [query], "from" => (now - @since_ms).to_s, "to" => now.to_s}
     response = post("/api/ds/query", body)
     results  = JSON.parse(response.body).fetch("results")
-    results.values.sum do |result|
+    results.values.flat_map do |result|
       raise result["error"] if result["error"]
 
-      result.fetch("frames", []).sum { |frame| frame.dig("data", "values")&.first&.size.to_i }
+      result.fetch("frames", [])
     end
   end
 
   # Grafana's front end fills in the dashboard variables; the query API does not, so it is done here,
   # as the `:sqlstring` format does: quoted, with each quote doubled.
-  def interpolate(sql)
+  def interpolate(sql, variables)
     sql.gsub(/\$\{(\w+)(?::sqlstring)?\}/) do
-      value = @variables.fetch(Regexp.last_match(1))
+      value = variables.fetch(Regexp.last_match(1))
       sql_string?(Regexp.last_match(0)) ? "'#{value.gsub("'", "''")}'" : value
     end
   end

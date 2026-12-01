@@ -24,8 +24,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
-        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 1 DAY ORDER BY ServiceName",
+        "query": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
+        "definition": "SELECT DISTINCT ServiceName FROM otel.otel_logs WHERE Timestamp > now() - INTERVAL 3 DAY ORDER BY ServiceName",
         "refresh": 2,
         "sort": 1,
         "current": {}
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 1 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -102,12 +102,18 @@
       "fieldConfig": {
         "defaults": {
           "unit": "ops",
-          "displayName": "${__field.labels.summary}"
+          "displayName": "${__field.labels.summary}",
+          "links": [
+            {
+              "title": "Show the logs of these queries",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=${__field.labels.summary:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
       "options": {},
-      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries. Cached and schema queries are not counted.",
+      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries. Cached and schema queries are not counted. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
       "id": 2
     },
     {
@@ -140,12 +146,18 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "displayName": "${__field.labels.summary}"
+          "displayName": "${__field.labels.summary}",
+          "links": [
+            {
+              "title": "Show the logs of these queries",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=${__field.labels.summary:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
       "options": {},
-      "description": "Seconds spent in queries per second, for the 10 summaries that take the most time in total: 1 is the same as one query always running.",
+      "description": "Seconds spent in queries per second, for the 10 summaries that take the most time in total: 1 is the same as one query always running. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
       "id": 3
     },
     {
@@ -178,12 +190,18 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "displayName": "${__field.labels.summary}"
+          "displayName": "${__field.labels.summary}",
+          "links": [
+            {
+              "title": "Show the logs of these queries",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=${__field.labels.summary:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
       "options": {},
-      "description": "p95 of db.client.operation.duration, for the 10 summaries that take the most time in total.",
+      "description": "p95 of db.client.operation.duration, for the 10 summaries that take the most time in total. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
       "id": 4
     },
     {
@@ -216,12 +234,18 @@
       "fieldConfig": {
         "defaults": {
           "unit": "ops",
-          "displayName": "${__field.labels.error}"
+          "displayName": "${__field.labels.error}",
+          "links": [
+            {
+              "title": "Show the logs of this error",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
       "options": {},
-      "description": "Queries that raised, per second, by error.type. Empty while no query fails.",
+      "description": "Queries that raised, per second, by error.type. Empty while no query fails. The links to the logs find only errors that are logged: one that the application rescues may not be. Nor do they find _OTHER, an error whose class has no name.",
       "id": 5
     },
     {
@@ -252,10 +276,28 @@
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "summary"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the logs of these queries",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=${__data.fields.summary:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {},
-      "description": "The summaries that take the most time in total: a fast query that runs often can cost more than a slow one. percent_of_time is of the time of every query.",
+      "description": "The summaries that take the most time in total: a fast query that runs often can cost more than a slow one. percent_of_time is of the time of every query. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
       "id": 6
     },
     {
@@ -294,12 +336,30 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT Attributes['code.function.name'] AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1), 1) AS mean_queries,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c)) AS p95_queries,\n       max(Max) AS max_queries,\n       sumIf(Sum, i = 1) AS total_queries\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, Max, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_queries DESC, total_queries DESC\nLIMIT 20"
+          "rawSql": "SELECT if(Attributes['code.function.name'] = '', 'no action', Attributes['code.function.name']) AS action,\n       sumIf(Count, i = 1) AS calls,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1), 1) AS mean_queries,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c)) AS p95_queries,\n       max(Max) AS max_queries,\n       sumIf(Sum, i = 1) AS total_queries\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, Max, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY action\nORDER BY p95_queries DESC, total_queries DESC\nLIMIT 20"
         }
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "action"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the logs of this action",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-action=${__data.fields.action:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {},
       "description": "Queries that each call of an action sent to the database, from rails.action_controller.process_action.queries. A high count is a sign of N+1 queries. p95_queries is an estimate, within about 5%.",
@@ -333,7 +393,25 @@
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "association"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the logs of these violations",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=%60${__data.fields.model:percentencode}%60%20is%20marked%20for%20strict_loading%25%60%3A${__data.fields.association:percentencode}%60"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {},
       "description": "Associations that were lazily loaded despite strict loading: where the N+1 queries are. Empty unless the application uses strict loading with action_on_strict_loading_violation = :log.",
@@ -415,7 +493,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series,\n       maxIf(Value, MetricName = 'db.client.connection.count') / maxIf(Value, MetricName = 'db.client.connection.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'db.client.connection.limit'\n       OR (MetricName = 'db.client.connection.count' AND Attributes['db.client.connection.state'] = 'used'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nHAVING maxIf(Value, MetricName = 'db.client.connection.limit') > 0\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series, ResourceAttributes['service.instance.id'] AS process,\n       maxIf(Value, MetricName = 'db.client.connection.count') / maxIf(Value, MetricName = 'db.client.connection.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'db.client.connection.limit'\n       OR (MetricName = 'db.client.connection.count' AND Attributes['db.client.connection.state'] = 'used'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, process\nHAVING maxIf(Value, MetricName = 'db.client.connection.limit') > 0\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -445,7 +523,13 @@
               }
             ]
           },
-          "displayName": "${__field.labels.series}"
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this process",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-process=${__field.labels.process:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },
@@ -477,7 +561,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'db.client.connection.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['db.client.connection.pool.name'], ' ', concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')') AS series, ResourceAttributes['service.instance.id'] AS process, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'db.client.connection.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, process\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -503,7 +587,13 @@
               }
             ]
           },
-          "displayName": "${__field.labels.series}"
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this process",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-process=${__field.labels.process:percentencode}"
+            }
+          ]
         },
         "overrides": []
       },

@@ -36,17 +36,19 @@ and dashboards that the generator writes.
 | `GET /reports/:id` | Slow: a `measure_info` block with the `demo.report.duration` metric, then a `ReportJob` that is sometimes retried and sometimes fails |
 | `GET /checkout` | One in ten raise, giving a 500 |
 | `GET /invoices` | N+1 queries, each reported as a strict loading violation |
-| `GET /signup` | One in five or more uses an email that is taken, so its query fails, giving a 409 |
+| `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 
 Every log entry carries the `request_id` and `user_id` named tags, so the Logs dashboard can follow
-one request.
+one request. Click an action, a query, an error, a job or a process on the other dashboards to see its
+log entries there.
 
 ## End-to-end test
 
 CI's "Demo end to end" job starts the demo, sends traffic, then runs
 `check_dashboards.rb`, which runs the query of every dashboard panel through Grafana and fails when
-any returns an error or no rows. To run it locally against a running demo:
+any returns an error or no rows. It also follows the links of each panel, and fails when a link finds
+no log entries for any row. To run it locally against a running demo:
 
 ```sh
 ruby demo/check_dashboards.rb lib/generators/rails_semantic_logger/observability/templates/observability/grafana/dashboards demo

@@ -153,6 +153,27 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # A change on any dashboard can be read against the same releases.
+  test "marks each release on every dashboard, from the version that the application sets" do
+    run_generator
+
+    releases = dashboards.map do |dashboard|
+      annotations = dashboard.dig("annotations", "list")
+
+      assert_equal ["Releases"], annotations.map { |annotation| annotation["name"] }, dashboard["title"]
+      annotations.first
+    end
+
+    assert_equal 1, releases.uniq.size, "every dashboard marks the releases in the same way"
+    sql = releases.first.dig("target", "rawSql")
+
+    assert_includes sql, "ResourceAttributes['service.version']"
+    assert_includes sql, "ServiceName = ${service:sqlstring}"
+    assert_includes sql, "$__timeFilter("
+    # A process that started before the oldest data kept must not look like a release once it expires.
+    assert_includes sql, "now() - INTERVAL 3 DAY"
+  end
+
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
   # from a link, to one that it does.
   test "covers the time until data expires in the service and process menus" do

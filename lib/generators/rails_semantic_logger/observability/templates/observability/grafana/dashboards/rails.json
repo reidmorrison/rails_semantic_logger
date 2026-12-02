@@ -352,5 +352,24 @@
       "description": "Cache reads per second from rails.cache.operation.duration, hits against misses.",
       "id": 9
     }
-  ]
+  ],
+  "annotations": {
+    "list": [
+      {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "enable": true,
+        "iconColor": "purple",
+        "name": "Releases",
+        "target": {
+          "refId": "Releases",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT start AS time, concat('Version ', version) AS text\nFROM (\n  SELECT start, version, lagInFrame(version, 1, '') OVER (ORDER BY start ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS previous\n  FROM (\n    SELECT ResourceAttributes['service.instance.id'] AS process, min(Timestamp) AS start,\n           any(ResourceAttributes['service.version']) AS version\n    FROM otel.otel_logs\n    WHERE ServiceName = ${service:sqlstring} AND ResourceAttributes['service.version'] != ''\n      AND Timestamp > now() - INTERVAL 3 DAY\n    GROUP BY process\n  )\n)\nWHERE previous != '' AND version != previous AND $__timeFilter(start)\nORDER BY time"
+        }
+      }
+    ]
+  }
 }

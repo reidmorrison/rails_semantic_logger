@@ -93,6 +93,9 @@ jobs:
           docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
           docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
           docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
+          # A new version of the app, which the dashboards mark as a release.
+          docker compose -f demo/compose.yml restart app
+          docker compose -f demo/compose.yml up --detach --wait app
           # The app sends its metrics every 10 seconds; give it several intervals.
           sleep 45
 

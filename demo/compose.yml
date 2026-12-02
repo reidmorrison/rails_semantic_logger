@@ -7,6 +7,10 @@
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
+#
+# Each start of the app is a new release, versioned by when it started, which the dashboards mark:
+#
+#   docker compose -f demo/compose.yml restart app
 name: rails-semantic-logger-demo
 
 include:
@@ -19,6 +23,13 @@ services:
       context: ..
       dockerfile: demo/Dockerfile
     image: rails-semantic-logger-demo
+    # The version of the app, in service.version, is the time it started, as a deploy would set it.
+    command:
+      - sh
+      - -c
+      - >-
+        export OTEL_RESOURCE_ATTRIBUTES="service.version=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+        bin/rails db:prepare && exec bin/rails server --binding 0.0.0.0 --port 3000
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports:

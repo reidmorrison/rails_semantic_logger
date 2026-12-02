@@ -29,6 +29,20 @@
         "refresh": 2,
         "sort": 1,
         "current": {}
+      },
+      {
+        "name": "process",
+        "label": "Process",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "refresh": 2,
+        "sort": 0,
+        "current": {}
       }
     ]
   },
@@ -82,7 +96,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -91,7 +105,7 @@
           "links": [
             {
               "title": "Show the logs of this job",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -125,7 +139,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job' AND Attributes['error.type'] != ''\nGROUP BY time, error\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job' AND Attributes['error.type'] != ''\nGROUP BY time, error\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -134,7 +148,7 @@
           "links": [
             {
               "title": "Show the logs of this error",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-exception=${__field.labels.error:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-exception=${__field.labels.error:percentencode}"
             }
           ]
         },
@@ -167,7 +181,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
+          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -176,7 +190,7 @@
           "links": [
             {
               "title": "Show the logs of this job",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -208,7 +222,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
+          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -245,7 +259,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -254,7 +268,7 @@
           "links": [
             {
               "title": "Show the logs of this job",
-              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-job=${__field.labels.job:percentencode}"
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-job=${__field.labels.job:percentencode}"
             }
           ]
         },
@@ -288,7 +302,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName AS metric, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('active_job.retries', 'active_job.exhausted_retries', 'active_job.discards')\n  AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix)\nGROUP BY time, metric\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName AS metric, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('active_job.retries', 'active_job.exhausted_retries', 'active_job.discards')\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, metric\nORDER BY time"
         }
       ],
       "fieldConfig": {

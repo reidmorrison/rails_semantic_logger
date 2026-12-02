@@ -5,6 +5,10 @@
 # It also follows each panel's links to the Logs dashboard, with the values of the panel's own rows, and
 # fails when no row's link finds any log entries.
 #
+# On a dashboard with a process menu, it runs the menu's own query, and fails when it lists no process, or
+# when a panel returns no rows for any process that it lists, so that the menu's processes are those that
+# the panels filter on. It does not check that the menu lists every process that a panel shows.
+#
 # Usage:
 #   ruby check_dashboards.rb <dashboards directory> <service name>
 #
@@ -34,6 +38,12 @@ class DashboardCheck
   # Returns [Array<String>] a line for each panel or link that failed, empty when every panel returned
   # rows, and every link found log entries.
   def failures
+    @processes = {}.compare_by_identity
+    dashboards.each do |dashboard|
+      processes = menu_processes(dashboard)
+      panels(dashboard).each { |panel| @processes[panel] = processes }
+    end
+
     dashboards.flat_map do |dashboard|
       panels(dashboard).reject { |panel| @skip.include?(panel["title"]) }.flat_map do |panel|
         panel_failures("#{dashboard['title']} / #{panel['title']}", panel)
@@ -56,9 +66,39 @@ class DashboardCheck
 
     puts "ok   #{title} (#{count} rows)"
     rows = link_values(frames)
-    DashboardLink.of(panel).filter_map { |link| link_failure("#{title} / #{link.title}", link, rows) }
+    [process_failure(title, panel)].compact +
+      DashboardLink.of(panel).filter_map { |link| link_failure("#{title} / #{link.title}", link, rows) }
   rescue StandardError => e
     ["#{title}: #{e.message}"]
+  end
+
+  # One process with rows is enough, as each panel may show what only some processes do, such as jobs.
+  def process_failure(title, panel)
+    processes = @processes.fetch(panel)
+    return if processes.nil?
+    return "#{title}: its process menu failed: #{processes.message}" if processes.is_a?(StandardError)
+    return "#{title}: the process menu lists no process" if processes.empty?
+
+    found = processes.find { |id| row_count(frames_of(panel, @variables.merge("process" => id))).positive? }
+    return "#{title}: no rows for any process of its menu" unless found
+
+    puts "ok   #{title} (process #{found[0, 8]})"
+    nil
+  rescue StandardError => e
+    "#{title}: for a process of its menu: #{e.message}"
+  end
+
+  # Returns [Array<String>] the ids of the processes that the dashboard's process menu lists, nil when it
+  # has no process menu, or the error that its query raised, which each of its panels then reports.
+  def menu_processes(dashboard)
+    menu = dashboard.dig("templating", "list").find { |variable| variable["name"] == "process" }
+    return unless menu
+
+    target = {"refId" => "A", "datasource" => menu["datasource"], "editorType" => "sql", "format" => 1,
+              "rawSql" => menu["query"]}
+    target_frames(target, @variables).flat_map { |frame| frame.dig("data", "values")&.first.to_a } - ["all"]
+  rescue StandardError => e
+    e
   end
 
   # Some rows may have no log entries to find, such as a query without a summary, so one row is enough.

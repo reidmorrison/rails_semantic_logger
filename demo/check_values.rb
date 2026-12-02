@@ -56,16 +56,16 @@ class ValueCheck
     pid = fork do
       require "semantic_logger"
 
-      SemanticLogger.application = SERVICE
+      # Given to each appender, so that an OTEL_SERVICE_NAME of the shell does not name another service.
       resource = {"value_check.run" => @run}
-      SemanticLogger.add_appender(appender: :otlp, resource_attributes: resource)
-      SemanticLogger.add_appender(metric: :otlp, interval: 10, resource_attributes: resource)
+      SemanticLogger.add_appender(appender: :otlp, application: SERVICE, resource_attributes: resource)
+      SemanticLogger.add_appender(metric: :otlp, interval: 10, application: SERVICE, resource_attributes: resource)
 
       logger = SemanticLogger["Orders"]
       SemanticLogger.named_tagged(request_id: "req-1", trace_id: TRACE_ID) do
         logger.info("Created order", order_id: 42, total: 19.99)
         logger.increment("orders.created", dimensions: {plan: "pro"})
-        logger.time("orders.charge", dimensions: {gateway: "stripe"}) { sleep(0.02) }
+        logger.time("orders.charge", duration: 20, dimensions: {gateway: "stripe"})
       end
       # Most charges need no retry: the percentiles of this histogram must count its zeros.
       [0, 0, 0, 2].each { |retries| logger.record("orders.charge.retries", retries, unit: "{retry}") }
@@ -116,7 +116,7 @@ class ValueCheck
       WHERE #{run_filter} AND MetricName = 'orders.charge' AND Attributes['gateway'] = 'stripe'
     SQL
     check(problems, "orders.charge count", charges.first&.fetch("charges").to_i, 1)
-    # The charge sleeps 20 ms, and the middle of the bucket that holds it can be just below it. With no
+    # The charge took 20 ms, and the middle of the bucket that holds it can be just below it. With no
     # zeros recorded, the empty zero bucket must not become the minimum.
     within(problems, "orders.charge p95", percentile(0.95, "orders.charge"), 0.019..0.05)
     within(problems, "orders.charge minimum", percentile(0, "orders.charge"), 0.019..0.05)

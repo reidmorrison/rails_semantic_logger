@@ -18,27 +18,21 @@ module RailsSemanticLogger
       # :metrics (an OTLP metric appender): one that `config.semantic_logger.add_appender` adds, or `add`
       # in an appenders block (not `add_server` or `add_console`, which apply only sometimes), each at the
       # top level of the settings and of its block, with no condition of its own.
-      def sends_to_otlp
-        @lines.each_index.flat_map do |index|
-          line = @lines[index]
-          next [] if comment?(line) || !top_level?(index)
-
-          if line.match?(ADD_APPENDER)
-            statement = without_comments(@lines[index..statement_end(index)].join)
-            conditional?(statement) ? [] : otlp_kinds(statement)
-          elsif line.match?(APPENDERS)
-            block_sends_to_otlp(index)
-          else
-            []
-          end
-        end.uniq
-      end
+      def sends_to_otlp = always_added.flat_map { |statement| otlp_kinds(statement) }.uniq
 
       # Returns [Array<Symbol>] what the file sends to OTLP at all, of :logs and :metrics, including
       # through an appender that applies only sometimes, such as `add_server(metric: :otlp)` or one
       # with a condition. One that the file already has is not added again, which would send twice.
       def mentions_otlp
         otlp_kinds(without_comments(@lines.join))
+      end
+
+      # Whether an OTLP metric appender that the file always adds (see #sends_to_otlp) sends Semantic
+      # Logger's own metrics, with `internal_metrics: true`.
+      def sends_internal_metrics?
+        always_added.any? do |statement|
+          otlp_kinds(statement).include?(:metrics) && statement.match?(/\binternal_metrics:\s*true\b/)
+        end
       end
 
       # Returns [String|nil] the text with lines added at the end of its appenders block, and `after` after
@@ -87,10 +81,31 @@ module RailsSemanticLogger
       # What the appenders block that starts at the line always sends to OTLP (see #sends_to_otlp): the
       # `add` statements of its lines at the block's own top level that start with its parameter, each
       # with no condition of its own. Nothing when the block's statement has a condition.
-      def block_sends_to_otlp(index)
+      # Returns [Array<String>] the statements, without comments, of each appender that the file always
+      # adds: `config.semantic_logger.add_appender`, or `add` in an appenders block, each at the top
+      # level of the settings and of its block, with no condition of its own.
+      def always_added
+        @always_added ||= @lines.each_index.flat_map do |index|
+          line = @lines[index]
+          next [] if comment?(line) || !top_level?(index)
+
+          if line.match?(ADD_APPENDER)
+            statement = without_comments(@lines[index..statement_end(index)].join)
+            conditional?(statement) ? [] : [statement]
+          elsif line.match?(APPENDERS)
+            block_adds(index)
+          else
+            []
+          end
+        end
+      end
+
+      # The `add` statements of the appenders block that starts at the line, each with no condition of
+      # its own, or none when the block has a condition.
+      def block_adds(index)
         last = statement_end(index)
         return [] if conditional?(without_comments(@lines[index..last].join))
-        return one_line_block_sends_to_otlp(without_comments(@lines[index])) if last == index
+        return one_line_block_adds(without_comments(@lines[index])) if last == index
 
         name  = @lines[index][/\|\s*(\w+)\s*\|/, 1]
         inner = ((index + 1)...last).reject { |i| blank?(@lines[i]) || comment?(@lines[i]) }
@@ -100,23 +115,21 @@ module RailsSemanticLogger
         inner.flat_map do |i|
           next [] unless indentation(@lines[i]) == depth && @lines[i].match?(/\A\s*#{name}\./)
 
-          adds_send_to_otlp(statements(without_comments(@lines[i..statement_end(i)].join)), name)
+          unconditional_adds(statements(without_comments(@lines[i..statement_end(i)].join)), name)
         end
       end
 
       # `appenders { |a| a.add(...) }`: the `add` statements of its body, each with no condition of its
       # own.
-      def one_line_block_sends_to_otlp(source)
+      def one_line_block_adds(source)
         block = source.match(/\{\s*\|\s*(?<name>\w+)\s*\|(?<body>.*)\}\s*\z/m)
-        block ? adds_send_to_otlp(statements(block[:body]), block[:name]) : []
+        block ? unconditional_adds(statements(block[:body]), block[:name]) : []
       end
 
-      # What the statements of an appenders block whose parameter is `name` always send to OTLP: those
-      # of each `add` with no condition of its own, not of an `add_server` or `add_console` beside it.
-      def adds_send_to_otlp(statements, name)
-        statements.flat_map do |statement|
-          statement.match?(/\A#{name}\.add\b(?!_)/) && !conditional?(statement) ? otlp_kinds(statement) : []
-        end
+      # The statements of an appenders block whose parameter is `name` that always add an appender: each
+      # `add` with no condition of its own, not an `add_server` or `add_console` beside it.
+      def unconditional_adds(statements, name)
+        statements.select { |statement| statement.match?(/\A#{name}\.add\b(?!_)/) && !conditional?(statement) }
       end
 
       def otlp_kinds(source)

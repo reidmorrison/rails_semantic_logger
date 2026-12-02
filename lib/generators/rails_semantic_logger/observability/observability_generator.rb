@@ -46,6 +46,7 @@ module RailsSemanticLogger
         unhinted = AppendersBlock.without_observability_hint(config)
         settings = ObservabilitySettings.new(unhinted)
         @missing = missing_otlp(settings)
+        warn_without_internal_metrics(settings)
         if @missing.empty?
           @sends_to_otlp = true
           # There are no appenders to add, but the hint to run this generator is out of date.
@@ -111,10 +112,28 @@ module RailsSemanticLogger
         mentioned = settings.mentions_otlp | application_settings.mentions_otlp
         sometimes = mentioned - always
         unless sometimes.empty?
+          # Its metric appender may not send Semantic Logger's own metrics, which its dashboard reads.
+          if sometimes.include?(:metrics)
+            internal = " Add `internal_metrics: true` to its `metric: :otlp` appender, unless it has it, " \
+                       "for the Semantic Logger dashboard."
+          end
           say_status :warn, "#{DEVELOPMENT} sends its #{sometimes.join(' and ')} to OTLP only sometimes: " \
-                            "left as they are, since another OTLP appender would send them twice", :yellow
+                            "left as they are, since another OTLP appender would send them twice.#{internal}",
+                     :yellow
         end
         OTLP_KINDS - mentioned
+      end
+
+      # An OTLP metric appender that development always has, in its own settings or in
+      # config/application.rb, is left as it is, so the Semantic Logger dashboard stays empty unless an
+      # OTLP metric appender sends Semantic Logger's own metrics. The warning of one that sends only
+      # sometimes says so itself (see #missing_otlp).
+      def warn_without_internal_metrics(settings)
+        return unless (settings.sends_to_otlp | application_settings.sends_to_otlp).include?(:metrics)
+        return if settings.sends_internal_metrics? || application_settings.sends_internal_metrics?
+
+        say_status :warn, "The application already sends its metrics to OTLP: add `internal_metrics: true` " \
+                          "to its `metric: :otlp` appender for the Semantic Logger dashboard", :yellow
       end
 
       # Returns [String] the name the logs and metrics carry as service.name: the application's module

@@ -34,8 +34,9 @@ class DashboardCheck
   # The variables whose values the check sets itself, rather than taking them from a menu.
   OWN = %w[service process].freeze
 
-  # The most rows of a panel that a link is tried with: each row costs a query.
-  LINK_ROWS = 20
+  # The most rows of a panel that a link is tried with, until one finds something: each row costs a
+  # query, and some rows have nothing to find, such as an entry without a trace.
+  LINK_ROWS = 100
 
   def initialize(dashboards_dir:, service:, grafana_url:, since_minutes:, skip:)
     @dashboards_dir = dashboards_dir
@@ -90,14 +91,17 @@ class DashboardCheck
 
   # Returns [Array<Hash>] the variables to try the panel with, in turn: one set for each value of each
   # menu of the dashboard that lists its values from a query, other than the service and the process,
-  # that the panel reads.
+  # that the panel reads. Raises when such a menu lists nothing, as the panel then cannot be tried.
   def tries(dashboard, panel)
     sql     = panel["targets"].map { |target| target["rawSql"] }.join("\n")
     chosen  = menus(dashboard).select do |menu|
-      menu["type"] == "query" && !OWN.include?(menu["name"]) && sql.include?("${#{menu['name']}")
+      menu["type"] == "query" && !OWN.include?(menu["name"]) && reads?(sql, menu["name"])
     end
     choices = chosen.map do |menu|
-      listed(menu, start(dashboard)).map { |value| [menu["name"], value] }
+      values = listed(menu, start(dashboard))
+      raise "its #{menu['name']} menu lists nothing" if values.empty?
+
+      values.map { |value| [menu["name"], value] }
     end
     return [start(dashboard)] if choices.empty?
 
@@ -175,31 +179,46 @@ class DashboardCheck
     @processes[dashboard] = e
   end
 
-  # A link to log entries needs one row that finds some, as some rows may have none, such as a query
-  # without a summary. A link to another dashboard needs that dashboard.
+  # A link needs one row whose variables give the dashboard it opens something to show, as some rows
+  # may have none, such as a query without a summary: on a dashboard of log entries, its log entries;
+  # on another, the rows of a panel that reads a variable that the link sets from the row, or of any
+  # panel when it sets none.
   def link_failure(title, link, variables, rows)
     opened = dashboards.find { |dashboard| dashboard["uid"] == link.dashboard_uid }
     return "#{title}: no dashboard #{link.dashboard_uid}" unless opened
 
-    entries = panels(opened).find { |panel| panel["type"] == "logs" }
-    unless entries
-      puts "ok   #{title} (opens #{opened['title']})"
-      return
-    end
+    shown = shown_by(link, opened)
+    return "#{title}: no panel of #{opened['title']} reads #{link.row_variables.join(', ')}" if shown.empty?
 
     usable = rows.select { |row| link.for?(row) }.first(LINK_ROWS)
     return "#{title}: no row has every value that the link uses" if usable.empty?
 
-    found = usable.count do |row|
-      row_count(frames_of(entries, start(opened).merge(link.variables(variables, row)))).positive?
+    found = usable.index do |row|
+      opened_with = start(opened).merge(link.variables(variables, row))
+      shown.any? { |panel| row_count(frames_of(panel, opened_with)).positive? }
     end
-    return "#{title}: no log entries" if found.zero?
+    return "#{title}: nothing on #{opened['title']} for any of #{usable.size} rows" unless found
 
-    puts "ok   #{title} (found by #{found} of #{usable.size})"
+    puts "ok   #{title} (found by row #{found + 1} of #{usable.size})"
     nil
   rescue StandardError => e
     "#{title}: #{e.message}"
   end
+
+  # Returns [Array<Hash>] the panels of the opened dashboard that show what the link finds.
+  def shown_by(link, opened)
+    entries = panels(opened).find { |panel| panel["type"] == "logs" }
+    return [entries] if entries
+    return panels(opened) if link.row_variables.empty?
+
+    panels(opened).select do |panel|
+      sql = panel["targets"].map { |target| target["rawSql"] }.join("\n")
+      link.row_variables.any? { |name| reads?(sql, name) }
+    end
+  end
+
+  # Whether the SQL reads the variable, in any format, and not only one whose name starts with it.
+  def reads?(sql, name) = sql.match?(/\$\{#{Regexp.escape(name)}(?::\w+)?\}/)
 
   # Returns [Integer] the rows that hold a value other than their time, as Grafana shows no data for a
   # query that returns only NULLs.

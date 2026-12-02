@@ -149,6 +149,10 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       assert_includes sql, "OR LogAttributes['request_id'] IN (", panel["title"]
       # Semantic Logger sends each key of the job_classes of perform_all_later as its own attribute.
       assert_includes sql, "OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring}))", panel["title"]
+      # An entry without a trace links to its trace by a placeholder: an empty filter matches every entry.
+      if panel["type"] == "logs"
+        assert_includes sql, "if(TraceId = '', 'no trace', TraceId) AS trace_id", panel["title"]
+      end
       # A failed query is often the cause of the exception that is logged.
       assert_includes sql, "OR position(LogAttributes['exception.stacktrace'], concat('Cause: ',", panel["title"]
     end
@@ -350,12 +354,56 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
               "config.rails_semantic_logger.appenders { |a| a.add(metric: :otlp) }\nend\n"
     write("config/environments/development.rb", metrics)
 
-    run_generator
+    output = run_generator
 
     assert_file "config/environments/development.rb" do |config|
       assert_includes config, "appenders.add(appender: :otlp)\n"
       assert_equal 1, config.scan("metric: :otlp").size
     end
+    # The Semantic Logger dashboard needs the internal metrics, which the existing appender does not send.
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics when only another metric appender sends them" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders do |a|\n    " \
+              "a.add(metric: :otlp)\n    a.add(metric: :statsd, internal_metrics: true)\n  end\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics when calls without parentheses add the metric appenders" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders do |a|\n    " \
+              "a.add metric: :otlp\n    a.add metric: :statsd, internal_metrics: true\n  end\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics in the warning of an OTLP metric appender that sends only sometimes" do
+    metrics = "Rails.application.configure do\n  " \
+              "config.rails_semantic_logger.appenders { |a| a.add_server(metric: :otlp) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "to OTLP only sometimes"
+    assert_equal 1, output.scan("internal_metrics: true").size
+  end
+
+  test "says nothing of the internal metrics when development's metric appender sends them" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders { |a| " \
+              "a.add(metric: :otlp, url: ENV.fetch(\"OTLP_URL\", \"http://localhost:4318\"), " \
+              "internal_metrics: true) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    refute_includes output, "internal_metrics"
   end
 
   test "adds no OTLP appender of a kind that development sends only sometimes, and says so" do

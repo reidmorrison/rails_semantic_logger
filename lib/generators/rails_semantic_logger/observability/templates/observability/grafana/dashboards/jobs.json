@@ -315,5 +315,24 @@
       "description": "active_job.retries, active_job.exhausted_retries and active_job.discards per second.",
       "id": 7
     }
-  ]
+  ],
+  "annotations": {
+    "list": [
+      {
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "enable": true,
+        "iconColor": "purple",
+        "name": "Releases",
+        "target": {
+          "refId": "Releases",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT mark.1 AS time, concat('Version ', mark.2) AS text\nFROM (\n  SELECT changes[1] AS first, changes[-1] AS last,\n         arrayMax(arrayMap(c -> c.1, arrayFilter(c -> c.2 = first.2, changes))) AS first_version_last_start,\n         arrayMin(arrayMap(c -> c.1, arrayFilter(c -> c.2 = last.2, changes))) AS last_version_start\n  FROM (\n    SELECT arraySort(groupArray((start, version))) AS changes\n    FROM (\n      SELECT start, version, sum(new_burst) OVER (ORDER BY start ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS burst\n      FROM (\n        SELECT start, version,\n               start > lagInFrame(start, 1, toDateTime64(0, 9)) OVER (ORDER BY start ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) + INTERVAL 10 MINUTE AS new_burst\n        FROM (\n          SELECT start, version,\n                 lagInFrame(version, 1, '') OVER (ORDER BY start ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS previous\n          FROM (\n            SELECT ResourceAttributes['service.instance.id'] AS process, min(Timestamp) AS start,\n                   any(ResourceAttributes['service.version']) AS version\n            FROM otel.otel_logs\n            WHERE ServiceName = ${service:sqlstring} AND ResourceAttributes['service.version'] != ''\n              AND Timestamp > now() - INTERVAL 3 DAY\n            GROUP BY process\n          )\n        )\n        WHERE previous != '' AND version != previous AND start > now() - INTERVAL 3 DAY + INTERVAL 1 HOUR\n      )\n    )\n    GROUP BY burst\n  )\n)\nARRAY JOIN if(last.2 = first.2 OR first_version_last_start > last_version_start,\n              [first], [first, (last_version_start, last.2)]) AS mark\nWHERE $__timeFilter(mark.1)\nORDER BY time"
+        }
+      }
+    ]
+  }
 }

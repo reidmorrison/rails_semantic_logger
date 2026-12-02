@@ -18,6 +18,13 @@ docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
 ```
 
+The app's version is the time it started. Restart it to release a new version, which every dashboard
+marks with a purple line:
+
+```sh
+docker compose -f demo/compose.yml restart app
+```
+
 ClickHouse answers SQL at http://localhost:8123/play (user `dev`, password `dev`). Stop the demo,
 and delete its data, with `docker compose -f demo/compose.yml down --volumes`.
 

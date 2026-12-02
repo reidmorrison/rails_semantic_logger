@@ -5,6 +5,9 @@
 # It also follows each panel's links to the Logs dashboard, with the values of the panel's own rows, and
 # fails when no row's link finds any log entries.
 #
+# It runs each dashboard's annotations too, such as the releases, and fails when one marks nothing, so
+# the demo must have started a second version of the app first.
+#
 # On a dashboard with a process menu, it runs the menu's own query, and fails when it lists no process, or
 # when a panel returns no rows for any process that it lists, so that the menu's processes are those that
 # the panels filter on. It does not check that the menu lists every process that a panel shows.
@@ -44,7 +47,7 @@ class DashboardCheck
       panels(dashboard).each { |panel| @processes[panel] = processes }
     end
 
-    dashboards.flat_map do |dashboard|
+    annotation_failures + dashboards.flat_map do |dashboard|
       panels(dashboard).reject { |panel| @skip.include?(panel["title"]) }.flat_map do |panel|
         panel_failures("#{dashboard['title']} / #{panel['title']}", panel)
       end
@@ -58,6 +61,26 @@ class DashboardCheck
   end
 
   def panels(dashboard) = dashboard["panels"].reject { |panel| panel["type"] == "row" }
+
+  def annotation_failures
+    dashboards.flat_map do |dashboard|
+      dashboard.dig("annotations", "list").to_a.filter_map do |annotation|
+        # Grafana's own annotations have no query.
+        next unless annotation["target"]
+
+        title = "#{dashboard['title']} / #{annotation['name']} (annotation)"
+        # Grafana gives the query its annotation's data source.
+        target = annotation["target"].merge("datasource" => annotation["datasource"])
+        count  = row_count(target_frames(target, @variables))
+        next "#{title}: marks nothing" if count.zero?
+
+        puts "ok   #{title} (#{count} marked)"
+        nil
+      rescue StandardError => e
+        "#{title}: #{e.message}"
+      end
+    end
+  end
 
   def panel_failures(title, panel)
     frames = frames_of(panel, @variables)

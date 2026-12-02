@@ -6,6 +6,27 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
   tests RailsSemanticLogger::Generators::ObservabilityGenerator
   destination File.expand_path("../../tmp/generators", __dir__)
 
+  # The filter that each query of a table has, beside its service.
+  PROCESS_FILTER =
+    "(${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})".freeze
+
+  # The metrics that a dashboard's process menu need not read, as each is recorded only in the processes
+  # that record the other, which the menu reads.
+  RECORDED_WITH = {
+    # Active Record's processes report their connection pools.
+    "db.client.operation.duration"                   => "db.client.connection.count",
+    "db.client.connection.limit"                     => "db.client.connection.count",
+    "db.client.connection.pending_requests"          => "db.client.connection.count",
+    "rails.active_record.strict_loading_violations"  => "db.client.connection.count",
+    "rails.action_controller.process_action.queries" => "db.client.connection.count",
+    # Enqueuing a job is timed, whether it is sent or fails.
+    "messaging.client.sent.messages"                 => "messaging.client.operation.duration",
+    # Active Job retries, gives up on, or discards a job while it performs it.
+    "active_job.retries"                             => "messaging.process.duration",
+    "active_job.exhausted_retries"                   => "messaging.process.duration",
+    "active_job.discards"                            => "messaging.process.duration"
+  }.freeze
+
   DEVELOPMENT = <<~RUBY.freeze
     Rails.application.configure do
       config.enable_reloading = true
@@ -143,10 +164,10 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
         panel["targets"].each do |target|
           sql = target["rawSql"]
 
-          assert_includes sql, "${process:sqlstring}", "#{dashboard['title']}: #{panel['title']}"
-          # Each query of a table filters it by the service, so each must filter it by the process too.
+          # Each query of a table filters it by the service, so each must filter it by the process too, by
+          # the resource attribute that the process menu lists.
           assert_equal sql.scan("ServiceName = ${service:sqlstring}").size,
-                       sql.scan("${process:sqlstring} = 'all'").size,
+                       sql.scan(PROCESS_FILTER).size,
                        "#{dashboard['title']}: #{panel['title']}"
         end
       end
@@ -172,6 +193,25 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_includes sql, "$__timeFilter("
     # A process that started before the oldest data kept must not look like a release once it expires.
     assert_includes sql, "now() - INTERVAL 3 DAY"
+  end
+
+  # A process that the panels show, but that the menu does not list, cannot be chosen.
+  test "lists in each process menu every process that its dashboard's panels show" do
+    run_generator
+
+    dashboards.each do |dashboard|
+      menu   = dashboard.dig("templating", "list").find { |variable| variable["name"] == "process" }
+      listed = metric_names(menu["query"])
+      shown  = dashboard["panels"].flat_map { |panel| panel.fetch("targets", []) }.
+               flat_map { |target| metric_names(target["rawSql"]) }.uniq
+
+      (shown - listed).each do |metric|
+        recorded_with = RECORDED_WITH[metric]
+
+        assert recorded_with, "#{dashboard['title']}: add #{metric} to the process menu"
+        assert_includes listed, recorded_with, "#{dashboard['title']}: #{metric}"
+      end
+    end
   end
 
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
@@ -604,6 +644,13 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
   def dashboard_panels = dashboards.flat_map { |dashboard| dashboard.fetch("panels") }
 
   def variables(dashboard) = dashboard.dig("templating", "list").map { |variable| variable["name"] }
+
+  # Returns [Array<String>] the names of the metrics that the SQL reads, by MetricName = or IN.
+  def metric_names(sql)
+    sql.scan(/MetricName\s*(?:=\s*'([^']+)'|IN\s*\(([^)]*)\))/).flat_map do |one, list|
+      one ? [one] : list.scan(/'([^']+)'/).flatten
+    end.uniq
+  end
 
   # Returns [Array<String>] the URL of each link of the dashboard's series and columns.
   def log_links(dashboard)

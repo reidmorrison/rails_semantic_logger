@@ -65,6 +65,9 @@ class DashboardCheck
   def annotation_failures
     dashboards.flat_map do |dashboard|
       dashboard.dig("annotations", "list").to_a.filter_map do |annotation|
+        # Grafana's own annotations have no query.
+        next unless annotation["target"]
+
         title = "#{dashboard['title']} / #{annotation['name']} (annotation)"
         # Grafana gives the query its annotation's data source.
         target = annotation["target"].merge("datasource" => annotation["datasource"])

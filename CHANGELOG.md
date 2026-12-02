@@ -14,7 +14,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   with Grafana's ClickHouse data source and the Rails, Database, Jobs and Logs dashboards provisioned.
   Each dashboard can show one process at a time, and its actions, queries, jobs, errors and processes
   link to their log entries. Every dashboard marks each new `service.version` that the application
-  sends as a release. It runs
+  sends as a release, once for a rolling deploy. It runs
   `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp` appender
   to the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in

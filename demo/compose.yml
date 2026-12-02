@@ -23,12 +23,15 @@ services:
       context: ..
       dockerfile: demo/Dockerfile
     image: rails-semantic-logger-demo
-    # The version of the app, in service.version, is the time it started, as a deploy would set it.
+    # The version of the app, in service.version, is the time it started, as a deploy would set it. A
+    # restart keeps the container's files, so the pid file of a server that was killed is removed first,
+    # as it would otherwise stop the new one from starting.
     command:
       - sh
       - -c
       - >-
         export OTEL_RESOURCE_ATTRIBUTES="service.version=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" &&
+        rm -f tmp/pids/server.pid &&
         bin/rails db:prepare && exec bin/rails server --binding 0.0.0.0 --port 3000
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318

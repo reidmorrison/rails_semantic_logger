@@ -2,7 +2,7 @@
 #   Rails (Semantic Logger) -> OpenTelemetry Collector -> ClickHouse <- Grafana
 #
 # Start it:   docker compose -f compose.observability.yml up -d
-# Grafana:    http://localhost:3001 (no login)
+# Grafana:    http://localhost:3301 (no login)
 # ClickHouse: http://localhost:8123/play (user dev, password dev)
 #
 # Development only: nothing here is authenticated, so each port listens on this machine only, and the
@@ -51,7 +51,7 @@ services:
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "127.0.0.1:3001:3000"
+      - "127.0.0.1:3301:3000"
     depends_on:
       clickhouse:
         condition: service_healthy

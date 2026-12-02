@@ -10,17 +10,21 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `rails generate` runs, so that the generator can load the application. In deployed environments the
   block it writes also lists, commented out, text on stdout plus the logs and metrics over OTLP.
 - Add `rails generate rails_semantic_logger:observability`, which adds a local observability stack
-  for development: an OpenTelemetry Collector, ClickHouse and Grafana in `compose.observability.yml`,
-  with Grafana's ClickHouse data source and the Rails, Database, Jobs and Logs dashboards provisioned.
-  Each dashboard can show one process at a time, and its actions, queries, jobs, errors and processes
-  link to their log entries. Every dashboard marks each new `service.version` that the application
-  sends as a release, once for a rolling deploy. It runs
-  `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp` appender
-  to the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
+  for development: an OpenTelemetry Collector, ClickHouse and Grafana (on port 3301) in
+  `compose.observability.yml`, with Grafana's ClickHouse data source and the Rails, Database, Jobs,
+  Overview, Logs, Metrics and Semantic Logger dashboards provisioned. The Logs dashboard filters by
+  level, logger, text, request, action, job, exception and trace. Each dashboard can show one process
+  at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
+  their log entries. Every dashboard marks each new `service.version` that the application sends as a
+  release, once for a rolling deploy. It runs `rails_semantic_logger:install`, then adds the `:otlp`
+  log appender and the `metric: :otlp` appender, with Semantic Logger's internal metrics, to the
+  development appenders only, and a `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
-  Docker Compose with sample traffic. CI runs it end to end and checks that every dashboard panel
-  returns data, for every process and for one that its process menu lists, and that its links find log
-  entries.
+  Docker Compose with sample traffic, on port 3300, and is the demo of Semantic Logger's
+  [Observability](https://logger.reidmorrison.com/observability.html) guide. CI runs it end to end:
+  it checks that log entries and metrics of known values arrive in ClickHouse as they were sent,
+  percentiles included, that every dashboard panel returns data, for every process and for one that
+  its process menu lists, and that its links find what they open.
 - Requires Semantic Logger v6, 6.0.0.beta1 or later (`~> 6.0.beta1`). The two gems keep their major
   versions in step. See
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):

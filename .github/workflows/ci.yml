@@ -70,7 +70,8 @@ jobs:
   demo:
     # End-to-end test of the observability generator: builds the demo app with `rails new` and the
     # generator, runs it with the generator's Collector, ClickHouse and Grafana stack, sends traffic,
-    # then checks that every dashboard panel returns rows through Grafana.
+    # then checks that log entries and metrics of known values arrive in ClickHouse as they were sent,
+    # and that every dashboard panel returns rows through Grafana.
     name: Demo end to end
     runs-on: ubuntu-latest
     steps:
@@ -82,7 +83,7 @@ jobs:
       - name: Wait for Grafana
         run: |
           for attempt in $(seq 1 60); do
-            curl --silent --fail http://localhost:3001/api/health && exit 0
+            curl --silent --fail http://localhost:3301/api/health && exit 0
             sleep 2
           done
           exit 1
@@ -103,6 +104,11 @@ jobs:
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
+          # check_values.rb sends through the Semantic Logger of this checkout's bundle.
+          bundler-cache: true
+
+      - name: Check the values that arrive
+        run: bundle exec ruby demo/check_values.rb
 
       - name: Check every dashboard panel
         run: ruby demo/check_dashboards.rb lib/generators/rails_semantic_logger/observability/templates/observability/grafana/dashboards demo

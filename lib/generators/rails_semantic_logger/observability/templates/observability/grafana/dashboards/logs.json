@@ -45,6 +45,64 @@
         "current": {}
       },
       {
+        "name": "level",
+        "label": "Level",
+        "type": "custom",
+        "description": "The lowest level shown.",
+        "query": "all,trace,debug,info,warn,error,fatal",
+        "current": {
+          "text": "all",
+          "value": "all"
+        },
+        "options": [
+          {
+            "text": "all",
+            "value": "all",
+            "selected": true
+          },
+          {
+            "text": "trace",
+            "value": "trace",
+            "selected": false
+          },
+          {
+            "text": "debug",
+            "value": "debug",
+            "selected": false
+          },
+          {
+            "text": "info",
+            "value": "info",
+            "selected": false
+          },
+          {
+            "text": "warn",
+            "value": "warn",
+            "selected": false
+          },
+          {
+            "text": "error",
+            "value": "error",
+            "selected": false
+          },
+          {
+            "text": "fatal",
+            "value": "fatal",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "logger",
+        "label": "Logger",
+        "description": "The name of a logger, such as the class that logged, exactly.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
+      },
+      {
         "name": "search",
         "label": "Search",
         "type": "textbox",
@@ -91,6 +149,16 @@
         "current": {
           "value": ""
         }
+      },
+      {
+        "name": "trace_id",
+        "label": "Trace id",
+        "description": "Finds every entry logged in the trace, by its 32 hex digits.",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "value": ""
+        }
       }
     ]
   },
@@ -130,7 +198,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(Timestamp) AS time, SeverityText AS level, count() AS entries\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nGROUP BY time, level\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(Timestamp) AS time, SeverityText AS level, count() AS entries\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nGROUP BY time, level\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -169,7 +237,7 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT LogAttributes['exception.type'] AS exception, count() AS errors, max(Timestamp) AS last_seen,\n       any(LogAttributes['exception.message']) AS example_message\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0) AND SeverityNumber >= 17 AND LogAttributes['exception.type'] != ''\nGROUP BY exception\nORDER BY errors DESC\nLIMIT 20"
+          "rawSql": "SELECT LogAttributes['exception.type'] AS exception, count() AS errors, max(Timestamp) AS last_seen,\n       any(LogAttributes['exception.message']) AS example_message\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0) AND SeverityNumber >= 17 AND LogAttributes['exception.type'] != ''\nGROUP BY exception\nORDER BY errors DESC\nLIMIT 20"
         }
       ],
       "fieldConfig": {
@@ -186,7 +254,7 @@
                 "value": [
                   {
                     "title": "Show this exception, and those it caused",
-                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${search:queryparam}&${request_id:queryparam}&${action:queryparam}&${job:queryparam}&var-exception=${__data.fields.exception:percentencode}"
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${level:queryparam}&${logger:queryparam}&${search:queryparam}&${request_id:queryparam}&${action:queryparam}&${job:queryparam}&${trace_id:queryparam}&var-exception=${__data.fields.exception:percentencode}"
                   }
                 ]
               }
@@ -221,12 +289,30 @@
           "editorType": "sql",
           "queryType": "table",
           "format": 1,
-          "rawSql": "SELECT ScopeName AS logger, count() AS entries,\n       countIf(SeverityNumber >= 13) AS warnings_and_errors\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nGROUP BY logger\nORDER BY entries DESC\nLIMIT 20"
+          "rawSql": "SELECT ScopeName AS logger, count() AS entries,\n       countIf(SeverityNumber >= 13) AS warnings_and_errors\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nGROUP BY logger\nORDER BY entries DESC\nLIMIT 20"
         }
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "logger"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show this logger's entries",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&${level:queryparam}&${search:queryparam}&${request_id:queryparam}&${action:queryparam}&${job:queryparam}&${exception:queryparam}&${trace_id:queryparam}&var-logger=${__data.fields.logger:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {},
       "description": "Log entries by logger name, the instrumentation scope of each record.",
@@ -255,12 +341,30 @@
           "editorType": "sql",
           "queryType": "logs",
           "format": 2,
-          "rawSql": "SELECT Timestamp AS timestamp,\n       if(Body != '', Body, concat(LogAttributes['exception.type'], ': ', LogAttributes['exception.message'])) AS body,\n       SeverityText AS level, ScopeName AS logger,\n       LogAttributes AS attributes\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nORDER BY Timestamp DESC\nLIMIT 500"
+          "rawSql": "SELECT Timestamp AS timestamp,\n       if(Body != '', Body, concat(LogAttributes['exception.type'], ': ', LogAttributes['exception.message'])) AS body,\n       SeverityText AS level, ScopeName AS logger, if(TraceId = '', 'no trace', TraceId) AS trace_id,\n       LogAttributes AS attributes\nFROM otel.otel_logs\nWHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp)\n  AND (${search:sqlstring} = '' OR Body ILIKE concat('%', ${search:sqlstring}, '%')\n       OR LogAttributes['exception.message'] ILIKE concat('%', ${search:sqlstring}, '%'))\n  AND (${request_id:sqlstring} = '' OR LogAttributes['request_id'] = ${request_id:sqlstring})\n  AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  AND SeverityNumber >= transform(${level:sqlstring}, ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], [1, 5, 9, 13, 17, 21], 0)\n  AND (${logger:sqlstring} = '' OR ScopeName = ${logger:sqlstring})\n  AND (${trace_id:sqlstring} = '' OR TraceId = ${trace_id:sqlstring})\n  AND (${action:sqlstring} = '' OR concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       OR LogAttributes['request_id'] IN (\n         SELECT LogAttributes['request_id'] FROM otel.otel_logs\n         WHERE ServiceName = ${service:sqlstring} AND $__timeFilter(Timestamp) AND LogAttributes['request_id'] != ''\n           AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n           AND concat(LogAttributes['controller'], '#', LogAttributes['action']) = ${action:sqlstring}\n       ))\n  AND (${job:sqlstring} = '' OR LogAttributes['job_class'] = ${job:sqlstring}\n       OR has(JSONExtract(LogAttributes['semantic_logger.tags'], 'Array(String)'), ${job:sqlstring})\n       OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring})))\n  AND (${exception:sqlstring} = '' OR LogAttributes['exception.type'] = ${exception:sqlstring}\n       OR position(LogAttributes['exception.stacktrace'], concat('Cause: ', ${exception:sqlstring}, ': ')) > 0)\nORDER BY Timestamp DESC\nLIMIT 500"
         }
       ],
       "fieldConfig": {
         "defaults": {},
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show every entry of this trace",
+                    "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-trace_id=${__data.fields.trace_id:percentencode}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showTime": true,

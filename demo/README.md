@@ -1,13 +1,15 @@
 # Rails Semantic Logger demo
 
 A Rails app that sends its logs and metrics to an OpenTelemetry Collector, ClickHouse and Grafana,
-built from this checkout. It needs only Docker. What each dashboard shows, and how to add the same stack
-to your own application, is in [Rails Observability](https://logger.reidmorrison.com/rails-observability.html).
+built from this checkout. It needs only Docker. It is the demo of
+[Observability](https://logger.reidmorrison.com/observability.html). What each dashboard shows, and how
+to add the same stack to your own application, is in
+[Rails Observability](https://logger.reidmorrison.com/rails-observability.html).
 
 ```sh
 docker compose -f demo/compose.yml up --build -d
-open http://localhost:3001     # Grafana: the Rails, Database, Jobs and Logs dashboards
-open http://localhost:3000     # the app
+open http://localhost:3301     # Grafana: the Rails, Database, Jobs, Overview, Logs, Metrics and Semantic Logger dashboards
+open http://localhost:3300     # the app
 ```
 
 The `traffic` service sends a steady mix of requests. For a burst, a burst of
@@ -47,17 +49,26 @@ and dashboards that the generator writes.
 | `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 
-Every log entry carries the `request_id` and `user_id` named tags, so the Logs dashboard can follow
-one request. Click an action, a query, an error, a job or a process on the other dashboards to see its
-log entries there.
+Every log entry of a request carries the `request_id` and `user_id` named tags, and the trace id of
+the `traceparent` header that the traffic sends, so the Logs dashboard can follow one request or one
+trace. Click an action, a query, an error, a job, a level or a process on the other dashboards to see
+its log entries there.
 
 ## End-to-end test
 
-CI's "Demo end to end" job starts the demo, sends traffic, then runs
-`check_dashboards.rb`, which runs the query of every dashboard panel through Grafana and fails when
-any returns an error or no rows. It also follows the links of each panel, and fails when a link finds
-no log entries for any row. To run it locally against a running demo:
+CI's "Demo end to end" job starts the demo, sends traffic, then runs two checks:
+
+* `check_values.rb` sends a few log entries and metrics of known values through Semantic Logger's
+  OTLP appenders, as a service of its own, and fails unless ClickHouse holds exactly those values: the
+  fields of each entry, its trace, a counter, and the percentiles of two histograms, with the
+  dashboards' percentile query.
+* `check_dashboards.rb` runs the query of every dashboard panel through Grafana, and fails when any
+  returns an error or no rows. It also follows the links of each panel, and fails when a link finds
+  nothing for any row.
+
+To run them locally against a running demo:
 
 ```sh
+bundle exec ruby demo/check_values.rb
 ruby demo/check_dashboards.rb lib/generators/rails_semantic_logger/observability/templates/observability/grafana/dashboards demo
 ```

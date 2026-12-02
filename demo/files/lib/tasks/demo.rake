@@ -1,4 +1,5 @@
 require "net/http"
+require "securerandom"
 
 # Sends requests to the demo app over HTTP, as users would, from outside the app's process. It does
 # not load the app, so it adds no log entries or metrics of its own.
@@ -13,7 +14,7 @@ class DemoTraffic
     [5, -> { "/signup" }]
   ].freeze
 
-  def initialize(url: ENV.fetch("APP_URL", "http://localhost:3000"))
+  def initialize(url: ENV.fetch("APP_URL", "http://localhost:3300"))
     @uri = URI(url)
   end
 
@@ -66,7 +67,8 @@ class DemoTraffic
 
   def get(path)
     Net::HTTP.start(@uri.host, @uri.port, open_timeout: 5) do |http|
-      http.get(path, "X-Demo-User" => "user-#{rand(1..25)}")
+      http.get(path, "X-Demo-User" => "user-#{rand(1..25)}",
+                     "traceparent" => "00-#{SecureRandom.hex(16)}-#{SecureRandom.hex(8)}-01")
     end
   rescue SystemCallError, SocketError, IOError, Net::OpenTimeout, Net::ReadTimeout => e
     warn("#{path}: #{e.class}: #{e.message}")

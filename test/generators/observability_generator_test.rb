@@ -23,7 +23,10 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     # Active Job retries, gives up on, or discards a job while it performs it.
     "active_job.retries"                            => "messaging.process.duration",
     "active_job.exhausted_retries"                  => "messaging.process.duration",
-    "active_job.discards"                           => "messaging.process.duration"
+    "active_job.discards"                           => "messaging.process.duration",
+    # Semantic Logger's internal metrics are recorded together, by each process that sends them.
+    "semantic_logger.log.queue.size"                => "semantic_logger.log.processed",
+    "semantic_logger.log.queue.capacity"            => "semantic_logger.log.processed"
   }.freeze
 
   DEVELOPMENT = <<~RUBY.freeze
@@ -66,7 +69,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     datasource_uid = datasource[/uid: (\S+)/, 1]
     dashboards     = Dir[destination_path("observability/grafana/dashboards/*.json")]
 
-    assert_equal %w[database.json jobs.json logs.json rails.json], dashboards.map { |path| File.basename(path) }.sort
+    assert_equal %w[database.json jobs.json logs.json metrics.json overview.json rails.json semantic_logger.json],
+                 dashboards.map { |path| File.basename(path) }.sort
     dashboards.each do |path|
       panels = JSON.parse(File.read(path)).fetch("panels").reject { |panel| panel["type"] == "row" }
 
@@ -107,25 +111,25 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     rates.each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
   end
 
-  # Grafana shows every entry for a filter that the Logs dashboard does not have, or that its queries do
-  # not use, and cuts a link at a "#", as in OrdersController#index, that is not encoded.
-  test "links panels to the Logs dashboard by filters that it has" do
+  # Grafana shows every entry for a filter that the dashboard it opens does not have, or that its queries
+  # do not use, and cuts a link at a "#", as in OrdersController#index, that is not encoded. A link may
+  # set no filter, such as to every log entry that the Overview counts.
+  test "links panels to dashboards by filters that they have" do
     run_generator
 
-    logs    = dashboards.find { |dashboard| dashboard["title"] == "Logs" }
-    filters = variables(logs)
-    links   = dashboards.flat_map { |dashboard| log_links(dashboard).map { |url| [dashboard, url] } }
+    links = dashboards.flat_map { |dashboard| dashboard_links(dashboard).map { |url| [dashboard, url] } }
 
-    assert_equal %w[Database Jobs Logs Rails], links.map { |dashboard, _| dashboard["title"] }.uniq.sort
+    assert_equal ["Database", "Jobs", "Logs", "Metrics", "Overview", "Rails", "Semantic Logger"],
+                 links.map { |dashboard, _| dashboard["title"] }.uniq.sort
     links.each do |dashboard, url|
       path, query = url.split("?", 2)
       set         = query.scan(/(?:\A|&)var-(\w+)=/).flatten
       passed_on   = query.scan(/\$\{(\w+):queryparam\}/).flatten
+      opened      = dashboards.find { |candidate| path == "/d/#{candidate['uid']}/#{slug(candidate)}" }
 
-      assert_equal "/d/#{logs['uid']}/logs", path
+      refute_nil opened, url
       assert_includes query, "${__url_time_range}", url
-      refute_empty set, url
-      assert_empty (set + passed_on) - filters, url
+      assert_empty (set + passed_on) - variables(opened), url
       assert_empty passed_on - variables(dashboard), url
       assert_empty (variables(dashboard) & %w[service process]) - set - passed_on, url
       assert_empty query.scan(/\$\{__(?:data|field)\.[^}]*\}/).grep_v(/:percentencode\}\z/), url
@@ -145,6 +149,10 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       assert_includes sql, "OR LogAttributes['request_id'] IN (", panel["title"]
       # Semantic Logger sends each key of the job_classes of perform_all_later as its own attribute.
       assert_includes sql, "OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring}))", panel["title"]
+      # An entry without a trace links to its trace by a placeholder: an empty filter matches every entry.
+      if panel["type"] == "logs"
+        assert_includes sql, "if(TraceId = '', 'no trace', TraceId) AS trace_id", panel["title"]
+      end
       # A failed query is often the cause of the exception that is logged.
       assert_includes sql, "OR position(LogAttributes['exception.stacktrace'], concat('Cause: ',", panel["title"]
     end
@@ -223,7 +231,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
             select { |variable| variable["type"] == "query" }
 
     assert_file "observability/otel-collector.yaml", /ttl: 72h\b/
-    assert_equal({"service" => 4, "process" => 4}, menus.map { |menu| menu["name"] }.tally)
+    assert_equal({"service" => 7, "process" => 7, "metric" => 1}, menus.map { |menu| menu["name"] }.tally)
     menus.each do |menu|
       assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"]
       # Grafana's variable editor shows the definition, and saves it as the query.
@@ -238,7 +246,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       block = config[/  config\.rails_semantic_logger\.appenders do \|appenders\|\n.*?\n  end\n/m].to_s
 
       assert_includes block, "    appenders.add(file_name: "
-      assert_includes block, "    appenders.add(appender: :otlp)\n    appenders.add(metric: :otlp, interval: 10)\n"
+      assert_includes block, "    appenders.add(appender: :otlp)\n    " \
+                             "appenders.add(metric: :otlp, interval: 10, internal_metrics: true)\n"
       refute_includes config, "#   bin/rails generate rails_semantic_logger:observability"
       application = "  end\n\n  # The service.name of the logs and metrics sent to the observability stack.\n  " \
                     "config.semantic_logger.application = \"dummy\"\n"
@@ -265,7 +274,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     assert_file "config/environments/development.rb" do |config|
       assert_match(/list\.add\(io: \$stdout, formatter: :json\)\n\n(?:    #.*\n)+/, config)
-      assert_includes config, "    list.add(appender: :otlp)\n    list.add(metric: :otlp, interval: 10)\n  end\n"
+      assert_includes config, "    list.add(appender: :otlp)\n    " \
+                              "list.add(metric: :otlp, interval: 10, internal_metrics: true)\n  end\n"
       refute_includes config, "log/development.log"
       refute_nil Ripper.sexp(config), config
     end
@@ -344,12 +354,56 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
               "config.rails_semantic_logger.appenders { |a| a.add(metric: :otlp) }\nend\n"
     write("config/environments/development.rb", metrics)
 
-    run_generator
+    output = run_generator
 
     assert_file "config/environments/development.rb" do |config|
       assert_includes config, "appenders.add(appender: :otlp)\n"
       assert_equal 1, config.scan("metric: :otlp").size
     end
+    # The Semantic Logger dashboard needs the internal metrics, which the existing appender does not send.
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics when only another metric appender sends them" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders do |a|\n    " \
+              "a.add(metric: :otlp)\n    a.add(metric: :statsd, internal_metrics: true)\n  end\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics when calls without parentheses add the metric appenders" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders do |a|\n    " \
+              "a.add metric: :otlp\n    a.add metric: :statsd, internal_metrics: true\n  end\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "add `internal_metrics: true` to its `metric: :otlp` appender"
+  end
+
+  test "asks for the internal metrics in the warning of an OTLP metric appender that sends only sometimes" do
+    metrics = "Rails.application.configure do\n  " \
+              "config.rails_semantic_logger.appenders { |a| a.add_server(metric: :otlp) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "to OTLP only sometimes"
+    assert_equal 1, output.scan("internal_metrics: true").size
+  end
+
+  test "says nothing of the internal metrics when development's metric appender sends them" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders { |a| " \
+              "a.add(metric: :otlp, url: ENV.fetch(\"OTLP_URL\", \"http://localhost:4318\"), " \
+              "internal_metrics: true) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    refute_includes output, "internal_metrics"
   end
 
   test "adds no OTLP appender of a kind that development sends only sometimes, and says so" do
@@ -649,6 +703,9 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
   def variables(dashboard) = dashboard.dig("templating", "list").map { |variable| variable["name"] }
 
+  # Returns [String] the part of a dashboard's URL that Grafana makes of its title.
+  def slug(dashboard) = dashboard["title"].downcase.gsub(/[^a-z0-9]+/, "-")
+
   # Returns [Array<String>] the names of the metrics that the SQL reads, by MetricName = or IN.
   def metric_names(sql)
     sql.scan(/MetricName\s*(?:=\s*'([^']+)'|IN\s*\(([^)]*)\))/).flat_map do |one, list|
@@ -657,7 +714,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
   end
 
   # Returns [Array<String>] the URL of each link of the dashboard's series and columns.
-  def log_links(dashboard)
+  def dashboard_links(dashboard)
     configs    = dashboard.fetch("panels").filter_map { |panel| panel["fieldConfig"] }
     properties = configs.flat_map { |config| config["overrides"] }.flat_map { |override| override["properties"] }
     links      = properties.select { |property| property["id"] == "links" }.flat_map { |property| property["value"] }

@@ -96,8 +96,8 @@ module RailsSemanticLogger
             open http://localhost:3001
 
           Every log entry and metric of `bin/rails server` in development now goes to the stack as well.
-          This is for development only. For production, see "Production delivery" in the Semantic Logger
-          documentation: https://logger.reidmorrison.com/rails.html
+          This is for development only. For what each dashboard shows, and for production, see
+          https://logger.reidmorrison.com/rails-observability.html
         TEXT
       end
 

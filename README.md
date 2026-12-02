@@ -84,12 +84,12 @@ v5.4 to replace them, and check the changes that it makes and reports:
 bin/rails generate rails_semantic_logger:install
 ~~~
 
-See [Upgrading to v6](https://logger.reidmorrison.com/rails#upgrading-to-v6) for Rails Semantic Logger, and
+See [Upgrading to v6](https://logger.reidmorrison.com/rails-upgrading#upgrading-to-v6) for Rails Semantic Logger, and
 [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6).
 
 The way appenders (log destinations) are configured changed in v5. See the
-[v4 to v5 migration guide](https://logger.reidmorrison.com/rails#migrating-from-v4-to-v5) for the
-before/after mapping, and [Migrating from earlier versions](https://logger.reidmorrison.com/rails#migrating-from-earlier-versions)
+[v4 to v5 migration guide](https://logger.reidmorrison.com/rails-upgrading#migrating-from-v4-to-v5) for the
+before/after mapping, and [Migrating from earlier versions](https://logger.reidmorrison.com/rails-upgrading#migrating-from-earlier-versions)
 for older releases.
 
 ## New Versions of Rails, etc.

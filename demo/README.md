@@ -1,7 +1,8 @@
 # Rails Semantic Logger demo
 
 A Rails app that sends its logs and metrics to an OpenTelemetry Collector, ClickHouse and Grafana,
-built from this checkout. It needs only Docker.
+built from this checkout. It needs only Docker. What each dashboard shows, and how to add the same stack
+to your own application, is in [Rails Observability](https://logger.reidmorrison.com/rails-observability.html).
 
 ```sh
 docker compose -f demo/compose.yml up --build -d

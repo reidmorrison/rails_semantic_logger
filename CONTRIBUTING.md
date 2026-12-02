@@ -26,11 +26,12 @@ Documentation updates are welcome and appreciated by all users of Rails Semantic
 
 The user-facing documentation for this gem does **not** live in this repository. It lives in the companion
 [Semantic Logger](https://github.com/reidmorrison/semantic_logger) repository, as a Jekyll site under its
-`docs` subdirectory, published to [logger.reidmorrison.com](https://logger.reidmorrison.com). The Rails specific page
-is `docs/rails.md`.
+`docs` subdirectory, published to [logger.reidmorrison.com](https://logger.reidmorrison.com). The Rails pages
+are `docs/rails.md` (setup and configuration), `docs/rails-observability.md` (the observability generator and its
+dashboards), `docs/rails-metrics.md` (the metrics), and `docs/rails-upgrading.md` (upgrading).
 
 To change the documentation, follow the documentation instructions in the `CONTRIBUTING.md` of the
-`semantic_logger` repository and edit `docs/rails.md` there.
+`semantic_logger` repository and edit those pages there.
 
 ## Code Changes
 

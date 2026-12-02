@@ -14,17 +14,16 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
   # that record the other, which the menu reads.
   RECORDED_WITH = {
     # Active Record's processes report their connection pools.
-    "db.client.operation.duration"                   => "db.client.connection.count",
-    "db.client.connection.limit"                     => "db.client.connection.count",
-    "db.client.connection.pending_requests"          => "db.client.connection.count",
-    "rails.active_record.strict_loading_violations"  => "db.client.connection.count",
-    "rails.action_controller.process_action.queries" => "db.client.connection.count",
+    "db.client.operation.duration"                  => "db.client.connection.count",
+    "db.client.connection.limit"                    => "db.client.connection.count",
+    "db.client.connection.pending_requests"         => "db.client.connection.count",
+    "rails.active_record.strict_loading_violations" => "db.client.connection.count",
     # Enqueuing a job is timed, whether it is sent or fails.
-    "messaging.client.sent.messages"                 => "messaging.client.operation.duration",
+    "messaging.client.sent.messages"                => "messaging.client.operation.duration",
     # Active Job retries, gives up on, or discards a job while it performs it.
-    "active_job.retries"                             => "messaging.process.duration",
-    "active_job.exhausted_retries"                   => "messaging.process.duration",
-    "active_job.discards"                            => "messaging.process.duration"
+    "active_job.retries"                            => "messaging.process.duration",
+    "active_job.exhausted_retries"                  => "messaging.process.duration",
+    "active_job.discards"                           => "messaging.process.duration"
   }.freeze
 
   DEVELOPMENT = <<~RUBY.freeze
@@ -166,6 +165,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
           # Each query of a table filters it by the service, so each must filter it by the process too, by
           # the resource attribute that the process menu lists.
+          assert_includes sql, PROCESS_FILTER, "#{dashboard['title']}: #{panel['title']}"
           assert_equal sql.scan("ServiceName = ${service:sqlstring}").size,
                        sql.scan(PROCESS_FILTER).size,
                        "#{dashboard['title']}: #{panel['title']}"
@@ -224,7 +224,11 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     assert_file "observability/otel-collector.yaml", /ttl: 72h\b/
     assert_equal({"service" => 4, "process" => 4}, menus.map { |menu| menu["name"] }.tally)
-    menus.each { |menu| assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"] }
+    menus.each do |menu|
+      assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"]
+      # Grafana's variable editor shows the definition, and saves it as the query.
+      assert_equal menu["query"], menu["definition"], menu["name"]
+    end
   end
 
   test "lists every environment's appenders, then adds the OTLP ones to development" do

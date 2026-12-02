@@ -2,8 +2,14 @@
 # fails when any of them returns an error or no rows. It proves that the dashboards, the data source,
 # the Collector and ClickHouse fit together, against the data that the demo traffic produced.
 #
-# It also follows each panel's links to the Logs dashboard, with the values of the panel's own rows, and
-# fails when no row's link finds any log entries.
+# Each dashboard's variables take the values that it opens with: the service given, every process, and
+# each filter as it starts, such as empty. A panel that reads a variable chosen from a menu of the
+# dashboard, such as the metric of the Metrics dashboard, is tried with each value that the menu lists,
+# until one gives it rows.
+#
+# It also follows each panel's links, with the values of the panel's own rows: a link to a dashboard of
+# log entries fails when no row's link finds any; a link to another dashboard, when there is none of
+# its uid.
 #
 # It runs each dashboard's annotations too, such as the releases, and fails when one marks nothing, so
 # the demo must have started a second version of the app first.
@@ -16,7 +22,7 @@
 #   ruby check_dashboards.rb <dashboards directory> <service name>
 #
 # Environment:
-#   GRAFANA_URL: default http://localhost:3001
+#   GRAFANA_URL: default http://localhost:3301
 #   SINCE:       how far back to query, in minutes; default 30
 #   SKIP:        comma-separated panel titles that may return no rows, such as "Retries and discards"
 require "json"
@@ -25,31 +31,28 @@ require "uri"
 require_relative "dashboard_link"
 
 class DashboardCheck
-  # The text that each dashboard variable takes while checking. A filter of the log entries left empty
-  # matches every entry, and the process "all" matches every process.
+  # The variables whose values the check sets itself, rather than taking them from a menu.
+  OWN = %w[service process].freeze
+
+  # The most rows of a panel that a link is tried with: each row costs a query.
+  LINK_ROWS = 20
+
   def initialize(dashboards_dir:, service:, grafana_url:, since_minutes:, skip:)
     @dashboards_dir = dashboards_dir
-    @variables      = {
-      "service" => service, "process" => "all", "search" => "", "request_id" => "", "action" => "", "job" => "",
-      "exception" => ""
-    }
+    @service        = service
     @grafana        = URI(grafana_url)
     @since_ms       = since_minutes * 60_000
     @skip           = skip
+    @starts         = {}.compare_by_identity
+    @processes      = {}.compare_by_identity
   end
 
-  # Returns [Array<String>] a line for each panel or link that failed, empty when every panel returned
-  # rows, and every link found log entries.
+  # Returns [Array<String>] a line for each panel, link or annotation that failed, empty when every
+  # panel returned rows, every link found what it opens, and every annotation marked something.
   def failures
-    @processes = {}.compare_by_identity
-    dashboards.each do |dashboard|
-      processes = menu_processes(dashboard)
-      panels(dashboard).each { |panel| @processes[panel] = processes }
-    end
-
     annotation_failures + dashboards.flat_map do |dashboard|
       panels(dashboard).reject { |panel| @skip.include?(panel["title"]) }.flat_map do |panel|
-        panel_failures("#{dashboard['title']} / #{panel['title']}", panel)
+        panel_failures(dashboard, panel)
       end
     end
   end
@@ -62,6 +65,45 @@ class DashboardCheck
 
   def panels(dashboard) = dashboard["panels"].reject { |panel| panel["type"] == "row" }
 
+  def menus(dashboard) = dashboard.dig("templating", "list").to_a
+
+  # Returns [Hash] the value of each variable of the dashboard when it opens: the service given, every
+  # process, the value that each other variable starts with, and for a menu that lists its values from
+  # a query, its first value.
+  def start(dashboard)
+    @starts[dashboard] ||= menus(dashboard).each_with_object({}) do |menu, values|
+      values[menu["name"]] =
+        case menu["name"]
+        when "service" then @service
+        when "process" then "all"
+        else menu["type"] == "query" ? listed(menu, values).first.to_s : menu.dig("current", "value").to_s
+        end
+    end
+  end
+
+  # Returns [Array<String>] the values that the menu lists, given the variables before it.
+  def listed(menu, values)
+    target = {"refId" => "A", "datasource" => menu["datasource"], "editorType" => "sql", "format" => 1,
+              "rawSql" => menu["query"]}
+    target_frames(target, values).flat_map { |frame| frame.dig("data", "values")&.first.to_a }
+  end
+
+  # Returns [Array<Hash>] the variables to try the panel with, in turn: one set for each value of each
+  # menu of the dashboard that lists its values from a query, other than the service and the process,
+  # that the panel reads.
+  def tries(dashboard, panel)
+    sql     = panel["targets"].map { |target| target["rawSql"] }.join("\n")
+    chosen  = menus(dashboard).select do |menu|
+      menu["type"] == "query" && !OWN.include?(menu["name"]) && sql.include?("${#{menu['name']}")
+    end
+    choices = chosen.map do |menu|
+      listed(menu, start(dashboard)).map { |value| [menu["name"], value] }
+    end
+    return [start(dashboard)] if choices.empty?
+
+    choices.first.product(*choices.drop(1)).map { |pairs| start(dashboard).merge(pairs.to_h) }
+  end
+
   def annotation_failures
     dashboards.flat_map do |dashboard|
       dashboard.dig("annotations", "list").to_a.filter_map do |annotation|
@@ -71,7 +113,7 @@ class DashboardCheck
         title = "#{dashboard['title']} / #{annotation['name']} (annotation)"
         # Grafana gives the query its annotation's data source.
         target = annotation["target"].merge("datasource" => annotation["datasource"])
-        count  = row_count(target_frames(target, @variables))
+        count  = row_count(target_frames(target, start(dashboard)))
         next "#{title}: marks nothing" if count.zero?
 
         puts "ok   #{title} (#{count} marked)"
@@ -82,27 +124,38 @@ class DashboardCheck
     end
   end
 
-  def panel_failures(title, panel)
-    frames = frames_of(panel, @variables)
-    count  = row_count(frames)
-    return ["#{title}: no rows"] if count.zero?
+  def panel_failures(dashboard, panel)
+    title             = "#{dashboard['title']} / #{panel['title']}"
+    variables, frames = first_with_rows(dashboard, panel)
+    return ["#{title}: no rows"] unless frames
 
-    puts "ok   #{title} (#{count} rows)"
+    chosen = variables.reject { |name, value| start(dashboard)[name] == value }
+    puts "ok   #{title} (#{row_count(frames)} rows#{chosen.map { |name, value| ", #{name} #{value}" }.join})"
     rows = link_values(frames)
-    [process_failure(title, panel)].compact +
-      DashboardLink.of(panel).filter_map { |link| link_failure("#{title} / #{link.title}", link, rows) }
+    [process_failure(title, dashboard, panel, variables)].compact +
+      DashboardLink.of(panel).filter_map { |link| link_failure("#{title} / #{link.title}", link, variables, rows) }
   rescue StandardError => e
     ["#{title}: #{e.message}"]
   end
 
+  # Returns [Array] the first variables of #tries that give the panel rows, and its frames; nil when
+  # none do.
+  def first_with_rows(dashboard, panel)
+    tries(dashboard, panel).each do |variables|
+      frames = frames_of(panel, variables)
+      return [variables, frames] if row_count(frames).positive?
+    end
+    nil
+  end
+
   # One process with rows is enough, as each panel may show what only some processes do, such as jobs.
-  def process_failure(title, panel)
-    processes = @processes.fetch(panel)
+  def process_failure(title, dashboard, panel, variables)
+    processes = menu_processes(dashboard)
     return if processes.nil?
     return "#{title}: its process menu failed: #{processes.message}" if processes.is_a?(StandardError)
     return "#{title}: the process menu lists no process" if processes.empty?
 
-    found = processes.find { |id| row_count(frames_of(panel, @variables.merge("process" => id))).positive? }
+    found = processes.find { |id| row_count(frames_of(panel, variables.merge("process" => id))).positive? }
     return "#{title}: no rows for any process of its menu" unless found
 
     puts "ok   #{title} (process #{found[0, 8]})"
@@ -114,24 +167,31 @@ class DashboardCheck
   # Returns [Array<String>] the ids of the processes that the dashboard's process menu lists, nil when it
   # has no process menu, or the error that its query raised, which each of its panels then reports.
   def menu_processes(dashboard)
-    menu = dashboard.dig("templating", "list").find { |variable| variable["name"] == "process" }
-    return unless menu
+    return @processes[dashboard] if @processes.key?(dashboard)
 
-    target = {"refId" => "A", "datasource" => menu["datasource"], "editorType" => "sql", "format" => 1,
-              "rawSql" => menu["query"]}
-    target_frames(target, @variables).flat_map { |frame| frame.dig("data", "values")&.first.to_a } - ["all"]
+    menu = menus(dashboard).find { |variable| variable["name"] == "process" }
+    @processes[dashboard] = (listed(menu, start(dashboard)) - ["all"] if menu)
   rescue StandardError => e
-    e
+    @processes[dashboard] = e
   end
 
-  # Some rows may have no log entries to find, such as a query without a summary, so one row is enough.
-  def link_failure(title, link, rows)
-    entries = log_entries_panel(link.dashboard_uid)
-    usable  = rows.select { |row| link.for?(row) }
+  # A link to log entries needs one row that finds some, as some rows may have none, such as a query
+  # without a summary. A link to another dashboard needs that dashboard.
+  def link_failure(title, link, variables, rows)
+    opened = dashboards.find { |dashboard| dashboard["uid"] == link.dashboard_uid }
+    return "#{title}: no dashboard #{link.dashboard_uid}" unless opened
+
+    entries = panels(opened).find { |panel| panel["type"] == "logs" }
+    unless entries
+      puts "ok   #{title} (opens #{opened['title']})"
+      return
+    end
+
+    usable = rows.select { |row| link.for?(row) }.first(LINK_ROWS)
     return "#{title}: no row has every value that the link uses" if usable.empty?
 
     found = usable.count do |row|
-      row_count(frames_of(entries, @variables.merge(link.variables(@variables, row)))).positive?
+      row_count(frames_of(entries, start(opened).merge(link.variables(variables, row)))).positive?
     end
     return "#{title}: no log entries" if found.zero?
 
@@ -141,12 +201,15 @@ class DashboardCheck
     "#{title}: #{e.message}"
   end
 
-  def log_entries_panel(uid)
-    dashboard = dashboards.find { |candidate| candidate["uid"] == uid } || raise("no dashboard #{uid}")
-    panels(dashboard).find { |panel| panel["type"] == "logs" } || raise("no log entries panel in #{uid}")
+  # Returns [Integer] the rows that hold a value other than their time, as Grafana shows no data for a
+  # query that returns only NULLs.
+  def row_count(frames)
+    frames.sum do |frame|
+      fields  = frame.dig("schema", "fields") || []
+      columns = (frame.dig("data", "values") || []).reject.with_index { |_, i| fields.dig(i, "type") == "time" }
+      columns.empty? ? 0 : columns.transpose.count { |row| row.any? { |value| !value.nil? } }
+    end
   end
-
-  def row_count(frames) = frames.sum { |frame| frame.dig("data", "values")&.first&.size.to_i }
 
   # Returns [Array<Hash>] the values that a link can use: the labels of each series, or else the columns
   # of each row.
@@ -164,10 +227,11 @@ class DashboardCheck
     panel["targets"].flat_map { |target| target_frames(target, variables) }
   end
 
+  # The interval is the 30 seconds that every panel of rates has as its least, as Grafana would choose.
   def target_frames(target, variables)
     now      = (Time.now.to_f * 1000).to_i
     query    = target.merge(
-      "rawSql" => interpolate(target["rawSql"], variables), "intervalMs" => 10_000, "maxDataPoints" => 500
+      "rawSql" => interpolate(target["rawSql"], variables), "intervalMs" => 30_000, "maxDataPoints" => 500
     )
     body     = {"queries" => [query], "from" => (now - @since_ms).to_s, "to" => now.to_s}
     response = post("/api/ds/query", body)
@@ -182,13 +246,11 @@ class DashboardCheck
   # Grafana's front end fills in the dashboard variables; the query API does not, so it is done here,
   # as the `:sqlstring` format does: quoted, with each quote doubled.
   def interpolate(sql, variables)
-    sql.gsub(/\$\{(\w+)(?::sqlstring)?\}/) do
+    sql.gsub(/\$\{(\w+)(:sqlstring)?\}/) do
       value = variables.fetch(Regexp.last_match(1))
-      sql_string?(Regexp.last_match(0)) ? "'#{value.gsub("'", "''")}'" : value
+      Regexp.last_match(2) ? "'#{value.gsub("'", "''")}'" : value
     end
   end
-
-  def sql_string?(reference) = reference.end_with?(":sqlstring}")
 
   def post(path, body)
     request = Net::HTTP::Post.new(path, "Content-Type" => "application/json")
@@ -207,7 +269,7 @@ if $PROGRAM_NAME == __FILE__
   check = DashboardCheck.new(
     dashboards_dir: dashboards_dir,
     service:        service,
-    grafana_url:    ENV.fetch("GRAFANA_URL", "http://localhost:3001"),
+    grafana_url:    ENV.fetch("GRAFANA_URL", "http://localhost:3301"),
     since_minutes:  Integer(ENV.fetch("SINCE", "30")),
     skip:           ENV.fetch("SKIP", "").split(",").map(&:strip)
   )

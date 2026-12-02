@@ -10,12 +10,15 @@
 gem "semantic_logger", github: "reidmorrison/semantic_logger", branch: "main"
 gem "rails_semantic_logger", path: File.expand_path("..", __dir__)
 
-# Every log entry carries the request id, and the user that the traffic tasks claim to be, so that a
-# log search can follow one request or one user.
+# Every log entry carries the request id, the user that the traffic tasks claim to be, and the trace id
+# of the W3C traceparent header that they send, as a proxy or a tracing agent would, so that a log
+# search can follow one request, one user, or one trace. Semantic Logger sends the trace_id named tag
+# as the trace of the entry.
 environment <<~RUBY
   config.log_tags = {
     request_id: :request_id,
-    user_id:    ->(request) { request.headers["X-Demo-User"] }
+    user_id:    ->(request) { request.headers["X-Demo-User"] },
+    trace_id:   ->(request) { request.headers["traceparent"].to_s.split("-")[1] }
   }
 RUBY
 

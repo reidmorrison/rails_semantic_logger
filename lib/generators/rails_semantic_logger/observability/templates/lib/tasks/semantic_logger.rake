@@ -28,6 +28,6 @@ namespace :semantic_logger do
 
     # Send the log entries and metrics now, rather than waiting for the metric interval.
     SemanticLogger.flush
-    puts "Sent sample data to the observability stack. Open Grafana: http://localhost:3001"
+    puts "Sent sample data to the observability stack. Open Grafana: http://localhost:3301"
   end
 end

@@ -93,7 +93,7 @@ module RailsSemanticLogger
 
             docker compose -f compose.observability.yml up -d
             bin/rails semantic_logger:traffic
-            open http://localhost:3001
+            open http://localhost:3301
 
           Every log entry and metric of `bin/rails server` in development now goes to the stack as well.
           This is for development only. For what each dashboard shows, and for production, see
@@ -135,16 +135,19 @@ module RailsSemanticLogger
         <<~RUBY.lines.map { |line| line == "\n" ? line : "#{indent}#{line}" }.join.
 
           # Send the #{(@missing || OTLP_KINDS).join(' and ')} to the local observability stack in compose.observability.yml:
-          # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3001.
+          # the OpenTelemetry Collector on localhost:4318, ClickHouse, and Grafana on http://localhost:3301.
           # Added by `bin/rails generate rails_semantic_logger:observability`.
         RUBY
           then { |comment| comment + otlp_lines(indent, name) }
       end
 
       # The OTLP appenders that development does not send to yet: all of them, unless it already sends
-      # its logs or its metrics.
+      # its logs or its metrics. The metrics include Semantic Logger's own, for its dashboard.
       def otlp_lines(indent, name)
-        lines = {logs: "#{name}.add(appender: :otlp)\n", metrics: "#{name}.add(metric: :otlp, interval: 10)\n"}
+        lines = {
+          logs:    "#{name}.add(appender: :otlp)\n",
+          metrics: "#{name}.add(metric: :otlp, interval: 10, internal_metrics: true)\n"
+        }
         (@missing || OTLP_KINDS).map { |kind| "#{indent}#{lines.fetch(kind)}" }.join
       end
 

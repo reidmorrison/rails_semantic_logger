@@ -2,7 +2,7 @@
 # that `rails generate rails_semantic_logger:observability` writes. Needs only Docker.
 #
 #   docker compose -f demo/compose.yml up --build -d
-#   open http://localhost:3001       # Grafana
+#   open http://localhost:3301       # Grafana
 #
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
@@ -36,7 +36,7 @@ services:
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3300:3000"
     depends_on:
       - otel-collector
     healthcheck:

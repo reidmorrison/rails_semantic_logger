@@ -130,6 +130,29 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # One process can be in trouble while the others hide it, such as a Puma worker with a full pool.
+  test "lets every dashboard show one process, in each of its panels" do
+    run_generator
+
+    dashboards.each do |dashboard|
+      assert_includes variables(dashboard), "process", dashboard["title"]
+
+      dashboard["panels"].each do |panel|
+        next if panel["type"] == "row"
+
+        panel["targets"].each do |target|
+          sql = target["rawSql"]
+
+          assert_includes sql, "${process:sqlstring}", "#{dashboard['title']}: #{panel['title']}"
+          # Each query of a table filters it by the service, so each must filter it by the process too.
+          assert_equal sql.scan("ServiceName = ${service:sqlstring}").size,
+                       sql.scan("${process:sqlstring} = 'all'").size,
+                       "#{dashboard['title']}: #{panel['title']}"
+        end
+      end
+    end
+  end
+
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
   # from a link, to one that it does.
   test "covers the time until data expires in the service and process menus" do
@@ -139,7 +162,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
             select { |variable| variable["type"] == "query" }
 
     assert_file "observability/otel-collector.yaml", /ttl: 72h\b/
-    assert_equal({"service" => 4, "process" => 2}, menus.map { |menu| menu["name"] }.tally)
+    assert_equal({"service" => 4, "process" => 4}, menus.map { |menu| menu["name"] }.tally)
     menus.each { |menu| assert_includes menu["query"], "now() - INTERVAL 3 DAY", menu["name"] }
   end
 

@@ -132,8 +132,9 @@ module RailsSemanticLogger
     # Active Storage owns and reads: the one instance through which its entries are logged, whose
     # level silences them, and its metrics recorded. Set after the environment's configuration has
     # been read, which may configure it, and before the application's initializers, which may
-    # configure it too. Only when Active Storage's engine is loaded, which loads none of Active
-    # Storage's models or services.
+    # configure it too. A logger that the application configures must be a Semantic Logger one (see
+    # "Replaced loggers" in CLAUDE.md). Only when Active Storage's engine is loaded, which loads none
+    # of Active Storage's models or services.
     initializer "rails_semantic_logger.active_storage_logger", before: :load_config_initializers do |app|
       app.config.active_storage.logger ||= SemanticLogger["ActiveStorage"] if defined?(::ActiveStorage::Engine)
     end

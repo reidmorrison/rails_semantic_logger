@@ -39,54 +39,62 @@ module RailsSemanticLogger
       FIELDS = %i[service key prefix checksum exist url].freeze
 
       def service_upload(event)
-        log(event, "Uploaded file")
+        log(event, "Uploaded file", "Failed to upload file")
       end
 
       def service_download(event)
-        log(event, "Downloaded file")
+        log(event, "Downloaded file", "Failed to download file")
       end
 
-      # Rails logs a streamed download as it does a download. Its event name tells them apart.
+      # Rails logs a streamed download as it does a download. Its event name tells them apart. Its event
+      # also times the block that the caller gives each chunk to, so its duration includes the caller's
+      # work, such as sending the file to a slow client, and an exception may be the caller's, such as
+      # a client that disconnected while the file was sent to it, rather than the storage's.
       def service_streaming_download(event)
-        log(event, "Downloaded file")
+        log(event, "Downloaded file", "Download of file interrupted")
       end
 
       def preview(event)
-        log(event, "Previewed file")
+        log(event, "Previewed file", "Failed to preview file")
       end
 
       def service_delete(event)
-        log(event, "Deleted file")
+        log(event, "Deleted file", "Failed to delete file")
       end
 
       def service_delete_prefixed(event)
-        log(event, "Deleted files by key prefix")
+        log(event, "Deleted files by key prefix", "Failed to delete files by key prefix")
       end
 
       def service_exist(event)
-        log(event, "Checked if file exists")
+        log(event, "Checked if file exists", "Failed to check if file exists")
       end
 
       def service_url(event)
-        log(event, "Generated URL for file")
+        log(event, "Generated URL for file", "Failed to generate URL for file")
       end
 
       def service_mirror(event)
-        log(event, "Mirrored file")
+        log(event, "Mirrored file", "Failed to mirror file")
       end
 
       private
 
       # Logs the entry about the event at the level that Rails logs it, when the logger logs at it.
-      def log(event, message)
+      # Rails logs an operation that raised as it logs one that succeeded. Here it is logged with the
+      # failed message and the exception, at the same level, as the exception goes on to the code that
+      # called Active Storage, which handles or reports it.
+      def log(event, message, failed_message)
         level = LOG_LEVELS.fetch(event.name)
         return unless logger.public_send(SilencedBelowLevel::PREDICATES.fetch(level))
 
+        exception = event.payload[:exception_object]
         logger.public_send(
           level,
-          message:   message,
+          message:   exception ? failed_message : message,
           payload:   payload(event),
           duration:  event.duration,
+          exception: exception,
           call_site: call_site(level)
         )
       end

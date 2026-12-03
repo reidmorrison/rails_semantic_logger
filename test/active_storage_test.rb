@@ -74,6 +74,21 @@ class ActiveStorageTest < Minitest::Test
         )
       end
 
+      it "logs a download of a file that is not stored as a failure, with its exception" do
+        events = storage_events do
+          assert_raises(ActiveStorage::FileNotFoundError) { service.download(key) }
+        end
+
+        assert_equal 1, events.count, events
+        assert_semantic_logger_event(
+          events.first,
+          level:   :info,
+          message: "Failed to download file",
+          payload: {event_name: "service_download.active_storage", service: "Disk", key: key}
+        )
+        assert_kind_of ActiveStorage::FileNotFoundError, events.first.exception
+      end
+
       it "logs a streamed download as a download, named by its event" do
         service.upload(key, StringIO.new("Hello"))
         events = storage_events { service.download(key) { |_chunk| nil } }
@@ -161,6 +176,28 @@ class ActiveStorageTest < Minitest::Test
           message: "Previewed file",
           payload: {event_name: "preview.active_storage", service: "Disk", key: key}
         )
+      end
+
+      {
+        "service_upload"             => [:info, "Failed to upload file"],
+        "service_download"           => [:info, "Failed to download file"],
+        "service_streaming_download" => [:info, "Download of file interrupted"],
+        "preview"                    => [:info, "Failed to preview file"],
+        "service_delete"             => [:info, "Failed to delete file"],
+        "service_delete_prefixed"    => [:info, "Failed to delete files by key prefix"],
+        "service_exist"              => [:debug, "Failed to check if file exists"],
+        "service_url"                => [:debug, "Failed to generate URL for file"],
+        "service_mirror"             => [:debug, "Failed to mirror file"]
+      }.each_pair do |name, (level, message)|
+        it "logs a #{name} that raised at its level, with the exception" do
+          error  = IOError.new("broken")
+          events = storage_events do
+            subscriber.public_send(name, event(name, service: "Disk", key: key, exception_object: error))
+          end
+
+          assert_semantic_logger_event(events.first, level: level, message: message)
+          assert_same error, events.first.exception
+        end
       end
 
       it "logs the event's duration as the entry's" do

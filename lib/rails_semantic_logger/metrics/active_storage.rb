@@ -33,7 +33,10 @@ module RailsSemanticLogger
       private
 
       # By operation and the kind of service that Active Storage names in the event, such as "Disk",
-      # "S3" or "Mirror", and the class of the exception that an operation raised.
+      # "S3" or "Mirror" (its class's name without "Service", so a custom service adds its own), and
+      # the class of the exception that an operation raised. Active Storage instruments a streamed
+      # download together with the block that the caller gives each chunk to, so its duration and
+      # error.type include the caller's work, such as writing each chunk to a client that disconnects.
       def record(operation, event)
         payload    = event.payload
         dimensions = {"rails.active_storage.operation.name" => operation}

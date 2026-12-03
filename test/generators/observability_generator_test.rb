@@ -23,6 +23,17 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     "active_job.retries"                            => "messaging.process.duration",
     "active_job.exhausted_retries"                  => "messaging.process.duration",
     "active_job.discards"                           => "messaging.process.duration",
+    # A continuable job is interrupted, resumed, and runs its steps while Active Job performs it.
+    "active_job.interrupts"                         => "messaging.process.duration",
+    "active_job.resumes"                            => "messaging.process.duration",
+    "active_job.step.duration"                      => "messaging.process.duration",
+    # A controller rescues, halts and redirects while it processes its action.
+    "rails.action_controller.rescued_exceptions"    => "rails.action_controller.process_action.duration",
+    "rails.action_controller.halted_callbacks"      => "rails.action_controller.process_action.duration",
+    "rails.action_controller.redirects"             => "rails.action_controller.process_action.duration",
+    "rails.action_controller.unsafe_redirects"      => "rails.action_controller.process_action.duration",
+    # A mail is delivered by the process that builds it, as MessageDelivery builds it to deliver it.
+    "rails.action_mailer.delivery.duration"         => "rails.action_mailer.process.duration",
     # Solid Queue's supervisor reads its queues, and times its own operations, as its workers do.
     "solid_queue.queue.depth"                       => "solid_queue.operation.duration",
     "solid_queue.queue.latency"                     => "solid_queue.operation.duration",
@@ -164,6 +175,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       end
       # A failed query is often the cause of the exception that is logged.
       assert_includes sql, "OR position(LogAttributes['exception.stacktrace'], concat('Cause: ',", panel["title"]
+      # The entry of an exception that rescue_from handled names it in its payload, as Rails does.
+      assert_includes sql, "OR LogAttributes['exception_class'] = ${exception:sqlstring}", panel["title"]
     end
   end
 
@@ -251,6 +264,69 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_includes metric_names(menu["query"]), "rails.active_storage.operation.duration"
     assert_includes links, "&var-logger=ActiveStorage"
     assert_includes links, "&var-exception=${__field.labels.error:percentencode}"
+  end
+
+  # A request waits before any process records http.server.request.duration for it, and one whose
+  # connection is hijacked has none, so the queue time is in the process menu.
+  test "shows the request queue time on the Rails dashboard" do
+    run_generator
+
+    rails = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    panel = row_panels(rails, "Requests").find { |candidate| candidate["title"] == "Request queue time" }
+
+    refute_nil panel
+    assert_equal ["rack.request.queue.duration"], metric_names(panel.dig("targets", 0, "rawSql"))
+    assert_includes metric_names(process_menu(rails)["query"]), "rack.request.queue.duration"
+  end
+
+  # Each event happens while the controller processes its action, so the process menu, which reads the
+  # actions, lists every process that records one. Each links to the log entries that it is about.
+  test "shows the controller events on the Rails dashboard" do
+    run_generator
+
+    rails  = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    panels = row_panels(rails, "Controller events")
+    links  = panel_links(panels)
+
+    assert_equal ["Rescued exceptions by type", "Halted callbacks by filter", "Redirects by action",
+                  "Unsafe redirects by kind"], panels.pluck("title")
+    assert_equal %w[rails.action_controller.rescued_exceptions rails.action_controller.halted_callbacks
+                    rails.action_controller.redirects rails.action_controller.unsafe_redirects],
+                 panel_metrics(panels)
+    assert_includes links, "&var-exception=${__field.labels.error:percentencode}"
+    assert_includes links, "&var-search=Filter%20chain%20halted"
+    assert_includes links, "&var-action=${__field.labels.action:percentencode}"
+    assert_includes links, "&var-search=redirect%20detected"
+  end
+
+  # A job worker builds and delivers mail that a request enqueued, so building mail is in the process
+  # menu, and a mail is delivered by the process that builds it.
+  test "shows mail on the Rails dashboard" do
+    run_generator
+
+    rails   = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    panels  = row_panels(rails, "Mail")
+    metrics = panel_metrics(panels).uniq
+
+    assert_equal ["Mail deliveries by mailer", "Mail delivery p95 by mailer", "Mail build p95 by action",
+                  "Mail delivery errors by type"], panels.pluck("title")
+    assert_equal %w[rails.action_mailer.delivery.duration rails.action_mailer.process.duration], metrics
+    assert_includes metric_names(process_menu(rails)["query"]), "rails.action_mailer.process.duration"
+    assert_includes panel_links(panels), "&var-exception=${__field.labels.error:percentencode}"
+  end
+
+  # A continuable job is interrupted, resumed and runs its steps while it performs, so the process menu,
+  # which reads the jobs performed, lists every process that records them.
+  test "shows Active Job's continuations on the Jobs dashboard" do
+    run_generator
+
+    jobs   = dashboards.find { |dashboard| dashboard["title"] == "Jobs" }
+    panels = row_panels(jobs, "Continuations")
+
+    assert_equal ["Step duration p95 by job and step", "Interrupts and resumes by job"],
+                 panels.pluck("title")
+    assert_equal %w[active_job.step.duration active_job.interrupts active_job.resumes], panel_metrics(panels)
+    assert_equal ["&var-job=${__field.labels.job:percentencode}"], panel_links(panels).scan(/&var-[^\n]*$/).uniq
   end
 
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
@@ -750,6 +826,27 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     properties = configs.flat_map { |config| config["overrides"] }.flat_map { |override| override["properties"] }
     links      = properties.select { |property| property["id"] == "links" }.flat_map { |property| property["value"] }
     links.concat(configs.flat_map { |config| config["defaults"].fetch("links", []) }).map { |link| link["url"] }
+  end
+
+  # Returns [Array<Hash>] the panels of the dashboard's row of that title, up to its next row.
+  def row_panels(dashboard, title)
+    row = dashboard["panels"].index { |panel| panel["type"] == "row" && panel["title"] == title }
+    dashboard["panels"].drop(row + 1).take_while { |panel| panel["type"] != "row" }
+  end
+
+  def process_menu(dashboard)
+    dashboard.dig("templating", "list").find { |variable| variable["name"] == "process" }
+  end
+
+  # Returns [String] the URLs of the panels' own links, one per line.
+  def panel_links(panels)
+    links = panels.flat_map { |panel| panel.dig("fieldConfig", "defaults").fetch("links", []) }
+    links.map { |link| link["url"] }.join("\n")
+  end
+
+  # Returns [Array<String>] the metrics that the panels' queries read, in order.
+  def panel_metrics(panels)
+    panels.flat_map { |panel| metric_names(panel.dig("targets", 0, "rawSql")) }
   end
 
   def destination_path(path) = File.join(destination_root, path)

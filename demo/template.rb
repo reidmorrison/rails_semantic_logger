@@ -85,16 +85,16 @@ def add_demo_endpoints
   RUBY
 
   file "app/controllers/checkouts_controller.rb", <<~RUBY
-    # An endpoint that fails: one checkout in ten, or every one with ?fail=1, raises, giving a 500.
+    # One checkout in ten, or each with ?fail=1, raises, giving a 500. The others mail a receipt (see OrderMailer).
     class CheckoutsController < ApplicationController
       class PaymentGatewayTimeout < StandardError; end
 
       def show
-        if params[:fail] == "1" || rand < 0.1
-          raise PaymentGatewayTimeout, "Payment gateway did not answer within 2 seconds"
-        end
+        raise PaymentGatewayTimeout, "Payment gateway did not answer within 2 seconds" if params[:fail] == "1" || rand < 0.1
 
-        logger.info("Checked out", order: {id: rand(1..200), items: rand(1..5)})
+        order = {id: rand(1..200), items: rand(1..5)}
+        logger.info("Checked out", order: order)
+        OrderMailer.with(order_id: order[:id], busy: params[:mail] == "busy").receipt.deliver_later
         render json: {status: "paid"}
       end
     end
@@ -203,6 +203,165 @@ def add_demo_files
   RUBY
 end
 
+# The controller events of the Rails dashboard: an exception that rescue_from handles, a before_action
+# that halts the request with a redirect, and redirects to another host or to a path relative URL,
+# which Rails reports through Active Support's notifications rather than raise.
+#
+# Rails 8.1 logs a CSRF failure itself, rather than report it through a notification as Rails 8.2 does,
+# so the demo, on Rails 8.1, records no rails.action_controller.csrf_events.
+def add_demo_controller_events
+  environment(<<~RUBY, env: "development")
+    # Report redirects to another host, or to a path relative URL, rather than raise, for the Rails
+    # dashboard's unsafe redirects.
+    config.action_controller.action_on_open_redirect = :notify
+    config.action_controller.action_on_path_relative_redirect = :notify
+  RUBY
+
+  route <<~RUBY
+    get "account", to: "accounts#show"
+    get "account/return", to: "accounts#return_to"
+  RUBY
+
+  file "app/controllers/accounts_controller.rb", <<~RUBY
+    # One account request in five, or every one with ?signed_out=1, is redirected to sign in by a
+    # before_action, which halts it. One in ten of the others, or every one with ?locked=1, finds the
+    # account locked, which rescue_from handles, giving a 423. /account/return redirects to where its
+    # ?to= parameter says, which may be another host or a path relative URL.
+    class AccountsController < ApplicationController
+      class AccountLocked < StandardError; end
+
+      before_action :require_sign_in, only: :show
+      rescue_from AccountLocked, with: :locked
+
+      def show
+        raise AccountLocked, "Account is locked after too many sign in attempts" if params[:locked] == "1" || rand < 0.1
+
+        render json: {user: request.headers["X-Demo-User"]}
+      end
+
+      def return_to
+        redirect_to params[:to].presence || "/orders"
+      end
+
+      private
+
+      def require_sign_in
+        redirect_to "/orders" if params[:signed_out] == "1" || rand < 0.2
+      end
+
+      def locked
+        render json: {status: "locked"}, status: :locked
+      end
+    end
+  RUBY
+end
+
+# Mails a receipt for each checkout, from a job, through a delivery method that stands in for a mail
+# server a few milliseconds away, which is busy for one delivery in twenty, and for every one to
+# busy.example.com, so that the Rails dashboard's mail panels have deliveries to show, and failures.
+def add_demo_mail
+  initializer "demo_mail_delivery.rb", <<~RUBY
+    # Delivers the demo's mail nowhere, as a mail server a few milliseconds away would, except one in
+    # twenty, and every one to busy.example.com, that the server is too busy to take.
+    class DemoMailDelivery
+      class MailServerBusy < StandardError; end
+
+      attr_accessor :settings
+
+      def initialize(settings)
+        @settings = settings
+      end
+
+      def deliver!(mail)
+        sleep(rand(0.01..0.08))
+        return unless rand < 0.05 || mail.to.to_a.any? { |address| address.end_with?("@busy.example.com") }
+
+        raise MailServerBusy, "Mail server is busy, try again later"
+      end
+    end
+
+    # Not ActionMailer::Base itself, which must not load while the application boots.
+    ActiveSupport.on_load(:action_mailer) { add_delivery_method :demo, DemoMailDelivery }
+  RUBY
+
+  environment(<<~RUBY, env: "development")
+    # Deliver mail through the demo's own delivery method.
+    config.action_mailer.delivery_method = :demo
+  RUBY
+
+  # Raise a failed delivery, as production does, so that the mail panels count it as an error.
+  gsub_file "config/environments/development.rb", "config.action_mailer.raise_delivery_errors = false",
+            "config.action_mailer.raise_delivery_errors = true"
+  raise "config/environments/development.rb does not set raise_delivery_errors" unless
+    File.read("config/environments/development.rb").include?("raise_delivery_errors = true")
+
+  file "app/mailers/order_mailer.rb", <<~RUBY
+    # Mails the receipt of an order, from a job, to one of the customers, or with busy: true to an address
+    # at busy.example.com, whose mail server is too busy to take it (see DemoMailDelivery).
+    class OrderMailer < ApplicationMailer
+      def receipt
+        @order_id = params[:order_id]
+        email     = params[:busy] ? "customer@busy.example.com" : "customer-\#{rand(1..25)}@example.com"
+        mail(to: email, subject: "Your receipt for order \#{@order_id}")
+      end
+    end
+  RUBY
+
+  file "app/views/order_mailer/receipt.text.erb", <<~ERB
+    Thank you for your order <%= @order_id %>. It ships within two days.
+  ERB
+end
+
+# A job that Active Job continues step by step: its last step is isolated, so Active Job interrupts the
+# job after the steps before it, and resumes it in an execution of its own, for the Jobs dashboard's
+# continuations.
+def add_demo_import_job
+  route <<~RUBY
+    get "imports", to: "imports#create"
+  RUBY
+
+  file "app/controllers/imports_controller.rb", <<~RUBY
+    # Starts an import in the background.
+    class ImportsController < ApplicationController
+      def create
+        import_id = rand(1..1000)
+        ImportJob.perform_later(import_id)
+        render json: {import_id: import_id}, status: :accepted
+      end
+    end
+  RUBY
+
+  file "app/jobs/import_job.rb", <<~RUBY
+    # Fetches an import, processes its rows from a cursor, then publishes it in an execution of its own.
+    class ImportJob < ApplicationJob
+      include ActiveJob::Continuable
+
+      ROWS = 20
+
+      queue_as :imports
+      self.resume_options = {wait: 1.second}
+
+      def perform(import_id)
+        step :fetch do
+          sleep(rand(0.02..0.1))
+        end
+
+        step :process_rows, start: 0 do |step|
+          (step.cursor...ROWS).each do
+            sleep(rand(0.002..0.01))
+            step.advance!
+          end
+        end
+
+        # Isolated: Active Job interrupts the job before this step, and resumes it to run it.
+        step :publish, isolated: true do
+          logger.info("Published import", import_id: import_id)
+        end
+      end
+    end
+  RUBY
+end
+
 # A job that is sometimes retried and sometimes fails for good, and the customers and their orders.
 def add_demo_job
   file "app/jobs/report_job.rb", <<~RUBY
@@ -287,6 +446,9 @@ after_bundle do
   add_demo_endpoints
   add_demo_database_endpoints
   add_demo_files
+  add_demo_controller_events
+  add_demo_mail
+  add_demo_import_job
   add_demo_job
   add_solid_queue
   add_demo_traffic_tasks

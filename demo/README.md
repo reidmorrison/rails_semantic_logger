@@ -44,16 +44,20 @@ and dashboards that the generator writes.
 | `GET /orders` | Fast, cached list, with a nested payload |
 | `GET /orders/:id` | A lookup; a 404 for a missing order |
 | `GET /reports/:id` | Slow: a `measure_info` block with the `demo.report.duration` metric, then a `ReportJob` that is sometimes retried and sometimes fails |
-| `GET /checkout` | One in ten raise, giving a 500 |
+| `GET /checkout` | One in ten raise, giving a 500; every other one mails a receipt from a job, whose delivery fails one time in twenty, or always with `?mail=busy` |
 | `GET /invoices` | N+1 queries, each reported as a strict loading violation |
 | `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
 | `GET /files` | Uploads a file with Active Storage, downloads it, checks that it exists and deletes it; one in ten first downloads a file that is not stored, which it logs, giving a 404 |
+| `GET /account` | One in five is redirected to sign in by a `before_action`, which halts it; one in ten of the others raises an exception that `rescue_from` handles, giving a 423 |
+| `GET /account/return?to=` | Redirects to `to`: a path of the app, another host, or a path relative URL, which Rails reports as unsafe redirects |
+| `GET /imports` | Enqueues an `ImportJob`, which Active Job continues step by step: interrupted before its isolated last step, then resumed |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 
 Every log entry of a request carries the `request_id` and `user_id` named tags, and the trace id of
 the `traceparent` header that the traffic sends, so the Logs dashboard can follow one request or one
-trace. Click an action, a query, an error, a job, a level or a process on the other dashboards to see
-its log entries there.
+trace. The traffic also sends `X-Request-Start`, as a proxy would, for the request queue time. Click
+an action, a query, an error, a job, a level or a process on the other dashboards to see its log
+entries there.
 
 ## End-to-end test
 

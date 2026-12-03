@@ -7,8 +7,10 @@ module RailsSemanticLogger
     #
     # Also counts, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because the
     # process that had claimed them died or stopped, by the `error.type` it failed them with, such as
-    # SolidQueue::Processes::ProcessPrunedError. Active Job never performed them to the end, so no
-    # Active Job metric counts them.
+    # SolidQueue::Processes::ProcessPrunedError, or `_OTHER` for an event without one. Active Job never
+    # performed them to the end, so no Active Job metric counts them. Solid Queue names the jobs only
+    # once it has failed them all, so when failing one raises, the jobs failed before it are not
+    # counted.
     class SolidQueue < Subscriber
       # The logger of Solid Queue, whose name is the meter of its metrics.
       def self.logger
@@ -42,8 +44,8 @@ module RailsSemanticLogger
         return unless size.positive?
 
         error = event.payload[:error]
-        increment(FAILED_CLAIMED_JOBS, "{job}", error.is_a?(Exception) ? {"error.type" => error_type(error)} : nil,
-                  size)
+        type  = error.is_a?(Exception) ? error_type(error) : "_OTHER"
+        increment(FAILED_CLAIMED_JOBS, "{job}", {"error.type" => type}, size)
       end
 
       private

@@ -195,7 +195,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   carry a `metric`.
 - Solid Queue: count, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because
   the process that claimed them died or stopped, by `error.type`, such as
-  `SolidQueue::Processes::ProcessPrunedError`. No Active Job metric counts them, as they never
+  `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one. No Active Job metric counts them, as they never
   finished performing, and `solid_queue.operation.duration` counts the operation once, however many
   jobs it failed.
 - The Rails metrics declare their dimension keys with `SemanticLogger.safe_dimension_keys`, so that

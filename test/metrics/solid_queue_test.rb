@@ -85,6 +85,15 @@ module Metrics
                                dimensions: {"solid_queue.operation.name" => "fail_many_claimed"})
       end
 
+      it "counts the jobs failed without an error as _OTHER" do
+        metric = assert_metric(
+          record(:fail_many_claimed, job_ids: [1], process_ids: [2], size: 1),
+          name: "solid_queue.failed_claimed_jobs"
+        )
+
+        assert_equal({"error.type" => "_OTHER"}, metric.dimensions)
+      end
+
       it "counts the job ids when the event has no size" do
         metric = assert_metric(
           record(:fail_many_claimed, job_ids: [1, 2], process_ids: [2], error: RuntimeError.new("pruned")),

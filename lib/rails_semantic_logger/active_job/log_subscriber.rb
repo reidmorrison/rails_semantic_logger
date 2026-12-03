@@ -214,17 +214,21 @@ module RailsSemanticLogger
       end
 
       # The counts are in the payload, not the message: `job_count` jobs, of which `enqueued_count`
-      # were enqueued and `failed_enqueue_count` were not, with `job_classes` the count of each class.
+      # were enqueued and `failed_enqueue_count` were not, with `job_classes` the count of each class
+      # of every job, and `enqueued_classes`, as Rails 8.1 names it, that of each class of the jobs
+      # that were enqueued.
       def enqueue_all(event)
         jobs           = event.payload[:jobs]
         enqueued_count = event.payload[:enqueued_count].to_i
         adapter_name   = ::ActiveJob.adapter_name(event.payload[:adapter])
         failed_count   = jobs.size - enqueued_count
 
+        # As Rails decides it: whether any job was marked as enqueued, though the counts come from the
+        # adapter's enqueued_count, so an adapter that marks no job can log both.
         message =
           if failed_count.zero?
             "Enqueued jobs to #{adapter_name}"
-          elsif enqueued_count.positive?
+          elsif jobs.any?(&:successfully_enqueued?)
             "Failed enqueuing some jobs to #{adapter_name}"
           else
             "Failed enqueuing jobs to #{adapter_name}"
@@ -236,7 +240,8 @@ module RailsSemanticLogger
           job_count:            jobs.size,
           enqueued_count:       enqueued_count,
           failed_enqueue_count: failed_count,
-          job_classes:          jobs.map { |job| job.class.name }.tally
+          job_classes:          jobs.map { |job| job.class.name }.tally,
+          enqueued_classes:     enqueued_classes(jobs, enqueued_count)
         }
         # No call site when no application code enqueued the jobs, rather than Active Support's frame.
         call_site = application_frame(:info)&.call_site || false
@@ -245,6 +250,12 @@ module RailsSemanticLogger
       end
 
       private
+
+      # Every job when all were enqueued, as Rails 8.1 counts them, since an adapter need not mark each
+      # job that it enqueued as successfully_enqueued.
+      def enqueued_classes(jobs, enqueued_count)
+        jobs.filter_map { |job| job.class.name if jobs.size == enqueued_count || job.successfully_enqueued? }.tally
+      end
 
       # Upstream records an enqueue failure either via the event's exception_object or via
       # ActiveJob's job.enqueue_error. Prefer the former, fall back to the latter.

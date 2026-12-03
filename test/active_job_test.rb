@@ -367,6 +367,7 @@ class ActiveJobTest < Minitest::Test
             }
           )
           assert_equal({"ActiveJobTest::MyJob" => 2}, messages[0].payload[:job_classes])
+          assert_equal({"ActiveJobTest::MyJob" => 2}, messages[0].payload[:enqueued_classes])
         end
 
         describe "with partial failure" do
@@ -388,6 +389,8 @@ class ActiveJobTest < Minitest::Test
             assert_equal 1, messages[0].payload[:enqueued_count]
             assert_equal 1, messages[0].payload[:failed_enqueue_count]
             assert_equal 2, messages[0].payload[:job_count]
+            assert_equal({"ActiveJobTest::MyJob" => 2}, messages[0].payload[:job_classes])
+            assert_equal({"ActiveJobTest::MyJob" => 1}, messages[0].payload[:enqueued_classes])
           end
         end
 
@@ -408,6 +411,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal "Failed enqueuing jobs to Inline", messages[0].message
             assert_equal 0, messages[0].payload[:enqueued_count]
             assert_equal 2, messages[0].payload[:failed_enqueue_count]
+            assert_empty messages[0].payload[:enqueued_classes]
           end
         end
       end

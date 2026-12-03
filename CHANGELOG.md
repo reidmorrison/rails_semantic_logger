@@ -287,7 +287,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   no queue. Update a log search or alert that matches the old text.
 - Active Job: payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
   (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and the `job_count` (was
-  `total_count`) and new `failed_enqueue_count` of `perform_all_later`. New fields record what only
+  `total_count`) and new `failed_enqueue_count` and `enqueued_classes` of `perform_all_later`. New fields record what only
   the message said: `aborted: true` when a callback halted the enqueue or the perform, `resumed` when
   a step starts, `interrupted: true` when a step is interrupted, and the `description` of an
   interrupt or a resume. A job that does not log its arguments has no `arguments` field, rather than

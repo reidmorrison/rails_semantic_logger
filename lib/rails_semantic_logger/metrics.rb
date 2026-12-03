@@ -15,6 +15,7 @@ module RailsSemanticLogger
     autoload :ActiveRecord, "rails_semantic_logger/metrics/active_record"
     autoload :ActiveStorage, "rails_semantic_logger/metrics/active_storage"
     autoload :Cache, "rails_semantic_logger/metrics/cache"
+    autoload :Mongo, "rails_semantic_logger/metrics/mongo"
     autoload :ConnectionPools, "rails_semantic_logger/metrics/connection_pools"
     autoload :SolidQueue, "rails_semantic_logger/metrics/solid_queue"
     autoload :SolidQueueQueues, "rails_semantic_logger/metrics/solid_queue_queues"
@@ -53,15 +54,16 @@ module RailsSemanticLogger
     end
 
     # Returns [Array<Class>] the recorders of the Rails metrics, each of which names the dimension keys
-    # it records: the subscribers, the connection pools, the Solid Queue queues, the request middleware
-    # and the Sidekiq job logger.
+    # it records: the subscribers, the connection pools, the Solid Queue queues, the request middleware,
+    # the Sidekiq job logger, and the MongoDB commands.
     def self.recorders
       [
         RailsSemanticLogger::Rack::Metrics,
         *SUBSCRIBERS.keys.map { |subscriber| const_get(subscriber) },
         ConnectionPools,
         SolidQueueQueues,
-        RailsSemanticLogger::Sidekiq::JobLogger
+        RailsSemanticLogger::Sidekiq::JobLogger,
+        Mongo
       ]
     end
 

@@ -271,6 +271,23 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   without its `Service` suffix) and `error.type`, whatever is logged. A `streaming_download`'s
   duration and `error.type` include the block that the caller gives each chunk to, as Active Storage
   instruments the two together.
+- MongoDB: log each command of the MongoDB Ruby driver (`mongo` 2.15 or later, as Mongoid 8 and 9
+  use) as one structured entry at `:debug`, through `Mongo::Logger.logger`, as it completes, in place of
+  the driver's `MONGODB | ... | STARTED` and `SUCCEEDED` or `FAILED` text lines. The message is the
+  command's name, such as `find`, or `find failed`, and the payload has the `database`, `collection`,
+  `command_name`, `command` (without the `$db`, `lsid` and `$clusterTime` that the driver adds to
+  every command), `server`, `request_id`, `operation_id`, `connection_generation`, `connection_id` and
+  `server_connection_id`, and for a failure, its message as `failure`; the entry's `duration` is in
+  milliseconds. The command is logged whole, not truncated to 250 characters as the driver's text is,
+  and the application's `config.filter_parameters` redact its keys. A sensitive command, such as an
+  authentication, is logged without it, as the driver redacts it. A client given a logger of its own,
+  with `logger:`, keeps the driver's text in that logger. Off with
+  `config.rails_semantic_logger.semantic = false`.
+- MongoDB: record `db.client.operation.duration`, as for Active Record, a histogram in seconds of each
+  command of the MongoDB Ruby driver, with `db.system.name` (`mongodb`), `db.namespace` (the
+  database), `db.operation.name` and `db.query.summary` (both the command's name, such as `find`, and
+  never the collection), and `error.type` for a failure: the name of the server's error code, such as
+  `Unauthorized`, else its number, or `_OTHER` when the server never replied. Its meter is `Mongo`.
 - Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a histogram in
   seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
   `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer
@@ -312,7 +329,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Each component's metrics are recorded through its own logger, whose name Semantic Logger 6.0
   sends as the metrics' meter (the OTLP instrumentation scope): `Rack`, `ActionController::Base`,
   `ActionView::Base`, `ActiveRecord::Base`, `ActiveJob::Base`, `ActionMailer::Base`,
-  `ActiveSupport::Cache::Store`, `SolidQueue` and `Sidekiq`. Controllers and jobs share their
+  `ActiveSupport::Cache::Store`, `SolidQueue`, `Sidekiq` and `Mongo`. Controllers and jobs share their
   component's meter, and their class is a dimension.
 - Each component's metrics are recorded through the component's own logger, the instance that its
   log entries use, such as `ActiveRecord::Base.logger` and `Sidekiq.logger`, rather than another

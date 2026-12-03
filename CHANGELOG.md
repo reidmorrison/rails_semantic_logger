@@ -13,8 +13,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   for development: an OpenTelemetry Collector, ClickHouse and Grafana (on port 3301) in
   `compose.observability.yml`, with Grafana's ClickHouse data source and the Rails, Database, Jobs,
   Overview, Logs, Metrics and Semantic Logger dashboards provisioned. The Logs dashboard filters by
-  level, logger, text, request, action, job, job id, exception and trace. Each dashboard can show one process
-  at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
+  level, logger, text, request, action, job, job id, exception and trace. Each dashboard can show one
+  process at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
   their log entries. Every dashboard marks each new `service.version` that the application sends as a
   release, once for a rolling deploy. It runs `rails_semantic_logger:install`, then adds the `:otlp`
   log appender and the `metric: :otlp` appender, with Semantic Logger's internal metrics, to the
@@ -331,6 +331,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped #perform`. Sidekiq's `Job raised exception` entry, which it logs after the job's logging
   context has ended, has the job's named tags again, such as its `jid`, and its payload no longer
   repeats the message as `context`.
+- Sidekiq: the entries about a job that Active Job runs, such as `Start #perform`, also have its Active
+  Job `job_id` as a named tag, so that the Logs dashboard's job id filter finds them by either id.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.

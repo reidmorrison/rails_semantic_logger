@@ -76,10 +76,13 @@ module RailsSemanticLogger
       end
 
       # Returns [Hash] the named tags of every entry logged about the job: its `jid`, its `class` (the
-      # class that Active Job wraps, if any), the job attributes that `logged_job_attributes` lists, and
-      # its `queue`.
+      # class that Active Job wraps, if any), and for a job that Active Job wraps, its Active Job
+      # `job_id`, the job attributes that `logged_job_attributes` lists, and its `queue`. Sidekiq's own
+      # entries about an Active Job job then have the id that Active Job's entries have, too.
       def tags(job_hash)
         h = {jid: job_hash["jid"], class: job_hash["wrapped"] || job_hash["class"]}
+        job_id = active_job_id(job_hash)
+        h[:job_id] = job_id if job_id
         logged_job_attributes.each do |attr|
           h[attr.to_sym] = job_hash[attr] if job_hash.key?(attr)
         end
@@ -212,6 +215,16 @@ module RailsSemanticLogger
         return false if @config && @config[:skip_default_job_logging]
 
         self.class.perform_messages != false
+      end
+
+      # The Active Job job_id of a job that Active Job wraps: Sidekiq's Active Job adapter enqueues the
+      # serialized job as the only argument, as Sidekiq's own API reads it. None for a job whose
+      # arguments Sidekiq Enterprise encrypts, as the id is then in the encrypted argument.
+      def active_job_id(job_hash)
+        return unless job_hash["wrapped"]
+
+        serialized = Array(job_hash["args"]).first
+        serialized["job_id"] if serialized.is_a?(Hash)
       end
 
       def logged_job_attributes

@@ -75,6 +75,20 @@ class SilencedBelowLevelTest < Minitest::Test
       end
     end
 
+    describe RailsSemanticLogger::ActionCable::LogSubscriber do
+      it "is silenced for its events below :debug" do
+        sub = subscriber(RailsSemanticLogger::ActionCable::LogSubscriber)
+
+        at_level(::ActionCable::Server::Base.logger, :info) { assert sub.silenced?("perform_action.action_cable") }
+        at_level(::ActionCable::Server::Base.logger, :debug) { refute sub.silenced?("broadcast.action_cable") }
+      end
+
+      it "gives a level for every event that it logs" do
+        assert_equal handled_events(RailsSemanticLogger::ActionCable::LogSubscriber, "action_cable"),
+                     RailsSemanticLogger::ActionCable::LogSubscriber::LOG_LEVELS.keys.sort
+      end
+    end
+
     describe RailsSemanticLogger::ActiveJob::LogSubscriber do
       it "listens to a job's perform while it would log a job that failed" do
         sub = subscriber(RailsSemanticLogger::ActiveJob::LogSubscriber)

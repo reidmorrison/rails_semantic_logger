@@ -1,0 +1,378 @@
+# Action Cable logs text directly through its logger, with the values in the message, rather than
+# through a log subscriber that this gem could swap. These patches log the same facts, at the same
+# levels, as structured entries: a fixed message, the values in the payload, and an exception as the
+# entry's exception. Where Action Cable also instruments an event, RailsSemanticLogger::ActionCable::
+# LogSubscriber logs it instead, and the patch only removes the line that Action Cable logs.
+#
+# Each patch replaces one method and is prepended to the class that defines it. A patch that wraps the
+# method, or answers the message that the method logs, is preferred to one that copies it. A copied
+# method must be compared with its upstream source for each supported Rails version when Rails
+# changes:
+#
+#   Rails 8.1: https://github.com/rails/rails/tree/8-1-stable/actioncable/lib/action_cable
+#   Rails 8.0: https://github.com/rails/rails/tree/8-0-stable/actioncable/lib/action_cable
+#   Rails 7.2: https://github.com/rails/rails/tree/7-2-stable/actioncable/lib/action_cable
+#   Rails 8.2: https://github.com/rails/rails/tree/main/actioncable/lib/action_cable
+#
+# Rails 8.2 moved the WebSocket out of ActionCable::Connection::Base into ActionCable::Server::Socket,
+# and changed the methods that Connection, Subscriptions and Streams below copy, so those are applied
+# only to the earlier layout, and Rails 8.2 still logs their lines as text.
+#
+# Applied from Action Cable's own load hooks, so that nothing here loads Action Cable.
+module RailsSemanticLogger
+  module ActionCable
+    module Logging
+      # Whether ActionCable::Connection::Base owns the WebSocket, as it does up to Rails 8.1.
+      def self.connection_owns_socket?
+        !defined?(::ActionCable::Server::Socket)
+      end
+
+      # The connection's request: ActionCable::Connection::Base up to Rails 8.1, and
+      # ActionCable::Server::Socket from Rails 8.2. Answers the messages that Action Cable logs about it
+      # with entries rather than text, so that the methods that log them are left as they are.
+      module Request
+        def on_error(message)
+          logger.error(message: "WebSocket error occurred", payload: {error: message})
+        end
+
+        private
+
+        def started_request_message
+          {
+            message: "Started",
+            payload: {
+              method:    request.request_method,
+              path:      request.filtered_path,
+              websocket: !websocket.possible?.nil?,
+              ip:        request.ip
+            }
+          }
+        end
+
+        # How long the connection was open, up to Rails 8.1, where the connection is the request.
+        def finished_request_message
+          entry = {
+            message: "Finished",
+            payload: {
+              method:    request.request_method,
+              path:      request.filtered_path,
+              websocket: !websocket.possible?.nil?,
+              ip:        request.ip
+            }
+          }
+          entry[:duration] = (Time.now - @started_at) * 1000 if @started_at
+          entry
+        end
+
+        def successful_request_message
+          {message: "Successfully upgraded to WebSocket", payload: upgrade_headers}
+        end
+
+        def invalid_request_message
+          {message: "Failed to upgrade to WebSocket", payload: upgrade_headers}
+        end
+
+        # The headers that the upgrade to a WebSocket depends on, leaving out those that the request
+        # does not have.
+        def upgrade_headers
+          {
+            method:          env["REQUEST_METHOD"],
+            http_connection: env["HTTP_CONNECTION"],
+            http_upgrade:    env["HTTP_UPGRADE"]
+          }.compact
+        end
+      end
+
+      # ActionCable::Connection::Base up to Rails 8.1.
+      module Connection
+        # Logs nothing, for #allow_request_origin?.
+        QUIET_LOGGER = ::Logger.new(nil)
+
+        # Copied. A message that arrives after the WebSocket closed is not logged, as it may hold a
+        # secret: only its command and the subscription that it names, filtered.
+        def dispatch_websocket_message(websocket_message)
+          if websocket.alive?
+            handle_channel_command decode(websocket_message)
+          else
+            logger.error(
+              message: "Ignoring message processed after the WebSocket was closed",
+              payload: ignored_message(websocket_message)
+            )
+          end
+        end
+
+        private
+
+        # Wraps Action Cable's check, so that whether a request's origin is allowed stays Action
+        # Cable's own decision, and logs the origin that it refused. Action Cable logs a refusal, and
+        # only a refusal, as it returns false, so its logger is replaced while it checks: the
+        # connection has only just been created, by the request that is checking, so nothing else logs
+        # through it meanwhile.
+        def allow_request_origin?
+          allowed = without_logging { super }
+          logger.error(message: "Request origin not allowed", payload: {origin: env["HTTP_ORIGIN"]}) unless allowed
+          allowed
+        end
+
+        def without_logging
+          connection_logger = @logger
+          @logger           = QUIET_LOGGER
+          yield
+        ensure
+          @logger = connection_logger
+        end
+
+        # Copied.
+        def subscribe_to_internal_channel
+          return unless connection_identifier.present?
+
+          callback = ->(message) { process_internal_message decode(message) }
+          @_internal_subscriptions ||= []
+          @_internal_subscriptions << [internal_channel, callback]
+
+          server.event_loop.post { pubsub.subscribe(internal_channel, callback) }
+          logger.info(message: "Registered connection", payload: {connection_identifier: connection_identifier})
+        end
+
+        def ignored_message(websocket_message)
+          LoggedData.command(decode(websocket_message), LoggedData.filter(config))
+        rescue StandardError
+          {}
+        end
+      end
+
+      # ActionCable::Connection::InternalChannel, through ActionCable::Connection::Base.
+      module InternalChannel
+        private
+
+        # Copied. An exception is logged as one entry, rather than its message and its backtrace as two.
+        def process_internal_message(message)
+          case message["type"]
+          when "disconnect"
+            logger.info(message: "Removing connection", payload: {connection_identifier: connection_identifier})
+            close(reason:    ::ActionCable::INTERNAL[:disconnect_reasons][:remote],
+                  reconnect: message.fetch("reconnect", true))
+          end
+        rescue Exception => e # rubocop:disable Lint/RescueException -- as Action Cable does
+          logger.error(
+            message:   "Could not process internal message",
+            payload:   {connection_identifier: connection_identifier},
+            exception: e
+          )
+          close
+        end
+      end
+
+      # ActionCable::Connection::Subscriptions up to Rails 8.1. A command's data is never logged, as it
+      # may hold a secret: only the command and the subscription that it names, filtered.
+      module Subscriptions
+        # Copied. An exception is logged as the entry's exception, with its whole backtrace.
+        def execute_command(data)
+          case data["command"]
+          when "subscribe"   then add data
+          when "unsubscribe" then remove data
+          when "message"     then perform_action data
+          else
+            logger.error(message: "Received unrecognized command", payload: logged_command(data))
+          end
+        rescue Exception => e # rubocop:disable Lint/RescueException -- as Action Cable does
+          @connection.rescue_with_handler(e)
+          logger.error(message: "Could not execute command", payload: logged_command(data), exception: e)
+        end
+
+        # Wraps Action Cable's, so that which channel a client may subscribe to stays Action Cable's own
+        # decision, and logs a channel that is not found rather than having Action Cable log it.
+        def add(data)
+          channel_name = ActiveSupport::JSON.decode(data["identifier"]).with_indifferent_access[:channel]
+          channel      = channel_name.safe_constantize
+          return super if channel && channel < ::ActionCable::Channel::Base
+
+          logger.error(message: "Subscription class not found", payload: {channel_class: channel_name})
+        end
+
+        # Copied.
+        def remove(data)
+          logger.info(
+            message: "Unsubscribing from channel",
+            payload: {identifier: LoggedData.identifier(data["identifier"], LoggedData.filter(connection.config))}
+          )
+          remove_subscription find(data)
+        end
+
+        private
+
+        def logged_command(data)
+          LoggedData.command(data, LoggedData.filter(connection.config))
+        end
+      end
+
+      # ActionCable::Channel::Base. The events that it instruments are logged by the log subscriber, so
+      # the lines that Action Cable logs about them are removed.
+      module Channel
+        # Wraps Action Cable's, which performs an action that the channel can process, and logs one that
+        # it cannot, with its arguments filtered, as Action Cable logs them.
+        def perform_action(data)
+          action = extract_action(data)
+          return super if processable_action?(action)
+
+          arguments = data.except("action")
+          logger.error(
+            message: "Unable to process action",
+            payload: {
+              channel_class: self.class.name,
+              action:        action,
+              data:          (parameter_filter.filter(arguments) unless arguments.empty?)
+            }.compact
+          )
+        end
+
+        # Copied.
+        def stop_all_streams
+          streams.each do |broadcasting, callback|
+            pubsub.unsubscribe broadcasting, callback
+            log_stopped_streaming(broadcasting)
+          end.clear
+        end
+
+        private
+
+        # Copied, without the line that it logs: the perform_action event is logged instead.
+        def dispatch_action(action, data)
+          if method(action).arity == 1
+            public_send action, data
+          else
+            public_send action
+          end
+        rescue Exception => e # rubocop:disable Lint/RescueException -- as Action Cable does
+          rescue_with_handler(e) || raise
+        end
+
+        # Copied, without the line that it logs: the transmit event is logged instead.
+        def transmit(data, via: nil)
+          payload = {channel_class: self.class.name, data: data, via: via}
+          ActiveSupport::Notifications.instrument("transmit.action_cable", payload) do
+            connection.transmit identifier: @identifier, message: data
+          end
+        end
+
+        # Copied, without the line that it logs: the event is logged instead.
+        def transmit_subscription_confirmation
+          return if subscription_confirmation_sent?
+
+          ActiveSupport::Notifications.instrument(
+            "transmit_subscription_confirmation.action_cable", channel_class: self.class.name, identifier: @identifier
+          ) do
+            connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:confirmation]
+            @subscription_confirmation_sent = true
+          end
+        end
+
+        # Copied, without the line that it logs: the event is logged instead.
+        def transmit_subscription_rejection
+          ActiveSupport::Notifications.instrument(
+            "transmit_subscription_rejection.action_cable", channel_class: self.class.name, identifier: @identifier
+          ) do
+            connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:rejection]
+          end
+        end
+
+        def log_stopped_streaming(broadcasting)
+          logger.info(
+            message: "#{self.class.name} stopped streaming",
+            payload: {channel_class: self.class.name, broadcasting: broadcasting}
+          )
+        end
+      end
+
+      # ActionCable::Channel::Streams, through ActionCable::Channel::Base, up to Rails 8.1.
+      module Streams
+        # Copied.
+        def stream_from(broadcasting, callback = nil, coder: nil, &block)
+          return if unsubscribed?
+
+          broadcasting = String(broadcasting)
+
+          # Don't send the confirmation until pubsub#subscribe is successful
+          defer_subscription_confirmation!
+
+          # Build a stream handler by wrapping the user-provided callback with a decoder
+          # or defaulting to a JSON-decoding retransmitter.
+          handler                = worker_pool_stream_handler(broadcasting, callback || block, coder: coder)
+          streams[broadcasting]  = handler
+
+          connection.server.event_loop.post do
+            pubsub.subscribe(broadcasting, handler, lambda do
+              ensure_confirmation_sent
+              logger.info(
+                message: "#{self.class.name} is streaming",
+                payload: {channel_class: self.class.name, broadcasting: broadcasting}
+              )
+            end)
+          end
+        end
+
+        # Copied.
+        def stop_stream_from(broadcasting)
+          callback = streams.delete(broadcasting)
+          return unless callback
+
+          pubsub.unsubscribe(broadcasting, callback)
+          log_stopped_streaming(broadcasting)
+        end
+      end
+
+      # ActionCable::Server::Worker.
+      module Worker
+        # Copied. An exception is logged as one entry, rather than its message and its backtrace as two.
+        def invoke(receiver, method, *args, connection:, &block)
+          work(connection) do
+            receiver.send method, *args, &block
+          rescue Exception => e # rubocop:disable Lint/RescueException -- as Action Cable does
+            logger.error(
+              message:   "Error performing work",
+              payload:   {receiver: receiver.class.name, method: method},
+              exception: e
+            )
+
+            receiver.handle_exception if receiver.respond_to?(:handle_exception)
+          end
+        end
+      end
+
+      # ActionCable::Server::Broadcasting::Broadcaster.
+      module Broadcaster
+        # Copied, without the line that it logs: the broadcast event is logged instead.
+        def broadcast(message)
+          payload = {broadcasting: broadcasting, message: message, coder: coder}
+          ActiveSupport::Notifications.instrument("broadcast.action_cable", payload) do
+            encoded = coder ? coder.encode(message) : message
+            server.pubsub.broadcast broadcasting, encoded
+          end
+        end
+      end
+    end
+  end
+end
+
+ActiveSupport.on_load(:action_cable, run_once: true) do
+  logging = RailsSemanticLogger::ActionCable::Logging
+  ActionCable::Server::Broadcasting::Broadcaster.prepend(logging::Broadcaster)
+  ActionCable::Server::Worker.prepend(logging::Worker)
+  ActionCable::Server::Socket.prepend(logging::Request) unless logging.connection_owns_socket?
+end
+
+ActiveSupport.on_load(:action_cable_connection, run_once: true) do
+  logging = RailsSemanticLogger::ActionCable::Logging
+  prepend(logging::InternalChannel)
+
+  if logging.connection_owns_socket?
+    prepend(logging::Request, logging::Connection)
+    ActionCable::Connection::Subscriptions.prepend(logging::Subscriptions)
+  end
+end
+
+ActiveSupport.on_load(:action_cable_channel, run_once: true) do
+  logging = RailsSemanticLogger::ActionCable::Logging
+  prepend(logging::Channel)
+  prepend(logging::Streams) if logging.connection_owns_socket?
+end

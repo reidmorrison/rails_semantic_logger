@@ -3,6 +3,11 @@ require "rails_semantic_logger/extensions/rails/server" if defined?(Rails::Serve
 require "rails_semantic_logger/engine"
 
 module RailsSemanticLogger
+  module ActionCable
+    autoload :LogSubscriber, "rails_semantic_logger/action_cable/log_subscriber"
+    autoload :LoggedData, "rails_semantic_logger/action_cable/logged_data"
+  end
+
   module ActionController
     autoload :LogSubscriber, "rails_semantic_logger/action_controller/log_subscriber"
   end

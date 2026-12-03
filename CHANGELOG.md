@@ -209,6 +209,24 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   building a mail took, by `code.function.name` (`UserMailer#welcome`) and `error.type`, both
   histograms in seconds, whatever is logged. A delivery skipped by `perform_deliveries = false` is
   not recorded. The log entries no longer carry a `metric`.
+- Action Cable: log structured entries rather than Rails' text, at the levels Rails logs them: a
+  fixed message, its values in the payload (`channel_class`, `action`, `broadcasting`,
+  `connection_identifier`, a subscription's `identifier`, and a request's `method`, `path`, `ip` and
+  `websocket`), the time it took as the entry's `duration` (an action performed, a message
+  transmitted or broadcast, a connection that finished), and an exception as the entry's exception,
+  in one entry rather than its message and its backtrace in two. The data that a channel transmits,
+  that is broadcast, or that an action receives is logged as a Hash at `:debug`, where Rails logs it,
+  filtered by `config.filter_parameters` and no longer cut short at 300 characters. A command or a
+  message that a client sent is no longer logged in an error entry, as it may hold a secret: only its
+  command and the subscription that it names. The actions, transmissions, subscription confirmations
+  and rejections, and broadcasts are logged from the events that Action Cable instruments, so they
+  are not built at all below `:debug`. Rails 8.2 still logs as text what its new
+  `ActionCable::Server::Socket`, its subscriptions and its streams log, as it moved and changed them.
+- Action Cable: record `rails.action_cable.perform_action.duration`, a histogram in seconds of each
+  action that a channel performed, by `code.function.name` (`ChatChannel#speak`) and `error.type`,
+  and count the messages broadcast as `rails.action_cable.broadcasts` (`{broadcast}`), by
+  `error.type` only, as the names of broadcastings are not a fixed set. Action Cable had no metric
+  before.
 - Record `rails.cache.operation.duration`, a histogram in seconds of each operation on an
   `ActiveSupport::Cache` store, by `rails.cache.operation.name` (`read`, `write`, `fetch_hit`,
   `generate`, `delete`, `exist`, ...), `rails.cache.store`, and `rails.cache.hit` for a read. The

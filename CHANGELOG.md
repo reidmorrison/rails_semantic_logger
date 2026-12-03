@@ -198,6 +198,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
   `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer
   carry a `metric`.
+- Solid Queue: write the last log entries and metrics of each Solid Queue process as it shuts down.
+  Solid Queue ends the processes that it forks, and Puma's plugin the supervisor that it forks, with
+  `exit!`, which skips Semantic Logger's flush at exit, so they were lost at every deploy or restart.
 - Solid Queue: count, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because
   the process that claimed them died or stopped, by `error.type`, such as
   `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one. No Active Job metric counts them, as they never

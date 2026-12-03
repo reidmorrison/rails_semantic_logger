@@ -39,7 +39,7 @@ module RailsSemanticLogger
     }.freeze
 
     # Attaches the subscribers that record the metrics of each Rails component, and reports the state of
-    # Active Record's connection pools and of the Action Cable server. Called once, by the engine, unless
+    # Active Record's connection pools. Called once, by the engine, unless
     # `config.rails_semantic_logger.metrics` is false. Attaching to a component loads none of it, so it
     # is safe for a component the application does not use.
     #
@@ -53,7 +53,6 @@ module RailsSemanticLogger
       subscribers = solid_queue ? SUBSCRIBERS : SUBSCRIBERS.except("SolidQueue")
       subscribers.each { |subscriber, namespace| const_get(subscriber).attach_to(namespace) }
       ConnectionPools.attach
-      ActionCableServer.attach
       SolidQueueQueues.attach if solid_queue_queues && defined?(::SolidQueue)
       @attached = true
     end

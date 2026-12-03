@@ -75,14 +75,93 @@ module Metrics
         assert_equal [0, "{thread}"], report(1)[["rails.action_cable.worker_pool.thread.count", state("idle")]]
       end
 
-      it "reports the server of Action Cable through its logger, each time the metrics are collected" do
-        # Loaded, as Action Cable's load hook, from which it is reported, runs only once it loads.
-        ::ActionCable.server
-        metrics = semantic_logger_metrics { RailsSemanticLogger::Metrics::ActionCableServer.attach }
+      describe ".attach" do
+        # Each server built while the metrics are captured registers its observer with them.
+        def collect(&block)
+          semantic_logger_metrics do
+            RailsSemanticLogger::Metrics::ActionCableServer.attach
+            block&.call
+          end
+        end
 
-        assert_metric(metrics, name:  "rails.action_cable.connection.count", kind: :up_down_counter,
-                               value: ::ActionCable.server.connections.size, unit: "{connection}",
-                               scope: "ActionCable")
+        def connection_counts(metrics)
+          metrics.select { |metric| metric.name == "rails.action_cable.connection.count" }
+        end
+
+        it "reports a server built afterwards, through its logger, each time the metrics are collected" do
+          server  = nil
+          metrics = collect { server = ::ActionCable::Server::Base.new }
+
+          assert_metric(metrics, name:  "rails.action_cable.connection.count", kind: :up_down_counter,
+                                 value: server.connections.size, unit: "{connection}", scope: "ActionCable")
+        end
+
+        it "reports only the latest of several servers" do
+          metrics = collect { 2.times { ::ActionCable::Server::Base.new } }
+
+          assert_equal 1, connection_counts(metrics).size
+        end
+
+        it "reports its own copy of the server in a process forked from one that had no connections" do
+          metrics = collect do
+            ::ActionCable::Server::Base.new
+            RailsSemanticLogger::Metrics::ActionCableServer.forked
+          end
+
+          assert_equal 1, connection_counts(metrics).size
+        end
+
+        it "reports only its own connections in a process forked from one with connections" do
+          inherited = Object.new
+          list      = [inherited]
+          metrics   = collect do
+            server = ::ActionCable::Server::Base.new
+            server.define_singleton_method(:connections) { list }
+            RailsSemanticLogger::Metrics::ActionCableServer.forked
+            list << Object.new << Object.new
+          end
+
+          assert_equal [2], connection_counts(metrics).map(&:value)
+        end
+
+        it "notes the inherited connections in the child of a fork, and reports only the others" do
+          skip "fork is not available" unless Process.respond_to?(:fork)
+
+          list   = [Object.new, Object.new]
+          server = nil
+          collect do
+            server = ::ActionCable::Server::Base.new
+            server.define_singleton_method(:connections) { list }
+          end
+          reader, writer = IO.pipe
+          pid = fork do
+            reader.close
+            list << Object.new
+            metrics = Struct.new(:counts) do
+              def up_down_counter(name, value, **)
+                counts << value if name == "rails.action_cable.connection.count"
+              end
+            end.new([])
+            inherited = RailsSemanticLogger::Metrics::ActionCableServer.instance_variable_get(:@inherited)
+            RailsSemanticLogger::Metrics::ActionCableServer.new(server, inherited).report(metrics)
+            writer.write(metrics.counts.inspect)
+            exit!(0)
+          end
+          writer.close
+          Process.wait(pid)
+
+          assert_equal "[1]", reader.read
+        end
+
+        it "is attached by the engine before the application's initializers, which can build a server" do
+          # Attached by the engine as the logger was initialized, before the dummy application's
+          # initializers, and never again by Metrics.attach.
+          assert_includes ::ActionCable::Server::Base.ancestors, RailsSemanticLogger::Metrics::ActionCableServer::Built
+
+          metrics = semantic_logger_metrics { ::ActionCable::Server::Base.new }
+
+          assert_equal 1, connection_counts(metrics).size
+        end
       end
     end
   end

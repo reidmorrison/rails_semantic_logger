@@ -43,12 +43,13 @@ module Metrics
         end
 
         RailsSemanticLogger::Metrics::ConnectionPools.stub(:attach, -> { pools += 1 }) do
+          # Attached by the engine as the logger is initialized, before an initializer can build a server.
           RailsSemanticLogger::Metrics::ActionCableServer.stub(:attach, -> { servers += 1 }) do
             RailsSemanticLogger::Metrics.attach(solid_queue: false)
 
             assert_equal RailsSemanticLogger::Metrics::SUBSCRIBERS.except("SolidQueue").to_a, attached
             assert_equal 1, pools
-            assert_equal 1, servers
+            assert_equal 0, servers
             assert_predicate RailsSemanticLogger::Metrics, :attached?
 
             attached.clear
@@ -71,16 +72,14 @@ module Metrics
         end
 
         RailsSemanticLogger::Metrics::ConnectionPools.stub(:attach, nil) do
-          RailsSemanticLogger::Metrics::ActionCableServer.stub(:attach, nil) do
-            RailsSemanticLogger::Metrics::SolidQueueQueues.stub(:attach, -> { queues += 1 }) do
-              RailsSemanticLogger::Metrics.attach
+          RailsSemanticLogger::Metrics::SolidQueueQueues.stub(:attach, -> { queues += 1 }) do
+            RailsSemanticLogger::Metrics.attach
 
-              assert_equal 0, queues
+            assert_equal 0, queues
 
-              RailsSemanticLogger::Metrics.attach(solid_queue_queues: true)
+            RailsSemanticLogger::Metrics.attach(solid_queue_queues: true)
 
-              assert_equal 1, queues
-            end
+            assert_equal 1, queues
           end
         end
       ensure

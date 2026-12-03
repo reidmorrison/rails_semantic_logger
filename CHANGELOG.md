@@ -287,7 +287,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   worker pool's `rails.action_cable.worker_pool.pending_tasks`, the work waiting for a thread,
   `rails.action_cable.worker_pool.thread.count` by `rails.action_cable.worker_pool.thread.state`
   (`busy` or `idle`), and `rails.action_cable.worker_pool.thread.limit`. Only once Action Cable has
-  loaded, so an application that does not use it reports none.
+  built its server, so an application that does not use it reports none.
 - Active Record: record `rails.active_record.transaction.duration`, a histogram in seconds of each
   transaction that reached the database, by `rails.active_record.transaction.outcome` (`commit`,
   `rollback`, `restart` or `incomplete`), `db.system.name` and `db.namespace` (Rails 7.1+ instruments

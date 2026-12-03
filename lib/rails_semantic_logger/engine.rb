@@ -90,6 +90,10 @@ module RailsSemanticLogger
         # application has initialized, since the driver gives a client only the subscribers it has when
         # it creates the client, which an initializer can do. A client created earlier records none.
         RailsSemanticLogger::Metrics::Mongo.attach if defined?(::Mongo::Monitoring::Global)
+
+        # The Action Cable server, which reports itself as it is built. Attached now, rather than once the
+        # application has initialized, since an initializer can build it (`ActionCable.server.config`).
+        RailsSemanticLogger::Metrics::ActionCableServer.attach
       end
 
       # Existing loggers are ignored because servers like trinidad supply their

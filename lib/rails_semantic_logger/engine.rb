@@ -171,9 +171,6 @@ module RailsSemanticLogger
         ::SolidQueue.logger = SemanticLogger[::SolidQueue]
       end
 
-      # Replace the Sidetiq logger
-      Sidetiq.logger = SemanticLogger[Sidetiq] if defined?(Sidetiq) && Sidetiq.respond_to?(:logger=)
-
       # Replace the DelayedJob logger
       Delayed::Worker.logger = SemanticLogger[Delayed::Worker] if defined?(Delayed::Worker)
 

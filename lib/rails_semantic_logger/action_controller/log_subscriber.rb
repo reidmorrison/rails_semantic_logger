@@ -76,7 +76,7 @@ module RailsSemanticLogger
           payload.delete(:exception_object)
           if payload[:status].nil? && exception.present?
             exception_class_name = exception.first
-            payload[:status]     = ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
+            payload[:status]     = ::ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
           end
 
           # Rounds off the runtimes. For example, :view_runtime, :mongo_runtime, etc.
@@ -149,7 +149,7 @@ module RailsSemanticLogger
       # level, as it does at and above SemanticLogger.call_site_level.
       def redirect_to(event)
         logger  = controller_logger(event)
-        verbose = ActionDispatch.respond_to?(:verbose_redirect_logs) && ActionDispatch.verbose_redirect_logs
+        verbose = ::ActionDispatch.respond_to?(:verbose_redirect_logs) && ::ActionDispatch.verbose_redirect_logs
         logger&.info(message: "Redirected to", payload: {location: event.payload[:location]},
                      call_site: call_site(event, logger, :info, always: verbose))
       end

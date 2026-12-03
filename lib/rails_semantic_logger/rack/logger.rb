@@ -17,7 +17,7 @@ module RailsSemanticLogger
       end
 
       def call(env)
-        request = ActionDispatch::Request.new(env)
+        request = ::ActionDispatch::Request.new(env)
 
         # Check for named tags (Hash)
         if @taggers && !@taggers.empty?

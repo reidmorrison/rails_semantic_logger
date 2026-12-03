@@ -111,7 +111,7 @@ module RailsSemanticLogger
       end
 
       def dimensions(env, status, exception, arrival, route)
-        request    = ActionDispatch::Request.new(env)
+        request    = ::ActionDispatch::Request.new(env)
         # The method as the client sent it, before Rack::MethodOverride: Request#request_method raises
         # for a method that Rails does not know.
         method     = env["rack.methodoverride.original_method"] || env["REQUEST_METHOD"]

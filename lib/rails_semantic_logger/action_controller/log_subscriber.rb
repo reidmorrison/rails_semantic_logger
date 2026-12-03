@@ -107,13 +107,17 @@ module RailsSemanticLogger
         logger = controller_logger(event)
         logger&.info(call_site: call_site(event, logger, :info, from_stack: false)) do
           {
-            message: "Filter chain halted as #{event.payload[:filter].inspect} rendered or redirected"
+            message: "Filter chain halted as a callback rendered or redirected",
+            payload: {filter: event.payload[:filter].inspect}
           }
         end
       end
 
       # Rails 8.1+ emits this event when an exception is handled by a `rescue_from` callback.
       # On earlier Rails versions the event is never instrumented, so this handler is dormant.
+      # The exception is in the payload, as Rails' structured event names it, rather than the entry's
+      # own, so that a handled exception, such as a record not found, logs only the first line of its
+      # backtrace, as Rails does.
       def rescue_from_callback(event)
         logger    = controller_logger(event)
         exception = event.payload[:exception]
@@ -124,11 +128,11 @@ module RailsSemanticLogger
           backtrace = backtrace&.delete_prefix("#{Rails.root}/") if defined?(Rails.root) && Rails.root
 
           {
-            message: "rescue_from handled #{exception.class}",
+            message: "rescue_from handled exception",
             payload: {
-              exception:         exception.class.name,
-              exception_message: exception.message,
-              backtrace:         backtrace
+              exception_class:     exception.class.name,
+              exception_message:   exception.message,
+              exception_backtrace: backtrace
             }
           }
         end
@@ -182,7 +186,7 @@ module RailsSemanticLogger
 
       def send_data(event)
         logger = controller_logger(event)
-        logger&.info(message: "Sent data", payload: {file_name: event.payload[:filename]}, duration: event.duration,
+        logger&.info(message: "Sent data", payload: {filename: event.payload[:filename]}, duration: event.duration,
                      call_site: call_site(event, logger, :info))
       end
 
@@ -190,14 +194,14 @@ module RailsSemanticLogger
         logger = controller_logger(event)
         logger&.debug(call_site: call_site(event, logger, :debug)) do
           unpermitted_keys = event.payload[:keys]
-          payload          = {keys: unpermitted_keys}
+          payload          = {unpermitted_keys: unpermitted_keys}
           # Rails includes the controller/action context alongside the rejected keys. Leave out the
           # request, as Rails' structured event subscriber does: it refers back to itself, so a JSON
           # formatter overflows the stack on it.
           payload[:context] = event.payload[:context].except(:request) if event.payload[:context]
 
           {
-            message: "Unpermitted parameter#{'s' if unpermitted_keys.size > 1}: #{unpermitted_keys.join(', ')}",
+            message: "Unpermitted parameter#{'s' if unpermitted_keys.size > 1}",
             payload: payload
           }
         end
@@ -228,9 +232,14 @@ module RailsSemanticLogger
               # A fragment's key expanded, as in Rails' log, such as "views/pages/home:5f66.../home-orders".
               # A page, cached by actionpack-page_caching, has a path instead, which is logged as it is,
               # since expanding it would prefix ENV["RAILS_CACHE_ID"] or ENV["RAILS_APP_VERSION"].
-              payload     = event.payload
-              key_or_path = payload.key?(:key) ? ::ActiveSupport::Cache.expand_cache_key(payload[:key]) : payload[:path]
-              {message: "#{method.to_s.humanize} \#{key_or_path}", duration: event.duration}
+              payload = event.payload
+              logged  =
+                if payload.key?(:key)
+                  {key: ::ActiveSupport::Cache.expand_cache_key(payload[:key])}
+                else
+                  {path: payload[:path]}
+                end
+              {message: "#{method.to_s.humanize}", payload: logged, duration: event.duration}
             end
           end
         METHOD

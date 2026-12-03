@@ -126,14 +126,16 @@ class ActionControllerTest < Minitest::Test
         messages = with_cache_id(nil) { semantic_logger_events { subscriber.read_fragment(event) } }
 
         assert_equal 1, messages.count, messages
-        assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+        assert_equal "Read fragment", messages[0].message
+        assert_equal({key: "views/articles/index:5f66/list"}, messages[0].payload)
       end
 
       it "logs the key with the cache id that Rails prefixes" do
         event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
         messages = with_cache_id("abc") { semantic_logger_events { subscriber.read_fragment(event) } }
 
-        assert_equal "Read fragment abc/views/articles/index:5f66/list", messages[0].message
+        assert_equal "Read fragment", messages[0].message
+        assert_equal "abc/views/articles/index:5f66/list", messages[0].payload[:key]
       end
 
       # expand_cache_key would prefix ENV["RAILS_APP_VERSION"] to a page's path.
@@ -144,7 +146,8 @@ class ActionControllerTest < Minitest::Test
         messages = semantic_logger_events { subscriber.write_page(cache_event("write_page", path: path)) }
 
         assert_equal 1, messages.count, messages
-        assert_equal "Write page #{path}", messages[0].message
+        assert_equal "Write page", messages[0].message
+        assert_equal({path: path}, messages[0].payload)
       ensure
         ENV["RAILS_APP_VERSION"] = app_version
       end

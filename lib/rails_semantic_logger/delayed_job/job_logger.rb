@@ -93,12 +93,21 @@ module RailsSemanticLogger
       # ended with an error when it has one once the run ends. The run's duration then includes the time
       # that Delayed Job took to reschedule or fail the job, as Delayed Job's own "COMPLETED after" includes
       # the time it took to destroy the job.
+      #
+      # A run that raises, as when the worker cannot save the job that it reschedules, or another
+      # plugin's callback raises, still logs its end, with the job's own error if it has one, else what
+      # the run raised, since Delayed Job's own text about the job's failure is not written.
       def perform
         SemanticLogger.tagged(tags) do
           record_wait
           logger.public_send(info_level, message: "Start #perform", call_site: false)
           start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          result = yield
+          begin
+            result = yield
+          rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
+            log_end(elapsed_ms(start), e)
+            raise
+          end
           log_end(elapsed_ms(start))
           result
         end
@@ -108,8 +117,8 @@ module RailsSemanticLogger
 
       attr_reader :worker, :job
 
-      def log_end(duration)
-        error = job.error
+      def log_end(duration, raised = nil)
+        error = job.error || raised
         record_process(duration, error)
         unless error
           logger.public_send(info_level, message: "Completed #perform", duration: duration, call_site: false)
@@ -147,7 +156,9 @@ module RailsSemanticLogger
       # job, not its `display_name`, which Active Job's wrapper fills with the job's id and arguments.
       #
       # A job whose payload cannot be loaded has the class that its handler names, as Delayed Job's own
-      # `name` reads it, if any.
+      # `name` reads it, if any. A job whose payload fails to load for any other reason, such as a lost
+      # database connection, has none, as Delayed Job's `name` fails the same way: the worker's run then
+      # decides what happens to the job.
       def job_class
         return @job_class if instance_variable_defined?(:@job_class)
 
@@ -161,7 +172,7 @@ module RailsSemanticLogger
             else
               object.class.name
             end
-          rescue ::Delayed::DeserializationError
+          rescue StandardError
             handler_class
           end
       end
@@ -173,16 +184,17 @@ module RailsSemanticLogger
       end
 
       # The serialized Active Job job that the job wraps, if any: Active Job's Delayed Job adapter enqueues
-      # it in a JobWrapper, as its `job_data`.
+      # it in a JobWrapper, as its `job_data`. Not a method that Delayed Job runs, whose
+      # Delayed::PerformableMethod answers for its object, such as a record with a `job_data` attribute.
       def active_job_data
         return @active_job_data if instance_variable_defined?(:@active_job_data)
 
         @active_job_data =
           begin
             object = job.payload_object
-            data   = object.job_data if object.respond_to?(:job_data)
+            data   = object.job_data if !object.is_a?(::Delayed::PerformableMethod) && object.respond_to?(:job_data)
             data if data.is_a?(Hash) && data.key?("job_class")
-          rescue ::Delayed::DeserializationError
+          rescue StandardError
             nil
           end
       end

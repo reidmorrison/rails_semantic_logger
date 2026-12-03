@@ -74,7 +74,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `provider_job_id` the Delayed Job id. The worker's own messages lose their timestamp and worker
   name, which is in the payload as `worker`, and the summary of each batch is `Jobs processed`, with
   `processed` and `failed` in the payload and the batch's `duration`. A worker that is not quiet, as
-  under `rake jobs:work`, adds the server appenders in place of printing to stdout. It is a
+  under `rake jobs:work`, adds the server appenders in place of printing to stdout; one made with
+  `quiet: false` that never starts, such as one whose `work_off` a script calls, no longer prints to
+  stdout, so a script that wants its output on the screen adds the server appenders. It is a
   `Delayed::Plugin`, with a prepend on `Delayed::Worker` for the messages that no callback reaches.
   `config.rails_semantic_logger.replace_delayed_job_logger = false` leaves Delayed Job's logger, its
   text and its metrics as they were, as `replace_sidekiq_logger` does for Sidekiq.

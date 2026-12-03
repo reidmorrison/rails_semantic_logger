@@ -30,6 +30,17 @@ class DelayedMailer
   end
 end
 
+# An object with a `job_data` attribute, as a record could have, whose methods Delayed Job runs.
+class DelayedRecordWithJobData
+  def job_data
+    {"job_class" => "NotThisJob", "job_id" => "not-this-id"}
+  end
+
+  def process
+    SemanticLogger["DelayedRecordWithJobData"].info("Processing")
+  end
+end
+
 class DelayedActiveJob < ActiveJob::Base
   def perform
     logger.info("Working")
@@ -135,6 +146,25 @@ class DelayedJobTest < Minitest::Test
         messages.each { |message| assert_equal "DelayedMailer.deliver_welcome", message.named_tags[:job_class] }
       end
 
+      it "names a method of an object with a job_data attribute by its object, not as an Active Job job" do
+        job      = DelayedRecordWithJobData.new.delay.process
+        messages = work_off
+
+        assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
+        assert_equal "DelayedRecordWithJobData#process", messages[0].named_tags[:job_class]
+        assert_equal job.id, messages[0].named_tags[:job_id]
+        refute messages[0].named_tags.key?(:provider_job_id)
+      end
+
+      it "leaves out the class of a job whose payload fails to load, and leaves the run to the worker" do
+        job        = Delayed::Job.enqueue(DelayedSimpleJob.new)
+        job_logger = RailsSemanticLogger::DelayedJob::JobLogger.new(worker, job)
+
+        job.stub(:payload_object, -> { raise ActiveRecord::ConnectionNotEstablished, "lost" }) do
+          assert_equal({job_id: job.id}, job_logger.send(:tags))
+        end
+      end
+
       it "writes none of the worker's text about the job" do
         Delayed::Job.enqueue(DelayedSimpleJob.new)
         messages = work_off
@@ -165,6 +195,25 @@ class DelayedJobTest < Minitest::Test
         )
         assert_kind_of Float, messages[1].duration
         assert_equal 1, Delayed::Job.find(job.id).attempts
+      end
+
+      it "logs the end of a run that raises, as when the worker cannot reschedule the job" do
+        Delayed::Job.enqueue(DelayedBadJob.new)
+        messages = semantic_logger_events do
+          worker.stub(:reschedule, ->(*) { raise IOError, "lost connection" }) do
+            assert_raises(IOError) { worker.work_off }
+          end
+        end
+        messages = messages.select { |event| names.include?(event.name) }
+
+        assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
+        assert_semantic_logger_event(
+          messages[1],
+          level:              :error,
+          message:            "Completed #perform",
+          exception:          ArgumentError,
+          exception_includes: {message: "This is a bad job"}
+        )
       end
 
       it "logs that Delayed Job gave up on a job that failed as many times as it may" do

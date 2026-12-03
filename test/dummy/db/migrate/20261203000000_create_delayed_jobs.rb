@@ -1,6 +1,6 @@
 # The table of Delayed Job's Active Record backend, which the Delayed Job tests run their jobs from, as
 # its generator creates it.
-class CreateDelayedJobs < ActiveRecord::Migration
+class CreateDelayedJobs < ActiveRecord::Migration[7.2]
   def change
     create_table :delayed_jobs do |t|
       t.integer :priority, default: 0, null: false

@@ -109,10 +109,10 @@ module RailsSemanticLogger
         end
       end
 
-      def log_with_formatter(level: :info, **kw_args)
-        fmt = EventFormatter.new(**kw_args)
+      def log_with_formatter(event:, level: :info)
+        fmt = EventFormatter.new(event: event)
         msg = yield fmt
-        logger.public_send(level, **msg, payload: fmt.payload, call_site: call_site(kw_args[:event], level))
+        logger.public_send(level, **msg, payload: fmt.payload, call_site: call_site(event, level))
       end
 
       # Returns the call site of an entry about the event logged at the level, or nil when it records

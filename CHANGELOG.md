@@ -295,7 +295,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Action Mailer: the time a delivery or a mailer action took is the entry's own `duration`, as every
   other component's is, rather than a payload `duration` and text in the message, and the message id
   is only in the payload's `message_id`: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
-  and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+  `Error delivering mail <abc@mail> (4.2ms)` is now `Error delivering mail`,
+  `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, and
+  `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's

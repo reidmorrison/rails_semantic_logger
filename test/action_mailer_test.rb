@@ -98,6 +98,8 @@ class ActionMailerTest < Minitest::Test
             message:          "Skipped delivery of mail as `perform_deliveries` is false",
             payload_includes: {message_id: "<abc@mail>", perform_deliveries: false}
           )
+          assert_in_delta 5000, events.first.duration, 100
+          refute events.first.payload.key?(:duration), events.first.payload
         end
 
         it "logs an error when delivery raises" do
@@ -116,6 +118,7 @@ class ActionMailerTest < Minitest::Test
             payload_includes: {message_id: "<abc@mail>"}
           )
           assert_in_delta 5000, events.first.duration, 100
+          refute events.first.payload.key?(:duration), events.first.payload
         end
 
         it "includes the encoded mail in the payload" do

@@ -149,6 +149,9 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       assert_includes sql, "OR LogAttributes['request_id'] IN (", panel["title"]
       # Semantic Logger sends each key of the job_classes of perform_all_later as its own attribute.
       assert_includes sql, "OR mapContains(LogAttributes, concat('job_classes.', ${job:sqlstring}))", panel["title"]
+      # Sidekiq tags its entries with the jid, which Active Job names its provider_job_id.
+      assert_includes sql, "OR LogAttributes['jid'] = ${job_id:sqlstring}", panel["title"]
+      assert_includes sql, "OR LogAttributes['provider_job_id'] = ${job_id:sqlstring}", panel["title"]
       # An entry without a trace links to its trace by a placeholder: an empty filter matches every entry.
       if panel["type"] == "logs"
         assert_includes sql, "if(TraceId = '', 'no trace', TraceId) AS trace_id", panel["title"]

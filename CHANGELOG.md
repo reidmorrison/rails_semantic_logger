@@ -13,7 +13,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   for development: an OpenTelemetry Collector, ClickHouse and Grafana (on port 3301) in
   `compose.observability.yml`, with Grafana's ClickHouse data source and the Rails, Database, Jobs,
   Overview, Logs, Metrics and Semantic Logger dashboards provisioned. The Logs dashboard filters by
-  level, logger, text, request, action, job, exception and trace. Each dashboard can show one process
+  level, logger, text, request, action, job, job id, exception and trace. Each dashboard can show one process
   at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
   their log entries. Every dashboard marks each new `service.version` that the application sends as a
   release, once for a rolling deploy. It runs `rails_semantic_logger:install`, then adds the `:otlp`

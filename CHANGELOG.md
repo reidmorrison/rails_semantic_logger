@@ -215,13 +215,30 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `websocket`), the time it took as the entry's `duration` (an action performed, a message
   transmitted or broadcast, a connection that finished), and an exception as the entry's exception,
   in one entry rather than its message and its backtrace in two. The data that a channel transmits,
-  that is broadcast, or that an action receives is logged as a Hash at `:debug`, where Rails logs it,
-  filtered by `config.filter_parameters` and no longer cut short at 300 characters. A command or a
-  message that a client sent is no longer logged in an error entry, as it may hold a secret: only its
-  command and the subscription that it names. The actions, transmissions, subscription confirmations
-  and rejections, and broadcasts are logged from the events that Action Cable instruments, so they
-  are not built at all below `:debug`. Rails 8.2 still logs as text what its new
-  `ActionCable::Server::Socket`, its subscriptions and its streams log, as it moved and changed them.
+  that is broadcast, or that an action receives is logged at `:debug`, where Rails logs it, filtered
+  by `config.filter_parameters` before anything else: as a Hash (`data`, `message`) only while it is
+  a small Hash (plain values, and an `inspect` of at most 300 characters), and otherwise as text
+  (`data_text`, `message_text`), cut short at 300 characters as Rails cut short the whole message,
+  with the length of the whole text (`data_length`, `message_length`): an Array, a number or another
+  value alone, or a large or other Hash as its `inspect`, and a String alone (such as a Turbo
+  Stream's HTML), which cannot be filtered, as it is. So a field always holds one type, whatever the
+  data. A subscription's `identifier` is bounded the same way (`identifier_text`,
+  `identifier_length`); one that is not the JSON of a Hash is logged only as `identifier_text`
+  `[FILTERED]`. An action that raised is logged as `Failed to perform ChatChannel#speak`, with its
+  `exception_class`, rather than as performed; the exception itself is logged once, by `Could not
+  execute command`, or on Rails 8.2 in Rails' own text line about the message. A command or a
+  message that a client sent is no longer logged in an error entry, as it may hold a secret: only
+  its command (`command` while it is a String of at most 300 characters, otherwise `command_text`
+  and `command_length`) and the subscription that it names. The actions, transmissions,
+  subscription confirmations and rejections, and broadcasts are logged from the events that Action
+  Cable instruments, so they are not built at all below `:debug`, and carry the connection's log tags
+  (`config.action_cable.log_tags`, and those that `connect` adds), as Rails' lines did, wherever they
+  happen; a broadcast, made by the server, carries none. Rails 8.2 moved the WebSocket to
+  `ActionCable::Server::Socket` and changed how it handles commands and streams: its request's
+  start, upgrade, end and WebSocket errors are structured, but it still logs as text a message that
+  it could not handle (`dispatch_websocket_message`), a refused origin, a registered connection, what
+  its subscriptions log, and a stream that `stop_stream_from` stops (the streams that a channel
+  stops when it unsubscribes are structured).
 - Action Cable: record `rails.action_cable.perform_action.duration`, a histogram in seconds of each
   action that a channel performed, by `code.function.name` (`ChatChannel#speak`) and `error.type`,
   and count the messages broadcast as `rails.action_cable.broadcasts` (`{broadcast}`), by

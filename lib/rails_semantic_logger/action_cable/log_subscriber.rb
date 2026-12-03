@@ -26,24 +26,30 @@ module RailsSemanticLogger
       ].to_h { |event| ["#{event}.action_cable", :debug] }.freeze
 
       # A channel performed an action that a client asked for. Its arguments are logged, filtered, as
-      # Action Cable logs them, without the name of the action, which is in the payload.
+      # Action Cable logs them, without the name of the action, which is in the payload. An action that
+      # raised is logged as failed, with the class of its exception: the exception itself is logged
+      # once, by the error entry about the command that failed (or by the application's handler), which
+      # on Rails 8.2 is Rails' own text line about the message.
       def perform_action(event)
         return unless logger.debug?
 
-        payload = event.payload
+        payload   = event.payload
+        exception = payload[:exception]
         logger.debug(
-          message:  "Performed #{payload[:channel_class]}##{payload[:action]}",
+          message:  "#{exception ? 'Failed to perform' : 'Performed'} #{payload[:channel_class]}##{payload[:action]}",
           payload:  {
-            channel_class: payload[:channel_class],
-            action:        payload[:action],
-            data:          arguments(payload[:data])
+            channel_class:   payload[:channel_class],
+            action:          payload[:action],
+            **arguments(payload[:data]),
+            exception_class: exception&.first
           }.compact,
           duration: event.duration
         )
       end
 
       # A channel sent a message to its subscriber, `via` a broadcasting that it streams from, or
-      # directly. The message is logged, filtered, as Action Cable logs it at :debug.
+      # directly. The message is logged, filtered and shortened (see LoggedData), as Action Cable logs
+      # it at :debug.
       def transmit(event)
         return unless logger.debug?
 
@@ -53,31 +59,37 @@ module RailsSemanticLogger
           payload:  {
             channel_class: payload[:channel_class],
             via:           payload[:via],
-            data:          LoggedData.data(payload[:data], filter)
+            **LoggedData.payload(:data, payload[:data], filter)
           }.compact,
           duration: event.duration
         )
       end
 
-      # A channel confirmed a subscription. Rails 7.2 does not name its identifier.
+      # A channel confirmed a subscription, named by its identifier, filtered and bounded (see
+      # LoggedData).
       def transmit_subscription_confirmation(event)
         log_subscription(event, "confirmation")
       end
 
-      # A channel rejected a subscription. Rails 7.2 does not name its identifier.
+      # A channel rejected a subscription, named by its identifier, filtered and bounded (see
+      # LoggedData).
       def transmit_subscription_rejection(event)
         log_subscription(event, "rejection")
       end
 
-      # A message was broadcast to every subscriber of a broadcasting. The message is logged, filtered,
-      # as Action Cable logs it at :debug.
+      # A message was broadcast to every subscriber of a broadcasting. The message is logged, filtered
+      # and shortened (see LoggedData), as Action Cable logs it at :debug. A broadcast is made by the
+      # server, outside any connection, so it carries no connection's log tags.
       def broadcast(event)
         return unless logger.debug?
 
         payload = event.payload
         logger.debug(
           message:  "Broadcast",
-          payload:  {broadcasting: payload[:broadcasting], message: LoggedData.data(payload[:message], filter)}.compact,
+          payload:  {
+            broadcasting: payload[:broadcasting],
+            **LoggedData.payload(:message, payload[:message], filter)
+          }.compact,
           duration: event.duration
         )
       end
@@ -92,26 +104,32 @@ module RailsSemanticLogger
           message:  "#{payload[:channel_class]} transmitted the subscription #{kind}",
           payload:  {
             channel_class: payload[:channel_class],
-            identifier:    LoggedData.identifier(payload[:identifier], filter)
+            **LoggedData.identifier_payload(payload[:identifier], filter)
           }.compact,
           duration: event.duration
         )
       end
 
-      # The arguments of an action, filtered, without the name of the action, as Rails logs them.
+      # The payload fields of the arguments of an action (see LoggedData), without the name of the
+      # action, as Rails logs them; none when it has no other.
       def arguments(data)
-        return data unless data.is_a?(Hash)
+        return LoggedData.payload(:data, data, filter) unless data.is_a?(Hash)
 
         arguments = data.except("action")
-        LoggedData.data(arguments, filter) unless arguments.empty?
+        arguments.empty? ? {} : LoggedData.payload(:data, arguments, filter)
       end
 
+      # The filter of Action Cable's configuration, which LoggedData builds once for each set of filter
+      # parameters.
       def filter
         LoggedData.filter(::ActionCable::Server::Base.config)
       end
 
       # The logger of Action Cable, the one instance through which it logs, read on each event rather
-      # than kept, as the engine gives it to Action Cable only once Action Cable loads.
+      # than kept, as the engine gives it to Action Cable only once Action Cable loads. Its level
+      # silences these entries. Each connection's logger is a proxy of this one that adds the
+      # connection's log tags: the Channel patch (extensions/action_cable/logging.rb) applies those tags
+      # while a channel's event is instrumented, so that its entry here carries them too.
       def logger
         ::ActionCable::Server::Base.logger
       end

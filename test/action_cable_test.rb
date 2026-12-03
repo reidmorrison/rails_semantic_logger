@@ -104,7 +104,42 @@ class ActionCableTest < Minitest::Test
           message: "Finished",
           payload: {method: "GET", path: "/cable", websocket: false, ip: "10.0.0.1"}
         )
-        assert_kind_of Float, events[2].duration if owns_socket?
+        assert_kind_of Float, events[2].duration
+      end
+
+      it "times the connection without asking for its statistics, which an application may override" do
+        klass   = Class.new(ApplicationCable::Connection) { def statistics = raise("statistics asked") }
+        handler =
+          if owns_socket?
+            klass.new(ActionCable.server, rack_env)
+          else
+            # Minitest calls a callable stub, so the stub answers the callable that Rails calls.
+            ActionCable.server.config.stub(:connection_class, proc { -> { klass } }) do
+              ActionCable::Server::Socket.new(ActionCable.server, rack_env)
+            end
+          end
+        events  = cable_events { handler.process }
+
+        assert_equal "Finished", events.last.message
+        assert_kind_of Float, events.last.duration
+      end
+
+      it "asks the connection when it started" do
+        assert_kind_of Time, request_handler.send(:request_started_at)
+      end
+
+      it "logs the end without a duration for a connection that is not an ActionCable::Connection::Base" do
+        skip "Up to Rails 8.1 the connection handles the request itself" if owns_socket?
+
+        delegate = Class.new { def initialize(_server, _socket) = nil }
+        # Minitest calls a callable stub, so the stub answers the callable that Rails calls.
+        socket   = ActionCable.server.config.stub(:connection_class, proc { -> { delegate } }) do
+          ActionCable::Server::Socket.new(ActionCable.server, rack_env)
+        end
+        events = cable_events { socket.process }
+
+        assert_equal "Finished", events.last.message
+        assert_nil events.last.duration
       end
 
       it "logs the upgrade to a WebSocket with the headers it depends on" do
@@ -268,6 +303,50 @@ class ActionCableTest < Minitest::Test
         refute_secret(events)
       end
 
+      it "logs a large identifier as text, cut short at 300 characters, with its length" do
+        large  = identifier(padding: "x" * 1_000, password: "secret")
+        events = execute(connection, command: "dance", identifier: large)
+
+        payload = events.first.payload
+
+        assert_nil payload[:identifier]
+        assert_equal 300, payload[:identifier_text].length
+        assert_includes payload[:identifier_text], "ChatChannel"
+        assert_operator payload[:identifier_length], :>, 1_000
+        refute_secret(events)
+      end
+
+      it "logs an identifier that is not the JSON of a Hash as filtered text, without its length" do
+        events = execute(connection, command: "dance", identifier: "secret")
+
+        assert_equal({command: "dance", identifier_text: "[FILTERED]"}, events.first.payload)
+      end
+
+      it "logs a large command as text, cut short at 300 characters, with its length" do
+        command = "x" * 1_000_000
+        events  = execute(connection, command: command, identifier: identifier)
+
+        payload = events.first.payload
+
+        assert_equal "Received unrecognized command", events.first.message
+        assert_nil payload[:command]
+        assert_equal command.truncate(300), payload[:command_text]
+        assert_equal 1_000_000, payload[:command_length]
+      end
+
+      it "logs a command that is not a String as the text of its inspect, filtered" do
+        command = {"name" => "dance", "password" => "secret"}
+        events  = execute(connection, command: command, identifier: identifier)
+
+        payload = events.first.payload
+        text    = {"name" => "dance", "password" => "[FILTERED]"}.inspect
+
+        assert_nil payload[:command]
+        assert_equal text, payload[:command_text]
+        assert_equal text.length, payload[:command_length]
+        refute_secret(events)
+      end
+
       it "logs a channel that is not found" do
         events = execute(connection, command: "subscribe", identifier: {channel: "NoSuchChannel"}.to_json)
 
@@ -278,6 +357,15 @@ class ActionCableTest < Minitest::Test
           message: "Subscription class not found",
           payload: {channel_class: "NoSuchChannel"}
         )
+      end
+
+      it "does not call a constant that is not a module, that a client names as its channel" do
+        conn   = connection
+        events = execute(conn, command: "subscribe", identifier: {channel: "RUBY_VERSION"}.to_json)
+
+        assert_equal ["Could not execute command"], events.map(&:message)
+        assert_kind_of TypeError, events.first.exception
+        assert_empty conn.subscriptions.identifiers
       end
 
       it "does not subscribe to a class that is not a channel" do
@@ -296,16 +384,31 @@ class ActionCableTest < Minitest::Test
         assert_equal 1, events.size, events.map(&:message)
         assert_semantic_logger_event(
           events.first,
-          level:            :debug,
-          message:          "ChatChannel transmitted the subscription confirmation",
-          payload_includes: {channel_class: "ChatChannel"}
+          level:   :debug,
+          message: "ChatChannel transmitted the subscription confirmation",
+          payload: {
+            channel_class: "ChatChannel",
+            identifier:    {"channel" => "ChatChannel", "room" => "1", "password" => "[FILTERED]"}
+          }
         )
-        if ActionCable.gem_version >= Gem::Version.new("8.0")
-          assert_equal({"channel" => "ChatChannel", "room" => "1", "password" => "[FILTERED]"},
-                       events.first.payload[:identifier])
-        end
-
         assert_kind_of Float, events.first.duration
+      end
+
+      it "tags the confirmation with the connection's log tags, outside a worker" do
+        conn = ActionCable.server.config.stub(:log_tags, ["Cable"]) { connection }
+        conn.logger.add_tags("user-42")
+        events = execute(conn, command: "subscribe", identifier: identifier)
+
+        assert_equal "ChatChannel transmitted the subscription confirmation", events.first.message
+        assert_equal %w[Cable user-42], events.first.tags
+      end
+
+      it "does not repeat the connection's log tags that the thread already has" do
+        conn = connection
+        conn.logger.add_tags("user-42")
+        events = SemanticLogger.tagged("user-42") { execute(conn, command: "subscribe", identifier: identifier) }
+
+        assert_equal %w[user-42], events.first.tags
       end
 
       it "logs the rejection of a subscription" do
@@ -353,11 +456,29 @@ class ActionCableTest < Minitest::Test
           refute_secret(events)
         end
 
-        it "logs an action that raised as one error, with its exception" do
+        it "tags the action and what it transmitted with the connection's log tags" do
+          conn.logger.add_tags("user-42")
+          events = execute(conn, action_message(:speak, text: "hello"))
+
+          assert_equal [%w[user-42], %w[user-42]], events.map(&:tags)
+        end
+
+        it "logs an action that raised as failed, and its exception once, as one error" do
           events = execute(conn, action_message(:shout, password: "secret"))
 
           assert_equal 2, events.size, events.map(&:message)
-          assert_semantic_logger_event(events[0], level: :debug, message: "Performed ChatChannel#shout")
+          assert_semantic_logger_event(
+            events[0],
+            level:   :debug,
+            message: "Failed to perform ChatChannel#shout",
+            payload: {
+              channel_class:   "ChatChannel",
+              action:          :shout,
+              data:            {"password" => "[FILTERED]"},
+              exception_class: "ArgumentError"
+            }
+          )
+          assert_nil events[0].exception
           assert_semantic_logger_event(
             events[1],
             level:              :error,
@@ -448,21 +569,145 @@ class ActionCableTest < Minitest::Test
     end
 
     describe "a broadcast" do
-      it "logs the broadcasting and the message, filtered, without truncating it" do
-        text   = "x" * 400
-        events = cable_events do
-          inline_server { ActionCable.server.broadcast("chat_1", {text: text, password: "secret"}) }
-        end
+      def broadcast(message)
+        cable_events { inline_server { ActionCable.server.broadcast("chat_1", message) } }
+      end
 
-        assert_equal [["chat_1", {text: text, password: "secret"}.to_json]], pubsub.broadcasts
+      it "logs the broadcasting and a small message as a Hash, filtered" do
+        events = broadcast({text: "hello", password: "secret"})
+
+        assert_equal [["chat_1", {text: "hello", password: "secret"}.to_json]], pubsub.broadcasts
         assert_equal 1, events.size
         assert_semantic_logger_event(
           events.first,
           level:   :debug,
           message: "Broadcast",
-          payload: {broadcasting: "chat_1", message: {text: text, password: "[FILTERED]"}}
+          payload: {broadcasting: "chat_1", message: {text: "hello", password: "[FILTERED]"}}
         )
+        assert_nil events.first.payload[:message_text]
+        assert_nil events.first.payload[:message_length]
         assert_kind_of Float, events.first.duration
+        refute_secret(events)
+      end
+
+      it "logs a String as text, cut short at 300 characters, with its length" do
+        events = broadcast("<turbo-stream>#{'x' * 400}</turbo-stream>")
+
+        message = events.first.payload[:message_text]
+
+        assert_nil events.first.payload[:message]
+        assert_equal 300, message.length
+        assert message.start_with?("<turbo-stream>xxx")
+        assert_equal 429, events.first.payload[:message_length]
+      end
+
+      it "logs a short String as text too, with its length" do
+        events = broadcast("hello")
+
+        assert_nil events.first.payload[:message]
+        assert_equal "hello", events.first.payload[:message_text]
+        assert_equal 5, events.first.payload[:message_length]
+      end
+
+      it "logs a small Array as the text of its inspect, with each of its values filtered" do
+        events = broadcast([{password: "secret", text: "hi"}, "yes"])
+
+        text = [{password: "[FILTERED]", text: "hi"}, "yes"].inspect
+
+        assert_nil events.first.payload[:message]
+        assert_equal text, events.first.payload[:message_text]
+        assert_equal text.length, events.first.payload[:message_length]
+        refute_secret(events)
+      end
+
+      it "logs a value alone as the text of its inspect, so that message only ever holds a Hash" do
+        [5, :ok, true].each do |value|
+          events = broadcast(value)
+
+          assert_nil events.first.payload[:message]
+          assert_equal value.inspect, events.first.payload[:message_text]
+          assert_equal value.inspect.length, events.first.payload[:message_length]
+        end
+      end
+
+      it "logs a large Array as the first 300 characters of its inspect, with its whole length" do
+        message = {items: Array.new(10_000) { |i| {id: i} }}
+        events  = broadcast(message)
+
+        logged = events.first.payload[:message_text]
+
+        assert_nil events.first.payload[:message]
+        assert_equal 300, logged.length
+        assert_equal message.inspect.truncate(300), logged
+        assert_equal message.inspect.length, events.first.payload[:message_length]
+      end
+
+      it "logs a message holding a String longer than 300 characters as text, cut short" do
+        message = {text: "x" * 400}
+        events  = broadcast(message)
+
+        assert_nil events.first.payload[:message]
+        assert_equal message.inspect.truncate(300), events.first.payload[:message_text]
+        assert_equal message.inspect.length, events.first.payload[:message_length]
+      end
+
+      it "logs a message holding an object other than plain data as the text of its inspect, filtered" do
+        model   = Struct.new(:id, :name).new(1, "Jack")
+        events  = broadcast({user: model, password: "secret"})
+
+        logged = events.first.payload[:message_text]
+
+        assert_nil events.first.payload[:message]
+        assert_kind_of String, logged
+        assert_includes logged, "Jack"
+        assert_includes logged, "[FILTERED]"
+        assert_equal logged.length, events.first.payload[:message_length]
+        refute_secret(events)
+      end
+
+      it "filters a secret inside a large message before it is cut short" do
+        message = [{password: "secret"}, {items: Array.new(1_000) { |i| {password: "secret", id: i} }}]
+        events  = broadcast(message)
+
+        logged = events.first.payload[:message_text]
+
+        assert_nil events.first.payload[:message]
+        assert_kind_of String, logged
+        assert_includes logged, "[FILTERED]"
+        assert_operator events.first.payload[:message_length], :>, 300
+        refute_secret(events)
+      end
+    end
+
+    describe "the filter of a configuration" do
+      let(:config) { Struct.new(:filter_parameters).new([:password]) }
+
+      before { RailsSemanticLogger::ActionCable::LoggedData.reset_filter }
+      after { RailsSemanticLogger::ActionCable::LoggedData.reset_filter }
+
+      it "is built once for each set of filter parameters" do
+        filter = RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+
+        assert_same filter, RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+      end
+
+      it "is built again when the filter parameters change" do
+        filter = RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+        config.filter_parameters << :token
+        changed = RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+
+        refute_same filter, changed
+        assert_equal({"token" => "[FILTERED]"}, changed.filter("token" => "abc"))
+      end
+
+      it "is built again when a String filter parameter is changed in place" do
+        config.filter_parameters = [+"password"]
+        filter = RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+        config.filter_parameters.first.replace("token")
+        changed = RailsSemanticLogger::ActionCable::LoggedData.filter(config)
+
+        refute_same filter, changed
+        assert_equal({"token" => "[FILTERED]"}, changed.filter("token" => "abc"))
       end
     end
   end
@@ -487,5 +732,22 @@ class ChatChannelTest < ActionCable::Channel::TestCase
       messages
     )
     assert_equal [{"text" => "hello", "password" => nil}], transmissions
+  end
+
+  # From Rails 8.2 the connection under test logs through a tagged logger proxy, as a real one does.
+  def test_tags_the_entries_of_a_channel_under_test_with_the_connection_s_log_tags
+    stub_connection
+    skip "Rails' connection under test has no log tags before Rails 8.2" unless connection.logger.respond_to?(:add_tags)
+
+    connection.logger.add_tags("user-42")
+    events = semantic_logger_events do
+      subscribe room: "1"
+      perform :speak, text: "hello"
+    end
+
+    cable_events = events.select { |event| event.name == "ActionCable" }
+
+    assert_equal 3, cable_events.size
+    assert_equal [%w[user-42]] * 3, cable_events.map(&:tags)
   end
 end

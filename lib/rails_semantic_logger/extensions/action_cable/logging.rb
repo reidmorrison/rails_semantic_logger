@@ -49,7 +49,8 @@ module RailsSemanticLogger
           }
         end
 
-        # How long the connection was open, up to Rails 8.1, where the connection is the request.
+        # With how long the connection was open, from when the connection was created (see Connection
+        # and Socket below), when it is known.
         def finished_request_message
           entry = {
             message: "Finished",
@@ -60,7 +61,8 @@ module RailsSemanticLogger
               ip:        request.ip
             }
           }
-          entry[:duration] = (Time.now - @started_at) * 1000 if @started_at
+          started_at       = request_started_at
+          entry[:duration] = (Time.now - started_at) * 1000 if started_at
           entry
         end
 
@@ -80,6 +82,28 @@ module RailsSemanticLogger
             http_connection: env["HTTP_CONNECTION"],
             http_upgrade:    env["HTTP_UPGRADE"]
           }.compact
+        end
+      end
+
+      # ActionCable::Connection::Base, on every Rails version. Answers when the connection was created,
+      # which it keeps for its #statistics. That public method is a hook that applications override (to
+      # report their own health checks), so the connection answers its start time apart from it.
+      module StartedAt
+        # Returns [Time] when the connection was created, or nil when it does not know.
+        def rails_semantic_logger_started_at
+          @started_at
+        end
+      end
+
+      # ActionCable::Server::Socket from Rails 8.2, which creates its connection as it is created.
+      module Socket
+        private
+
+        # When its connection was created, as the connection answers it, or nil when the connection
+        # does not know: Rails calls the connection a delegate, which need not be an
+        # ActionCable::Connection::Base.
+        def request_started_at
+          connection.rails_semantic_logger_started_at if connection.respond_to?(:rails_semantic_logger_started_at)
         end
       end
 
@@ -134,6 +158,11 @@ module RailsSemanticLogger
           logger.info(message: "Registered connection", payload: {connection_identifier: connection_identifier})
         end
 
+        # When the connection was created (see StartedAt).
+        def request_started_at
+          rails_semantic_logger_started_at
+        end
+
         def ignored_message(websocket_message)
           LoggedData.command(decode(websocket_message), LoggedData.filter(config))
         rescue StandardError
@@ -185,7 +214,9 @@ module RailsSemanticLogger
         def add(data)
           channel_name = ActiveSupport::JSON.decode(data["identifier"]).with_indifferent_access[:channel]
           channel      = channel_name.safe_constantize
-          return super if channel && channel < ::ActionCable::Channel::Base
+          # As Action Cable checks it: Module#> raises a TypeError for a constant that is not a module,
+          # without calling it, rather than calling `<` on whatever object a client names.
+          return super if channel && ::ActionCable::Channel::Base > channel # rubocop:disable Style/YodaCondition
 
           logger.error(message: "Subscription class not found", payload: {channel_class: channel_name})
         end
@@ -194,7 +225,7 @@ module RailsSemanticLogger
         def remove(data)
           logger.info(
             message: "Unsubscribing from channel",
-            payload: {identifier: LoggedData.identifier(data["identifier"], LoggedData.filter(connection.config))}
+            payload: LoggedData.identifier_payload(data["identifier"], LoggedData.filter(connection.config))
           )
           remove_subscription find(data)
         end
@@ -208,12 +239,18 @@ module RailsSemanticLogger
 
       # ActionCable::Channel::Base. The events that it instruments are logged by the log subscriber, so
       # the lines that Action Cable logs about them are removed.
+      #
+      # Action Cable logged those lines through the channel's logger, the connection's proxy, which adds
+      # the connection's log tags (`config.action_cable.log_tags`, and those that its `connect` added).
+      # The log subscriber logs through the logger that the proxy wraps, so each event is instrumented
+      # within the connection's tags (#with_connection_tags), wherever it happens: in a worker, or in
+      # the event loop that confirms a subscription once its streams are subscribed.
       module Channel
         # Wraps Action Cable's, which performs an action that the channel can process, and logs one that
         # it cannot, with its arguments filtered, as Action Cable logs them.
         def perform_action(data)
           action = extract_action(data)
-          return super if processable_action?(action)
+          return with_connection_tags { super } if processable_action?(action)
 
           arguments = data.except("action")
           logger.error(
@@ -221,7 +258,7 @@ module RailsSemanticLogger
             payload: {
               channel_class: self.class.name,
               action:        action,
-              data:          (parameter_filter.filter(arguments) unless arguments.empty?)
+              **(arguments.empty? ? {} : LoggedData.payload(:data, arguments, parameter_filter))
             }.compact
           )
         end
@@ -250,8 +287,10 @@ module RailsSemanticLogger
         # Copied, without the line that it logs: the transmit event is logged instead.
         def transmit(data, via: nil)
           payload = {channel_class: self.class.name, data: data, via: via}
-          ActiveSupport::Notifications.instrument("transmit.action_cable", payload) do
-            connection.transmit identifier: @identifier, message: data
+          with_connection_tags do
+            ActiveSupport::Notifications.instrument("transmit.action_cable", payload) do
+              connection.transmit identifier: @identifier, message: data
+            end
           end
         end
 
@@ -259,21 +298,37 @@ module RailsSemanticLogger
         def transmit_subscription_confirmation
           return if subscription_confirmation_sent?
 
-          ActiveSupport::Notifications.instrument(
-            "transmit_subscription_confirmation.action_cable", channel_class: self.class.name, identifier: @identifier
-          ) do
-            connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:confirmation]
-            @subscription_confirmation_sent = true
+          with_connection_tags do
+            ActiveSupport::Notifications.instrument(
+              "transmit_subscription_confirmation.action_cable", channel_class: self.class.name, identifier: @identifier
+            ) do
+              connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:confirmation]
+              @subscription_confirmation_sent = true
+            end
           end
         end
 
         # Copied, without the line that it logs: the event is logged instead.
         def transmit_subscription_rejection
-          ActiveSupport::Notifications.instrument(
-            "transmit_subscription_rejection.action_cable", channel_class: self.class.name, identifier: @identifier
-          ) do
-            connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:rejection]
+          with_connection_tags do
+            ActiveSupport::Notifications.instrument(
+              "transmit_subscription_rejection.action_cable", channel_class: self.class.name, identifier: @identifier
+            ) do
+              connection.transmit identifier: @identifier, type: ::ActionCable::INTERNAL[:message_types][:rejection]
+            end
           end
+        end
+
+        # Applies the connection's log tags to everything logged while the block runs, through the
+        # proxy that owns them, as Semantic Logger's tags belong to the thread rather than to a logger.
+        # The proxy leaves out the tags that the thread already has, such as in a worker, which applies
+        # them while it works. The proxy is given the logger that the log subscriber logs through. The
+        # connection of Rails' ActionCable::Channel::TestCase, up to Rails 8.1, logs to a logger of its
+        # own, which is not a proxy and has no tags to apply.
+        def with_connection_tags(&)
+          return yield unless logger.respond_to?(:tag)
+
+          logger.tag(::ActionCable::Server::Base.logger, &)
         end
 
         def log_stopped_streaming(broadcasting)
@@ -358,12 +413,12 @@ ActiveSupport.on_load(:action_cable, run_once: true) do
   logging = RailsSemanticLogger::ActionCable::Logging
   ActionCable::Server::Broadcasting::Broadcaster.prepend(logging::Broadcaster)
   ActionCable::Server::Worker.prepend(logging::Worker)
-  ActionCable::Server::Socket.prepend(logging::Request) unless logging.connection_owns_socket?
+  ActionCable::Server::Socket.prepend(logging::Request, logging::Socket) unless logging.connection_owns_socket?
 end
 
 ActiveSupport.on_load(:action_cable_connection, run_once: true) do
   logging = RailsSemanticLogger::ActionCable::Logging
-  prepend(logging::InternalChannel)
+  prepend(logging::StartedAt, logging::InternalChannel)
 
   if logging.connection_owns_socket?
     prepend(logging::Request, logging::Connection)

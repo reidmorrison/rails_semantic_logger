@@ -72,6 +72,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   declare the redirect is the entry's call site, at any level, rather than a `↳` line. Its subscriber
   is silenced while `ActionController::Base.logger` does not log `:info`. The redirect's request is
   already recorded in `http.server.request.duration`, with its route and status, so it adds no metric.
+  A redirect whose block raised is not logged, as it redirected nowhere. In an application that loads
+  only `ActionController::API`, the first route redirect loads `ActionController::Base`, as on Rails
+  8.2.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,

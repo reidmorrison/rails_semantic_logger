@@ -125,6 +125,16 @@ class ActionDispatchTest < ActionDispatch::IntegrationTest
         assert_nil messages[0].call_site
       end
 
+      it "logs nothing when the redirect raised, as it redirected nowhere" do
+        error    = RuntimeError.new("boom")
+        messages = semantic_logger_events do
+          subscriber.redirect(redirect_event(request: nil, exception: [error.class.name, error.message],
+                                             exception_object: error))
+        end
+
+        assert_empty messages
+      end
+
       it "logs nothing while Action Controller's logger does not log :info" do
         messages = semantic_logger_events do
           ActionController::Base.logger.stub(:info?, false) do
@@ -138,19 +148,10 @@ class ActionDispatchTest < ActionDispatch::IntegrationTest
 
     describe "#silenced?" do
       it "is silenced for redirects while Action Controller's logger does not log :info" do
-        logger   = ActionController::Base.logger
-        previous = logger.instance_variable_get(:@level)
-        begin
-          logger.level = :warn
+        logger = ActionController::Base.logger
 
-          assert subscriber.silenced?("redirect.action_dispatch")
-
-          logger.level = :info
-
-          refute subscriber.silenced?("redirect.action_dispatch")
-        ensure
-          logger.level = previous
-        end
+        assert(logger.with_level(:warn) { subscriber.silenced?("redirect.action_dispatch") })
+        refute(logger.with_level(:info) { subscriber.silenced?("redirect.action_dispatch") })
       end
     end
   end

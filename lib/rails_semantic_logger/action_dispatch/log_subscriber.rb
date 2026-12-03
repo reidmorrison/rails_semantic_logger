@@ -28,10 +28,15 @@ module RailsSemanticLogger
       # Where the routes declare the redirect is the entry's call site, as the source of a `redirect_to`
       # is, recorded at any level, since Rails captures it only while verbose_redirect_logs is on, as
       # the routes are drawn.
+      #
+      # A redirect whose block raised redirected nowhere: Rails sets its status and location only once
+      # the block has returned, and the exception is logged as the request fails, so it logs nothing.
       def redirect(event)
         return unless logger.info?
 
         payload = event.payload
+        return if payload[:exception]
+
         status  = payload[:status]
         fields  = {
           location:    payload[:location],

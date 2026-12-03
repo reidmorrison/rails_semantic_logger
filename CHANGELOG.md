@@ -17,12 +17,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   process at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
   their log entries. Every dashboard marks each new `service.version` that the application sends as a
   release, once for a rolling deploy. The Jobs dashboard also shows, for jobs that run on Solid Queue,
-  the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations. It
+  the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations. The
+  Rails dashboard also shows Active Storage's operations: their rate and p95 by operation and kind of
+  service, those that raised by `error.type`, and a table of each operation's calls, errors, p50, p95
+  and mean, with links to the log entries of the `ActiveStorage` logger and of each error. It
   runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp`
   appender, with Semantic Logger's internal metrics, to the development appenders only, and a
   `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
-  Docker Compose with sample traffic, on port 3300, and is the demo of Semantic Logger's
+  Docker Compose with sample traffic, on port 3300, Active Storage on its Disk service included, and
+  is the demo of Semantic Logger's
   [Observability](https://logger.reidmorrison.com/observability.html) guide. CI runs it end to end:
   it checks that log entries and metrics of known values arrive in ClickHouse as they were sent,
   percentiles included, that every dashboard panel returns data, for every process and for one that

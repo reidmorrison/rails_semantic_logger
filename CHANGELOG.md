@@ -299,6 +299,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, and
   `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`.
+- Sidekiq: log the exceptions that Sidekiq reports outside a job, at `:error`, such as those of its
+  scheduled job poller and its processor, which it reports with no context, and of its lifecycle
+  events, and that of a job while `JobLogger.perform_messages` or `skip_default_job_logging` turns off
+  the job logger's entries. The error handler that replaces Sidekiq's logged none of them: it left out
+  an exception with no context, and logged the others at `:info` without their exception, as if the
+  job logger had already logged it.
 - Sidekiq: the `Completed #perform` entry of a job that raised has the exception that the job raised,
   rather than `Sidekiq::JobRetry::Handled`, which Sidekiq raises in its place when it will retry the
   job, so that its `exception.type` names the job's error. An iterable job that Sidekiq interrupted and

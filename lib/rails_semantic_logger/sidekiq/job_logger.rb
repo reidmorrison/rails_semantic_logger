@@ -55,11 +55,23 @@ module RailsSemanticLogger
         level = job_hash["log_level"]
         if level
           SemanticLogger.silence(level) do
-            SemanticLogger.tagged(job_hash_context(job_hash), &block)
+            SemanticLogger.tagged(tags(job_hash), &block)
           end
         else
-          SemanticLogger.tagged(job_hash_context(job_hash), &block)
+          SemanticLogger.tagged(tags(job_hash), &block)
         end
+      end
+
+      # Returns [Hash] the named tags of every entry logged about the job: its `jid`, its `class` (the
+      # class that Active Job wraps, if any), the job attributes that `logged_job_attributes` lists, and
+      # its `queue`.
+      def tags(job_hash)
+        h = {jid: job_hash["jid"], class: job_hash["wrapped"] || job_hash["class"]}
+        logged_job_attributes.each do |attr|
+          h[attr.to_sym] = job_hash[attr] if job_hash.key?(attr)
+        end
+        h[:queue] = job_hash["queue"] if job_hash["queue"]
+        h
       end
 
       private
@@ -94,19 +106,32 @@ module RailsSemanticLogger
         result
       end
 
-      # Runs the job, logging it unless perform messages are turned off.
-      def perform(logger, &block)
-        if perform_messages_enabled?
-          logger.measure_info(
-            "Completed #perform",
-            on_exception_level: :error,
-            log_exception:      :full,
-            call_site:          false,
-            &block
-          )
-        elsif block
-          yield
+      # Runs the job, logging it unless perform messages are turned off: "Completed #perform" at :info,
+      # with how long it ran as the entry's duration, or at :error with the exception that the job
+      # raised, not Sidekiq::JobRetry::Handled, which Sidekiq raises in its place when it will retry the
+      # job. An iterable job that Sidekiq interrupted and re-queued did not fail: it is logged as
+      # "Interrupted #perform" at :info, as Sidekiq does not log it as failed either.
+      def perform(logger)
+        return (yield if block_given?) unless perform_messages_enabled?
+
+        start  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        result = yield if block_given?
+        logger.info(message: "Completed #perform", duration: elapsed_ms(start), call_site: false)
+        result
+      rescue Exception => e # rubocop:disable Lint/RescueException -- raised again, as Sidekiq does
+        raise unless start
+
+        if interruption?(e)
+          logger.info(message: "Interrupted #perform", duration: elapsed_ms(start), call_site: false)
+        else
+          logger.error(message: "Completed #perform", exception: job_error(e), duration: elapsed_ms(start),
+                       call_site: false)
         end
+        raise
+      end
+
+      def elapsed_ms(start)
+        (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
       end
 
       # The job's class is in Sidekiq's own namespace, as OpenTelemetry's messaging conventions require
@@ -156,15 +181,6 @@ module RailsSemanticLogger
         return false if @config && @config[:skip_default_job_logging]
 
         self.class.perform_messages != false
-      end
-
-      def job_hash_context(job_hash)
-        h = {jid: job_hash["jid"], class: job_hash["wrapped"] || job_hash["class"]}
-        logged_job_attributes.each do |attr|
-          h[attr.to_sym] = job_hash[attr] if job_hash.key?(attr)
-        end
-        h[:queue] = job_hash["queue"] if job_hash["queue"]
-        h
       end
 
       def logged_job_attributes

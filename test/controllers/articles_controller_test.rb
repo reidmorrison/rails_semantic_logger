@@ -266,7 +266,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         assert halted, messages
         assert_equal :info, halted.level
         assert_equal "Filter chain halted as a callback rendered or redirected", halted.message
-        assert_equal ":halt_chain", halted.payload[:filter]
+        assert_equal "halt_chain", halted.payload[:filter]
       end
     end
 
@@ -400,7 +400,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           assert_semantic_logger_event(
             unsafe_redirect,
             level:   :warn,
-            message: 'Path relative URL redirect detected: "landing"',
+            message: "Path relative URL redirect detected",
             payload: {url: "landing"}
           )
           refute_empty unsafe_redirect.backtrace.to_a, "expected the redirect's stack trace as the backtrace"
@@ -441,7 +441,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
           assert unpermitted, messages
           assert_equal :debug, unpermitted.level
-          assert_equal "Unpermitted parameter", unpermitted.message
+          assert_equal "Unpermitted parameters", unpermitted.message
           assert_equal ["bogus"], unpermitted.payload[:unpermitted_keys]
           assert_equal "ArticlesController", unpermitted.payload[:context][:controller]
           assert_equal "filtered", unpermitted.payload[:context][:action]

@@ -310,6 +310,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   or redirected`, the `unpermitted_keys` of `Unpermitted parameters`, and the `exception_class`,
   `exception_message` and `exception_backtrace` (were `exception` and `backtrace`) of
   `rescue_from handled exception`. `Sent data` logs the file's name as `filename` (was `file_name`).
+  `Path relative URL redirect detected` logs the URL only in its payload's `url`, and on Rails 8.2 the
+  CSRF warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
+  message, which can name the request's origin, in the payload's `message`.
 - Action Controller: the `Completed` payload no longer includes the action's `exception_object`,
   which a text log printed as the exception's `inspect`. As in Rails' log, the exception is logged on
   its own entry when `ActionDispatch::DebugExceptions` renders it: not when it raises it again

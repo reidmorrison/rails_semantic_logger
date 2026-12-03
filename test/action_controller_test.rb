@@ -467,7 +467,7 @@ class ActionControllerTest < Minitest::Test
         assert_semantic_logger_event(
           messages[0],
           level:   :warn,
-          message: 'Path relative URL redirect detected: "foo"',
+          message: "Path relative URL redirect detected",
           payload: {url: "foo"},
           metric:  :nil
         )
@@ -573,7 +573,7 @@ class ActionControllerTest < Minitest::Test
       end
 
       describe "#csrf_request_blocked" do
-        it "logs Rails' message at :warn" do
+        it "logs a fixed message at :warn, with Rails' message in the payload" do
           event = csrf_event(:csrf_request_blocked, message: "Can't verify CSRF token authenticity.")
 
           messages = semantic_logger_events do
@@ -585,15 +585,16 @@ class ActionControllerTest < Minitest::Test
             messages[0],
             level:   :warn,
             name:    "ArticlesController",
-            message: "Can't verify CSRF token authenticity.",
-            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
+            message: "CSRF request blocked",
+            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site",
+                      message: "Can't verify CSRF token authenticity."},
             metric:  :nil
           )
         end
       end
 
       describe "#csrf_javascript_blocked" do
-        it "logs Rails' message at :warn" do
+        it "logs a fixed message at :warn, with Rails' message in the payload" do
           event = csrf_event(:csrf_javascript_blocked, message: "Security warning: an embedded <script> tag")
 
           messages = semantic_logger_events do
@@ -605,8 +606,9 @@ class ActionControllerTest < Minitest::Test
             messages[0],
             level:   :warn,
             name:    "ArticlesController",
-            message: "Security warning: an embedded <script> tag",
-            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
+            message: "Cross-origin JavaScript request blocked",
+            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site",
+                      message: "Security warning: an embedded <script> tag"},
             metric:  :nil
           )
         end

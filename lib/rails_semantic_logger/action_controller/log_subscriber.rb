@@ -108,7 +108,7 @@ module RailsSemanticLogger
         logger&.info(call_site: call_site(event, logger, :info, from_stack: false)) do
           {
             message: "Filter chain halted as a callback rendered or redirected",
-            payload: {filter: event.payload[:filter].inspect}
+            payload: {filter: filter_name(event.payload[:filter])}
           }
         end
       end
@@ -175,11 +175,12 @@ module RailsSemanticLogger
 
       # Rails 8.1+ emits this event for a path relative redirect, such as `redirect_to "foo"`, when
       # `config.action_controller.action_on_path_relative_redirect = :notify`. No Rails subscriber
-      # logs it, so it is logged here at :warn, the level Rails uses for `:log`.
+      # logs it, so it is logged here at :warn, the level Rails uses for `:log`. Rails' message names
+      # the URL, which is in the payload instead.
       def unsafe_redirect(event)
         log_redirect_warning(
           event,
-          message: event.payload[:message],
+          message: "Path relative URL redirect detected",
           payload: {url: event.payload[:url]}
         )
       end
@@ -200,26 +201,24 @@ module RailsSemanticLogger
           # formatter overflows the stack on it.
           payload[:context] = event.payload[:context].except(:request) if event.payload[:context]
 
-          {
-            message: "Unpermitted parameter#{'s' if unpermitted_keys.size > 1}",
-            payload: payload
-          }
+          {message: "Unpermitted parameters", payload: payload}
         end
       end
 
       # Rails 8.2+ reports CSRF failures through these events instead of calling `logger.warn`
       # directly from RequestForgeryProtection. On earlier Rails versions the events are never
-      # instrumented, so these handlers are dormant.
+      # instrumented, so these handlers are dormant. Rails' own message, which can name the request's
+      # origin and base URL, is in the payload's `message`, as Rails' structured event names it.
       def csrf_token_fallback(event)
         log_csrf_warning(event, "Falling back to CSRF token verification")
       end
 
       def csrf_request_blocked(event)
-        log_csrf_warning(event, event.payload[:message])
+        log_csrf_warning(event, "CSRF request blocked")
       end
 
       def csrf_javascript_blocked(event)
-        log_csrf_warning(event, event.payload[:message])
+        log_csrf_warning(event, "Cross-origin JavaScript request blocked")
       end
 
       %w[write_fragment read_fragment exist_fragment?
@@ -363,10 +362,17 @@ module RailsSemanticLogger
             payload: {
               controller:     payload[:controller],
               action:         payload[:action],
-              sec_fetch_site: payload[:sec_fetch_site]
+              sec_fetch_site: payload[:sec_fetch_site],
+              message:        payload[:message]
             }.compact
           }
         end
+      end
+
+      # The name of a Symbol or String filter, such as "authenticate", as Rails' structured event logs it,
+      # or the inspect of any other filter, such as a Proc.
+      def filter_name(filter)
+        filter.is_a?(Symbol) || filter.is_a?(String) ? filter.to_s : filter.inspect
       end
 
       def extract_path(path)

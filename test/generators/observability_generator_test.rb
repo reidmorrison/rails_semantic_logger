@@ -17,6 +17,15 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     "db.client.connection.limit"                    => "db.client.connection.count",
     "db.client.connection.pending_requests"         => "db.client.connection.count",
     "rails.active_record.strict_loading_violations" => "db.client.connection.count",
+    "rails.active_record.transaction.duration"      => "db.client.connection.count",
+    # Puma's plugin reports the whole thread pool at once.
+    "puma.thread_pool.thread.limit"                 => "puma.thread_pool.thread.count",
+    "puma.thread_pool.pending_requests"             => "puma.thread_pool.thread.count",
+    # A process that serves WebSockets has loaded Action Cable, which then reports its server.
+    "rails.action_cable.subscriptions"              => "rails.action_cable.connection.count",
+    "rails.action_cable.worker_pool.pending_tasks"  => "rails.action_cable.connection.count",
+    "rails.action_cable.worker_pool.thread.count"   => "rails.action_cable.connection.count",
+    "rails.action_cable.worker_pool.thread.limit"   => "rails.action_cable.connection.count",
     # Enqueuing a job is timed, whether it is sent or fails.
     "messaging.client.sent.messages"                => "messaging.client.operation.duration",
     # Active Job retries, gives up on, or discards a job while it performs it.
@@ -313,6 +322,53 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_equal %w[rails.action_mailer.delivery.duration rails.action_mailer.process.duration], metrics
     assert_includes metric_names(process_menu(rails)["query"]), "rails.action_mailer.process.duration"
     assert_includes panel_links(panels), "&var-exception=${__field.labels.error:percentencode}"
+  end
+
+  # Puma's plugin reports its thread pool from Puma's own process, which may record no request, such as a
+  # cluster's master, so the process menu reads its threads.
+  test "shows Puma's thread pool on the Rails dashboard" do
+    run_generator
+
+    rails  = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    panels = row_panels(rails, "Puma")
+
+    assert_equal ["Puma threads", "Puma thread use by process", "Requests waiting for a Puma thread"],
+                 panels.pluck("title")
+    assert_equal %w[puma.thread_pool.thread.limit puma.thread_pool.thread.count puma.thread_pool.pending_requests],
+                 panel_metrics(panels).uniq
+    assert_includes metric_names(process_menu(rails)["query"]), "puma.thread_pool.thread.count"
+    assert_includes panel_links(panels), "&var-process=${__field.labels.process:percentencode}"
+  end
+
+  # Every process that loaded Action Cable reports its connections, a job worker that broadcasts included,
+  # so the process menu reads them. Each links to the log entries of Action Cable.
+  test "shows Action Cable on the Rails dashboard" do
+    run_generator
+
+    rails  = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    panels = row_panels(rails, "Action Cable")
+
+    assert_equal ["WebSocket connections", "Subscriptions by channel", "Action Cable worker pool"],
+                 panels.pluck("title")
+    assert_equal %w[rails.action_cable.connection.count rails.action_cable.subscriptions
+                    rails.action_cable.worker_pool.pending_tasks rails.action_cable.worker_pool.thread.limit
+                    rails.action_cable.worker_pool.thread.count],
+                 panel_metrics(panels)
+    assert_includes metric_names(process_menu(rails)["query"]), "rails.action_cable.connection.count"
+    assert_includes panel_links(panels), "&var-logger=ActionCable"
+    assert_includes panel_links(panels), "&var-search=${__field.labels.channel:percentencode}%20transmitted"
+  end
+
+  # A transaction runs in a process that loaded Active Record, which reports its connection pools.
+  test "shows transactions on the Database dashboard" do
+    run_generator
+
+    database = dashboards.find { |dashboard| dashboard["title"] == "Database" }
+    panels   = row_panels(database, "Transactions")
+
+    assert_equal ["Transactions by outcome", "Transaction latency", "Transactions rolled back"], panels.pluck("title")
+    assert_equal ["rails.active_record.transaction.duration"], panel_metrics(panels).uniq
+    assert_includes panel_links(panels), "&var-search=TRANSACTION"
   end
 
   # A continuable job is interrupted, resumed and runs its steps while it performs, so the process menu,

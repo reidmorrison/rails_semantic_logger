@@ -363,16 +363,38 @@ class SidekiqTest < Minitest::Test
           item       = {"class" => "BadJob", "jid" => "1", "enqueued_at" => Time.now.to_f}
 
           metrics = semantic_logger_metrics do
-            assert_raises(Sidekiq::JobRetry::Skip) do
-              job_logger.call(item, "default") do
-                raise ArgumentError, "boom"
-              rescue ArgumentError
-                raise Sidekiq::JobRetry::Skip
+            RailsSemanticLogger::Sidekiq::JobLogger.stub(:skip_is_not_failure?, true) do
+              assert_raises(Sidekiq::JobRetry::Skip) do
+                job_logger.call(item, "default") do
+                  raise ArgumentError, "boom"
+                rescue ArgumentError
+                  raise Sidekiq::JobRetry::Skip
+                end
               end
             end
           end
 
           refute assert_metric(metrics, name: "messaging.process.duration").dimensions.key?("error.type")
+        end
+
+        it "records the error.type of a job that Sidekiq before 7.3 will retry, which it raises Skip in place of" do
+          job_logger = RailsSemanticLogger::Sidekiq::JobLogger.new(config)
+          item       = {"class" => "BadJob", "jid" => "1", "enqueued_at" => Time.now.to_f}
+
+          metrics = semantic_logger_metrics do
+            RailsSemanticLogger::Sidekiq::JobLogger.stub(:skip_is_not_failure?, false) do
+              assert_raises(Sidekiq::JobRetry::Skip) do
+                job_logger.call(item, "default") do
+                  raise ArgumentError, "boom"
+                rescue ArgumentError
+                  raise Sidekiq::JobRetry::Skip
+                end
+              end
+            end
+          end
+
+          assert_equal "ArgumentError",
+                       assert_metric(metrics, name: "messaging.process.duration").dimensions["error.type"]
         end
 
         it "records the error.type of a job that Sidekiq stopped as it shut down, as Sidekiq counts it as failed" do
@@ -475,11 +497,13 @@ exception: ArgumentError)
 
         it "logs a job skipped for any other reason as skipped, not as an error" do
           messages = semantic_logger_events do
-            assert_raises(Sidekiq::JobRetry::Skip) do
-              job_logger.call(item, "default") do
-                raise ArgumentError, "boom"
-              rescue ArgumentError
-                raise Sidekiq::JobRetry::Skip
+            RailsSemanticLogger::Sidekiq::JobLogger.stub(:skip_is_not_failure?, true) do
+              assert_raises(Sidekiq::JobRetry::Skip) do
+                job_logger.call(item, "default") do
+                  raise ArgumentError, "boom"
+                rescue ArgumentError
+                  raise Sidekiq::JobRetry::Skip
+                end
               end
             end
           end
@@ -487,6 +511,23 @@ exception: ArgumentError)
           assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
           assert_semantic_logger_event(messages[1], level: :info, message: "Skipped #perform", exception: :nil)
           assert_kind_of Float, messages[1].duration
+        end
+
+        it "logs the error of a job that Sidekiq before 7.3 will retry, which it raises Skip in place of" do
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::JobLogger.stub(:skip_is_not_failure?, false) do
+              assert_raises(Sidekiq::JobRetry::Skip) do
+                job_logger.call(item, "default") do
+                  raise ArgumentError, "boom"
+                rescue ArgumentError
+                  raise Sidekiq::JobRetry::Skip
+                end
+              end
+            end
+          end
+
+          assert_semantic_logger_event(messages[1], level: :error, message: "Completed #perform",
+exception: ArgumentError)
         end
 
         it "logs a job that Sidekiq stopped as it shut down as interrupted, not as an error" do

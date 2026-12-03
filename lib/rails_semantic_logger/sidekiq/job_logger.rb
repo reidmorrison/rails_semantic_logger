@@ -8,6 +8,14 @@ module RailsSemanticLogger
       class << self
         attr_writer :perform_messages, :metrics
 
+        # Whether Sidekiq treats Sidekiq::JobRetry::Skip as a job that did not fail: from 7.3, which raises
+        # Sidekiq::JobRetry::Handled, rather than Skip, in place of a job error that it will retry.
+        def skip_is_not_failure?
+          return @skip_is_not_failure if instance_variable_defined?(:@skip_is_not_failure)
+
+          @skip_is_not_failure = Gem::Version.new(::Sidekiq::VERSION) >= Gem::Version.new("7.3")
+        end
+
         # Whether to record the job metrics. The engine sets it from config.rails_semantic_logger.metrics.
         def metrics
           instance_variable_defined?(:@metrics) ? @metrics : true
@@ -88,10 +96,10 @@ module RailsSemanticLogger
       # Sidekiq's logger times the job, and asks for its dimensions once it has ended, with the
       # exception it raised, if any.
       #
-      # A job that Sidekiq skipped did not fail, so the timed block ends normally, as Semantic Logger
-      # adds an error.type whenever it raises. The exception is then raised again, since Sidekiq
-      # acknowledges the job when it gets it. A job stopped by Sidekiq::Shutdown keeps its error.type,
-      # as Sidekiq::Metrics counts it as failed too.
+      # A job that Sidekiq skipped did not fail, as Sidekiq::Metrics does not count it as failed, so the
+      # timed block ends normally, as Semantic Logger adds an error.type whenever it raises. The exception
+      # is then raised again, since Sidekiq acknowledges the job when it gets it. A job stopped by
+      # Sidekiq::Shutdown keeps its error.type, as Sidekiq::Metrics counts it as failed.
       def process(logger, klass, dimensions, &block)
         return perform(logger, &block) unless dimensions
 
@@ -115,10 +123,10 @@ module RailsSemanticLogger
       # Runs the job, logging it unless perform messages are turned off: "Completed #perform" at :info,
       # with how long it ran as the entry's duration, or at :error with the exception that the job
       # raised, not Sidekiq::JobRetry::Handled, which Sidekiq raises in its place when it will retry the
-      # job. A job that Sidekiq skipped, or stopped as it shut down, did not fail, and Sidekiq does not
-      # log it as failed either: it is logged at :info, without an exception, as "Interrupted #perform"
-      # when Sidekiq interrupted an iterable job and re-queued it, or stopped the job as it shut down,
-      # and otherwise as "Skipped #perform".
+      # job. A job that Sidekiq skipped, or stopped as it shut down, did not fail, and Sidekiq reports
+      # neither to its error handlers: it is logged at :info, without an exception, as
+      # "Interrupted #perform" when Sidekiq interrupted an iterable job and re-queued it, or stopped the
+      # job as it shut down, and otherwise as "Skipped #perform".
       #
       # Only an exception from the job is rescued: one from logging its completion is not the job's.
       def perform(logger)
@@ -169,12 +177,13 @@ module RailsSemanticLogger
         handled && error.cause ? error.cause : error
       end
 
-      # Whether Sidekiq skipped the job: Sidekiq::JobRetry::Skip means that whatever raised it handled
-      # the job, such as by re-queuing an iterable job that Sidekiq interrupted at a deploy, so neither
-      # Sidekiq's processor nor Sidekiq::Metrics counts it as a failure, whatever its cause. Only
-      # Sidekiq's server loads JobRetry.
+      # Whether Sidekiq skipped the job: from Sidekiq 7.3, Sidekiq::JobRetry::Skip means that whatever
+      # raised it handled the job, such as by re-queuing an iterable job that Sidekiq interrupted at a
+      # deploy, so Sidekiq's processor does not report it, and Sidekiq::Metrics does not count it as
+      # failed, whatever its cause. Before 7.3, Sidekiq raised Skip in place of every job error that it
+      # will retry, so a Skip is then a failure. Only Sidekiq's server loads JobRetry.
       def skipped?(error)
-        defined?(::Sidekiq::JobRetry::Skip) && error.is_a?(::Sidekiq::JobRetry::Skip)
+        defined?(::Sidekiq::JobRetry::Skip) && error.is_a?(::Sidekiq::JobRetry::Skip) && self.class.skip_is_not_failure?
       end
 
       # Whether Sidekiq stopped the job before it ended: it shut down while the job ran

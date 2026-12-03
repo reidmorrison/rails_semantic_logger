@@ -24,25 +24,20 @@ module RailsSemanticLogger
         return unless logger.debug?
 
         ex = event.payload[:exception_object]
-        message_id = event.payload[:message_id]
-        duration = event.duration.round(1)
         if ex
-          log_with_formatter event: event, log_duration: true, level: :error do |_fmt|
-            {
-              message:   "Error delivering mail #{message_id} (#{duration}ms)",
-              exception: ex
-            }
+          log_with_formatter event: event, level: :error do |_fmt|
+            {message: "Error delivering mail", exception: ex, duration: event.duration}
           end
         else
           message =
             if event.payload[:perform_deliveries]
-              "Delivered mail #{message_id} (#{duration}ms)"
+              "Delivered mail"
             else
-              "Skipped delivery of mail #{message_id} as `perform_deliveries` is false"
+              "Skipped delivery of mail as `perform_deliveries` is false"
             end
 
-          log_with_formatter event: event, log_duration: true do |_fmt|
-            {message: message}
+          log_with_formatter event: event do |_fmt|
+            {message: message, duration: event.duration}
           end
         end
       end
@@ -53,20 +48,18 @@ module RailsSemanticLogger
         # at debug level. Match both the gating and the level here.
         return unless logger.debug?
 
-        mailer   = event.payload[:mailer]
-        action   = event.payload[:action]
-        duration = event.duration.round(1)
+        mailer = event.payload[:mailer]
+        action = event.payload[:action]
         log_with_formatter event: event, level: :debug do |_fmt|
-          {message: "#{mailer}##{action}: processed outbound mail in #{duration}ms"}
+          {message: "#{mailer}##{action}: processed outbound mail", duration: event.duration}
         end
       end
 
       private
 
       class EventFormatter
-        def initialize(event:, log_duration: false)
+        def initialize(event:)
           @event = event
-          @log_duration = log_duration
         end
 
         # The fields that the event has: the process event names only the mailer, its action and its
@@ -89,7 +82,6 @@ module RailsSemanticLogger
             # Rails dumps the full encoded message at debug level via `debug { event.payload[:mail] }`.
             # The `deliver` event is debug-gated, so include it here whenever it is present.
             h[:mail]               = p[:mail]
-            h[:duration]           = event.duration.round(2) if log_duration?
             h[:args]               = formatted_args
           end.compact
         end
@@ -114,10 +106,6 @@ module RailsSemanticLogger
           return unless event.payload[:args].present?
 
           RailsSemanticLogger::LoggedArguments.json(event.payload[:args])
-        end
-
-        def log_duration?
-          @log_duration
         end
       end
 

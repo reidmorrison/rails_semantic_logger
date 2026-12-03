@@ -292,6 +292,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a step starts, `interrupted: true` when a step is interrupted, and the `description` of an
   interrupt or a resume. A job that does not log its arguments has no `arguments` field, rather than
   an empty one.
+- Action Mailer: the time a delivery or a mailer action took is the entry's own `duration`, as every
+  other component's is, rather than a payload `duration` and text in the message, and the message id
+  is only in the payload's `message_id`: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
+  and `UserMailer#welcome: processed outbound mail in 4.2ms` is now
+  `UserMailer#welcome: processed outbound mail`.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.

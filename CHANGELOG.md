@@ -205,8 +205,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   jobs are ready to run in each queue, as the gauge `solid_queue.queue.depth`, and how long the oldest
   of them has waited, as the gauge `solid_queue.queue.latency` in seconds, by
   `messaging.destination.name`. Off by default, as they read the database, with one query grouped by
-  queue, each time the metrics are collected; only Solid Queue's supervisor reads them, and only while
-  a metric appender collects the metrics.
+  queue, each time the metrics are collected, and every 5 minutes the queue names of every job that
+  Solid Queue keeps; only Solid Queue's supervisor reads them, and only while a metric appender
+  collects the metrics.
 - The Rails metrics declare their dimension keys with `SemanticLogger.safe_dimension_keys`, so that
   an application whose `config.filter_parameters` holds `:name` or `:type`, which match keys by
   substring, no longer redacts `messaging.destination.name` or `error.type`, merging every series of

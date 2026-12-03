@@ -93,9 +93,11 @@ module RailsSemanticLogger
   #   `messaging.destination.name`.
   #
   #     Off by default, as they read the database each time the metrics are collected, with one query
-  #     grouped by queue over the jobs that are ready. Only Solid Queue's supervisor reads them, and
-  #     only while a metric appender collects the metrics, `metrics` is on, and Solid Queue's logger is
-  #     replaced. Set it in `config/application.rb` or `config/environments/*.rb`.
+  #     grouped by queue that reads every job ready to run, which takes longer with a large backlog,
+  #     and every 5 minutes the queue names of every job that Solid Queue keeps.
+  #     Only Solid Queue's supervisor reads them, and only while a metric appender collects the
+  #     metrics, `metrics` is on, and Solid Queue's logger is replaced. Set it in
+  #     `config/application.rb` or `config/environments/*.rb`.
   #
   #     config.rails_semantic_logger.solid_queue_queue_depth = true
   #

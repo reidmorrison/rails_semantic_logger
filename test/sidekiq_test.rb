@@ -305,7 +305,7 @@ class SidekiqTest < Minitest::Test
           # The message is Sidekiq's context: the payload does not repeat it.
           refute messages[2].payload.key?(:context), messages[2].payload
           assert_equal "BadJob", messages[2].payload[:job]["class"]
-          assert_equal [], messages[2].payload[:job]["args"]
+          refute messages[2].payload[:job].key?("args"), messages[2].payload
         end
 
         it "records the class that a retried job raised, not Sidekiq's Handled" do
@@ -489,7 +489,7 @@ exception: ArgumentError)
             name:       "SimpleJob",
             message:    "Job raised exception",
             named_tags: {jid: "123", class: "SimpleJob", queue: "default"},
-            payload:    {job: job_hash},
+            payload:    {job: job_hash.except("args")},
             exception:  :nil
           )
         end
@@ -513,6 +513,37 @@ exception: ArgumentError)
             named_tags: {},
             exception:  exception
           )
+        end
+
+        it "never logs the arguments of a job, which Active Job's log_arguments = false keeps out of its own entries" do
+          wrapped = job_hash.merge(
+            "class"   => "Sidekiq::ActiveJob::Wrapper",
+            "wrapped" => "SecretJob",
+            "args"    => [{"job_class" => "SecretJob", "arguments" => ["s3cr3t"]}]
+          )
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              ArgumentError.new("boom"), {context: "Job raised exception", job: wrapped}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          refute messages[0].payload[:job].key?("args"), messages[0].payload
+          assert_equal "SecretJob", messages[0].payload[:job]["wrapped"]
+        end
+
+        it "never logs the raw job that Sidekiq could not parse, which holds its arguments" do
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              JSON::ParserError.new("unexpected token"),
+              {context: "Invalid JSON for job", jobstr: '{"class":"SecretJob","args":["s3cr3t"'}
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(messages[0], level: :error, message: "Invalid JSON for job",
+                                                    exception: JSON::ParserError)
+          assert_nil messages[0].payload
         end
 
         # Sidekiq's scheduled job poller and processor report their exceptions with no context.

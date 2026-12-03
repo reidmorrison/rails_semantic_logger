@@ -304,6 +304,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, and
   `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`.
+- Sidekiq: the `Job raised exception` entry, and every other entry of the error handler, no longer logs
+  the job's arguments: its `job` payload leaves out `args`, which hold an Active Job job's arguments
+  even when the job sets `log_arguments = false`, and the raw job that Sidekiq could not parse
+  (`jobstr`) is left out.
 - Sidekiq: log the exceptions that Sidekiq reports outside a job, at `:error`, such as those of its
   scheduled job poller and its processor, which it reports with no context, and of its lifecycle
   events, those that it reports about a job after it ran, such as from a `sidekiq_retries_exhausted`

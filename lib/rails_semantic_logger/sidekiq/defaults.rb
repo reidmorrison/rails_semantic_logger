@@ -18,13 +18,16 @@ module RailsSemanticLogger
       # Sidekiq calls it after the job's logging context has ended, so an entry about a job is tagged with the job's
       # named tags again, such as its `jid`, as the job logger gives them.
       #
+      # The job's arguments are never logged: neither the `args` of the job, which hold those of an Active Job job
+      # even when it sets `log_arguments = false`, nor the raw job of one that Sidekiq could not parse (`jobstr`).
+      #
       # Sidekiq 7.1.6+ calls error handlers with a third config argument; earlier 7.x versions pass only two.
       ERROR_HANDLER =
         lambda do |ex, ctx, config = nil|
           job_hash = ctx[:job]
           klass    = job_hash && (job_hash["display_class"] || job_hash["wrapped"] || job_hash["class"])
           logger   = klass ? SemanticLogger[klass] : ::Sidekiq.logger
-          payload  = ctx.except(:context).presence
+          payload  = Defaults.loggable_context(ctx)
           SemanticLogger.tagged(job_hash ? JobLogger.new(config).tags(job_hash) : {}) do
             # No call site: Sidekiq calls this handler with none of the application's code on the stack.
             if ctx[:context] == JOB_RAISED && Defaults.job_logger_logs_failures?(config)
@@ -34,6 +37,14 @@ module RailsSemanticLogger
             end
           end
         end
+
+      # Returns [Hash|nil] the context that Sidekiq gives the error handler, but for its message (`context`) and the
+      # job's arguments, or nil when nothing else is left.
+      def self.loggable_context(ctx)
+        loggable       = ctx.except(:context, :jobstr)
+        loggable[:job] = loggable[:job].except("args") if loggable[:job].is_a?(Hash)
+        loggable.presence
+      end
 
       # Whether the job logger that Sidekiq runs logs a job that raised, with its exception: only this gem's
       # answers, while its perform messages are on. Before 7.1.6 Sidekiq gives the handler no config, and the

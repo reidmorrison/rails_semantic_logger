@@ -196,6 +196,19 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `ActiveSupport::Cache` store, by `rails.cache.operation.name` (`read`, `write`, `fetch_hit`,
   `generate`, `delete`, `exist`, ...), `rails.cache.store`, and `rails.cache.hit` for a read. The
   cache had no metric before.
+- Active Storage: log its service operations (upload, download, delete, delete by prefix, exist, URL,
+  mirror) and previews as structured entries, at the levels Rails logs them at, through a logger of
+  its own, `ActiveStorage`, unless the application sets `config.active_storage.logger`. Rails wrote
+  the service, the key, the prefix, the checksum, whether the file exists and the URL into its text:
+  each entry's message is now fixed text, such as `Uploaded file`, with those values in the payload
+  (`service`, `key`, `prefix`, `checksum`, `exist`, `url`), named as Rails 8.1's structured events
+  name them, and the time taken as the entry's `duration`. Active Storage used to log through
+  `Rails.logger`, as text.
+- Active Storage: record `rails.active_storage.operation.duration`, a histogram in seconds of each
+  operation of a storage service, by `rails.active_storage.operation.name` (`upload`, `download`,
+  `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`,
+  `update_metadata`, `mirror`), `rails.active_storage.service` (`Disk`, `S3`, `GCS`, `Mirror`) and
+  `error.type`, whatever is logged.
 - Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a histogram in
   seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
   `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer

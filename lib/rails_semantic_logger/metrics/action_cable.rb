@@ -9,7 +9,11 @@ module RailsSemanticLogger
       end
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
-      DIMENSION_KEYS = %w[code.function.name error.type].freeze
+      DIMENSION_KEYS = %w[
+        code.function.name error.type rails.action_cable.channel rails.action_cable.subscription.status
+      ].freeze
+
+      SUBSCRIPTIONS = "rails.action_cable.subscriptions".freeze
 
       # How long a channel took to perform an action that a client asked for, by its channel and
       # action, such as "ChatChannel#speak": a fixed set, as Action Cable performs only the public
@@ -32,6 +36,28 @@ module RailsSemanticLogger
         error      = raised_error_type(event.payload)
         dimensions["error.type"] = error if error
         increment("rails.action_cable.broadcasts", "{broadcast}", dimensions)
+      end
+
+      # Counts the subscriptions that a channel confirmed, by its channel, such as "ChatChannel": a
+      # fixed set, as a client can subscribe only to a channel class that the application defines.
+      def transmit_subscription_confirmation(event)
+        count_subscription(event.payload, "confirmed")
+      end
+
+      # Counts the subscriptions that a channel rejected, as `transmit_subscription_confirmation` counts
+      # those it confirmed: many of them can mean that clients subscribe without the right to.
+      def transmit_subscription_rejection(event)
+        count_subscription(event.payload, "rejected")
+      end
+
+      private
+
+      # A channel with no name is counted without one.
+      def count_subscription(payload, status)
+        dimensions = {"rails.action_cable.subscription.status" => status}
+        channel    = payload[:channel_class]
+        dimensions["rails.action_cable.channel"] = channel if channel
+        increment(SUBSCRIPTIONS, "{subscription}", dimensions)
       end
     end
   end

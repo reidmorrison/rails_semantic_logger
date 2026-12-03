@@ -8,6 +8,11 @@ module RailsSemanticLogger
     # Counts each strict loading violation that Active Record reports instead of raising, while
     # `action_on_strict_loading_violation` is :log, as `rails.active_record.strict_loading_violations`,
     # by the model and the association that was lazily loaded: where the N+1 queries are.
+    #
+    # Records each transaction that reached the database as `rails.active_record.transaction.duration`,
+    # in seconds, by how it ended, `rails.active_record.transaction.outcome`: from its BEGIN, or its
+    # SAVEPOINT when nested, until its COMMIT or ROLLBACK, the time that it held its rows and its
+    # connection. No OpenTelemetry convention covers database transactions.
     class ActiveRecord < Subscriber
       # The logger of Active Record, whose name is the meter of its metrics.
       def self.logger
@@ -17,10 +22,12 @@ module RailsSemanticLogger
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[
         db.system.name db.namespace db.query.summary error.type rails.active_record.model
-        rails.active_record.association
+        rails.active_record.association rails.active_record.transaction.outcome
       ].freeze
 
       NAME = "db.client.operation.duration".freeze
+
+      TRANSACTION_DURATION = "rails.active_record.transaction.duration".freeze
 
       # Rails' names for the queries it runs to read the schema or explain a query, as its own log
       # subscriber leaves out.
@@ -75,20 +82,39 @@ module RailsSemanticLogger
         increment("rails.active_record.strict_loading_violations", "{violation}", dimensions)
       end
 
+      # How long a transaction took, by how it ended, as Active Record tells (Rails 7.1+): `commit`,
+      # `rollback`, `restart` (rolled back to its start and begun again, as Rails does for a transaction
+      # that has made no write when one nested in it with `requires_new: true` rolls back), or
+      # `incomplete` (ended neither way, such as by a Thread#kill, or retried after the connection was
+      # lost). Active Record instruments only the transactions that it sent to the database: not one
+      # that ran no query, nor one nested in another without `requires_new: true`.
+      def transaction(event)
+        payload    = event.payload
+        dimensions = database_dimensions(payload[:connection])
+        outcome    = payload[:outcome]
+        dimensions["rails.active_record.transaction.outcome"] = outcome.to_s if outcome
+        time(TRANSACTION_DURATION, event, dimensions)
+      end
+
       private
 
       def dimensions(payload)
-        dimensions = {}
-        connection = payload[:connection]
-        if connection
-          dimensions["db.system.name"] = system_name(connection)
-          namespace                    = namespace(connection)
-          dimensions["db.namespace"]   = namespace if namespace
-        end
+        dimensions = database_dimensions(payload[:connection])
         summary                        = query_summary(payload[:name])
         dimensions["db.query.summary"] = summary if summary
         failure                  = raised_error_type(payload)
         dimensions["error.type"] = failure if failure
+        dimensions
+      end
+
+      # The database system and namespace of the connection, when the event names one.
+      def database_dimensions(connection)
+        dimensions = {}
+        return dimensions unless connection
+
+        dimensions["db.system.name"] = system_name(connection)
+        namespace                    = namespace(connection)
+        dimensions["db.namespace"]   = namespace if namespace
         dimensions
       end
 

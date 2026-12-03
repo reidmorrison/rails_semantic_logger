@@ -179,6 +179,10 @@ module RailsSemanticLogger
           config[:job_logger] = RailsSemanticLogger::Sidekiq::JobLogger
           RailsSemanticLogger::Sidekiq::JobLogger.metrics = Rails.application.config.rails_semantic_logger.metrics
 
+          # The depth and latency of Sidekiq's queues, which read Redis, from each Sidekiq process.
+          options = Rails.application.config.rails_semantic_logger
+          RailsSemanticLogger::Metrics::SidekiqQueues.attach(config) if options.metrics && options.sidekiq_queue_depth
+
           # The server appenders, unless an earlier call in this process added them (see
           # RailsSemanticLogger.add_server_appenders).
           RailsSemanticLogger.add_server_appenders

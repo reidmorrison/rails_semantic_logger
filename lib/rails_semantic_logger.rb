@@ -40,6 +40,12 @@ module RailsSemanticLogger
     autoload :CommandLog, "rails_semantic_logger/mongo/command_log"
   end
 
+  module DelayedJob
+    autoload :JobLogger, "rails_semantic_logger/delayed_job/job_logger"
+    autoload :Plugin, "rails_semantic_logger/delayed_job/plugin"
+    autoload :Worker, "rails_semantic_logger/delayed_job/worker"
+  end
+
   module Rack
     autoload :Logger, "rails_semantic_logger/rack/logger"
     autoload :Metrics, "rails_semantic_logger/rack/metrics"

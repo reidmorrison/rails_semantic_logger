@@ -55,7 +55,7 @@ module RailsSemanticLogger
 
     # Returns [Array<Class>] the recorders of the Rails metrics, each of which names the dimension keys
     # it records: the subscribers, the connection pools, the Solid Queue queues, the request middleware,
-    # the Sidekiq job logger, and the MongoDB commands.
+    # the Sidekiq and Delayed Job job loggers, and the MongoDB commands.
     def self.recorders
       [
         RailsSemanticLogger::Rack::Metrics,
@@ -63,6 +63,7 @@ module RailsSemanticLogger
         ConnectionPools,
         SolidQueueQueues,
         RailsSemanticLogger::Sidekiq::JobLogger,
+        RailsSemanticLogger::DelayedJob::JobLogger,
         Mongo
       ]
     end

@@ -196,8 +196,15 @@ module RailsSemanticLogger
         ::SolidQueue.logger = SemanticLogger[::SolidQueue]
       end
 
-      # Replace the DelayedJob logger
-      Delayed::Worker.logger = SemanticLogger[Delayed::Worker] if defined?(Delayed::Worker)
+      # Replace the Delayed Job logger, and log each job that a worker runs, and what the worker logs,
+      # as structured entries, recording the job metrics through that logger. Registered before the
+      # application's initializers, so that the plugins they add run inside the job's named tags.
+      if config.rails_semantic_logger.replace_delayed_job_logger && defined?(::Delayed::Worker)
+        ::Delayed::Worker.logger = SemanticLogger[::Delayed::Worker]
+        RailsSemanticLogger::DelayedJob::JobLogger.metrics = config.rails_semantic_logger.metrics
+        ::Delayed::Worker.plugins << RailsSemanticLogger::DelayedJob::Plugin
+        ::Delayed::Worker.prepend(RailsSemanticLogger::DelayedJob::Worker)
+      end
 
       # Replace the Bugsnag logger
       Bugsnag.configure(false) { |config| config.logger = SemanticLogger[Bugsnag] } if defined?(Bugsnag)

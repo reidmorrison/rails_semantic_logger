@@ -446,6 +446,20 @@ exception: ArgumentError)
           assert_kind_of Float, messages[1].duration
         end
 
+        it "does not log a job that completed as failed when logging its completion raises" do
+          logger   = SemanticLogger["SimpleJob"]
+          info     = ->(*_args, **kwargs) { raise IOError, "disk full" if kwargs[:message] == "Completed #perform" }
+          messages = semantic_logger_events do
+            assert_raises(IOError) do
+              logger.stub(:info, info) do
+                SemanticLogger.stub(:[], logger) { job_logger.call(item, "default") { nil } }
+              end
+            end
+          end
+
+          assert_empty messages.select { |message| message.level == :error }, -> { messages.collect(&:to_h).ai }
+        end
+
         it "logs the error of a job skipped for any other reason" do
           messages = semantic_logger_events do
             assert_raises(Sidekiq::JobRetry::Skip) do

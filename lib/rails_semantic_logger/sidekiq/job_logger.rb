@@ -111,23 +111,28 @@ module RailsSemanticLogger
       # raised, not Sidekiq::JobRetry::Handled, which Sidekiq raises in its place when it will retry the
       # job. An iterable job that Sidekiq interrupted and re-queued did not fail: it is logged as
       # "Interrupted #perform" at :info, as Sidekiq does not log it as failed either.
+      #
+      # Only an exception from the job is rescued: one from logging its completion is not the job's.
       def perform(logger)
         return (yield if block_given?) unless perform_messages_enabled?
 
-        start  = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        result = yield if block_given?
+        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        begin
+          result = yield if block_given?
+        rescue Exception => e # rubocop:disable Lint/RescueException -- raised again, as Sidekiq does
+          log_failure(logger, e, elapsed_ms(start))
+          raise
+        end
         logger.info(message: "Completed #perform", duration: elapsed_ms(start), call_site: false)
         result
-      rescue Exception => e # rubocop:disable Lint/RescueException -- raised again, as Sidekiq does
-        raise unless start
+      end
 
-        if interruption?(e)
-          logger.info(message: "Interrupted #perform", duration: elapsed_ms(start), call_site: false)
+      def log_failure(logger, error, duration)
+        if interruption?(error)
+          logger.info(message: "Interrupted #perform", duration: duration, call_site: false)
         else
-          logger.error(message: "Completed #perform", exception: job_error(e), duration: elapsed_ms(start),
-                       call_site: false)
+          logger.error(message: "Completed #perform", exception: job_error(error), duration: duration, call_site: false)
         end
-        raise
       end
 
       def elapsed_ms(start)

@@ -14,6 +14,18 @@ module RailsSemanticLogger
     # A subscriber of the driver's command monitoring (the Mongo::Monitoring::CommandSubscriber
     # interface), subscribed for every client through Mongo::Monitoring::Global, rather than an
     # ActiveSupport::Notifications subscriber, as the driver instruments nothing through it.
+    #
+    # It records the commands of every client created once it is subscribed, a client given a logger
+    # of its own included, whose commands are not logged as structured entries (see
+    # RailsSemanticLogger::Mongo::CommandLog). A client's logger says where its log entries go, which
+    # says nothing about whether the time that the application spends in the database counts: every
+    # command takes it, whoever logs it. Recording a metric logs nothing, so a client that writes log
+    # entries, such as the one of Semantic Logger's MongoDB appender, does not feed itself, and its
+    # writes are counted as the cost that they are. The driver gives a subscriber the command's event
+    # only, not its client, so it could not tell them apart anyway.
+    #
+    # Unlike the log entries, it does not read the started event, which drivers before 2.15 lack, so it
+    # is subscribed whatever the driver's version.
     class Mongo
       # The logger of the driver, whose name is the meter of its metrics.
       def self.logger
@@ -36,23 +48,18 @@ module RailsSemanticLogger
       end
 
       def succeeded(event)
-        record(event)
+        record(event, failed: false)
       end
 
-      # The error.type of a command that the server refused is the name of its error code, such as
-      # "DuplicateKey", or else its number. One that failed before the server replied, such as on a
-      # network error, has neither: the driver gives the subscribers the message of its exception
-      # only, not its class.
       def failed(event)
-        failure = event.failure || {}
-        record(event, failure["codeName"] || failure["code"]&.to_s || "_OTHER")
+        record(event, failed: true)
       end
 
       private
 
       # The driver calls its subscribers in the code that sends the command, so a subscriber that
       # raises fails the command. A metric that fails is reported once instead.
-      def record(event, error_type = nil)
+      def record(event, failed:)
         logger = self.class.logger
         return unless logger.collecting_metrics?
 
@@ -62,10 +69,20 @@ module RailsSemanticLogger
           "db.operation.name" => event.command_name,
           "db.query.summary"  => event.command_name
         }
-        dimensions["error.type"] = error_type if error_type
+        dimensions["error.type"] = error_type(event) if failed
         logger.time(NAME, duration: event.duration * 1000, dimensions: dimensions)
       rescue StandardError => e
         report(e)
+      end
+
+      # The error.type of a command that the server refused is the name of its error code, such as
+      # "DuplicateKey", or else its number. One that failed before the server replied, such as on a
+      # network error, has neither: the driver gives the subscribers the message of its exception
+      # only, not its class. Read within the rescue of #record, as a driver older than 2.8 gives no
+      # failure.
+      def error_type(event)
+        failure = event.failure || {}
+        failure["codeName"] || failure["code"]&.to_s || "_OTHER"
       end
 
       def report(exception)

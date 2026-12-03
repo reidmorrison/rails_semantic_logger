@@ -37,7 +37,7 @@ module RailsSemanticLogger
   end
 
   module Mongo
-    autoload :CommandSubscriber, "rails_semantic_logger/mongo/command_subscriber"
+    autoload :CommandLog, "rails_semantic_logger/mongo/command_log"
   end
 
   module Rack

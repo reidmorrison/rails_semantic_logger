@@ -66,6 +66,17 @@ module Metrics
         assert_equal "_OTHER", assert_metric(metrics, name: "db.client.operation.duration").dimensions["error.type"]
       end
 
+      it "reports a failure to read the failure of a command, without failing the command" do
+        internal = SemanticLogger::Test::CaptureLogEvents.new
+        event    = failed_event(find_command, message: "denied")
+        event.define_singleton_method(:failure) { raise NoMethodError, "failure" }
+
+        SemanticLogger.stub(:internal_logger, internal) { db_metrics { recorder.failed(event) } }
+
+        assert_equal 1, internal.events.size
+        assert_includes internal.events[0].message, "failed to record a metric"
+      end
+
       it "records nothing while no metric appender collects the metrics" do
         metrics = Mongo::Logger.logger.stub(:collecting_metrics?, false) do
           db_metrics { recorder.succeeded(succeeded_event(find_command)) }
@@ -91,6 +102,18 @@ module Metrics
       it "records the commands of a client created once the application has initialized" do
         client  = Mongo::Client.new(["db.example.com:27017"], database: "blog", server_selection_timeout: 0.1,
                                                               monitoring_io: false)
+        metrics = db_metrics { client.monitoring.succeeded(Mongo::Monitoring::COMMAND, succeeded_event(find_command)) }
+
+        assert_equal 1, metrics.size
+      ensure
+        client&.close
+      end
+
+      # Its log entries are the driver's text in its own logger, but its time in the database counts.
+      it "records the commands of a client given a logger of its own" do
+        client  = Mongo::Client.new(["db.example.com:27017"], database: "blog", server_selection_timeout: 0.1,
+                                                              monitoring_io: false,
+                                                              logger: SemanticLogger::Logger.new("OwnMongo", :info))
         metrics = db_metrics { client.monitoring.succeeded(Mongo::Monitoring::COMMAND, succeeded_event(find_command)) }
 
         assert_equal 1, metrics.size

@@ -17,6 +17,11 @@ require "active_job"
 # The Continuation handlers are defined unconditionally. On Rails < 8.1 those notifications are
 # never emitted, so the extra methods are simply never invoked.
 #
+# Each message is fixed text that names only the job's class, its queue, or a step: every value that
+# Rails writes into its message (the job id, the duration, the exception, the attempts, the wait, the
+# cursor, the counts of an enqueue_all) is in the payload instead, named as Rails 8.1's
+# ActiveJob::StructuredEventSubscriber names it, or in the entry's own `duration` or `exception`.
+#
 # When `verbose_enqueue_logs` is on, Rails logs a "↳ source" line, the first frame of the call stack
 # that the backtrace cleaner keeps, after every info and error line of its subscriber. This
 # subscriber records the same entries' call site instead, at any level, as it does at and above
@@ -47,68 +52,52 @@ module RailsSemanticLogger
 
         if ex
           log_with_formatter level: :error, event: event do |fmt|
-            {
-              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
-              exception: ex
-            }
+            {message: "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}", exception: ex}
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
+            {message: "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}, " \
                       "a before_enqueue callback halted the enqueuing execution."}
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name}"}
+            {message: "Enqueued #{fmt.job_class} to #{fmt.queue_name}"}
           end
         end
       end
 
+      # The same entries as an enqueue: the time that the job is scheduled for is its `scheduled_at`.
       def enqueue_at(event)
-        ex = enqueue_error(event)
-
-        if ex
-          log_with_formatter level: :error, event: event do |fmt|
-            {
-              message:   "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}: #{ex.class} (#{ex.message})",
-              exception: ex
-            }
-          end
-        elsif event.payload[:aborted]
-          log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_info} to #{fmt.queue_name}, " \
-                      "a before_enqueue callback halted the enqueuing execution."}
-          end
-        else
-          log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_info} to #{fmt.queue_name} at #{fmt.scheduled_at}"}
-          end
-        end
+        enqueue(event)
       end
 
       def perform_start(event)
         log_with_formatter event: event do |fmt|
-          {message: "Performing #{fmt.job_info} from #{fmt.queue_name}"}
+          {message: "Performing #{fmt.job_class} from #{fmt.queue_name}"}
         end
       end
 
       def perform(event)
         ex = event.payload[:exception_object]
         if ex
-          log_with_formatter event: event, log_duration: true, level: :error do |fmt|
+          log_with_formatter event: event, level: :error do |fmt|
             {
-              message:   "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms",
-              exception: ex
+              message:   "Error performing #{fmt.job_class} from #{fmt.queue_name}",
+              exception: ex,
+              duration:  event.duration
             }
           end
         elsif event.payload[:aborted]
-          log_with_formatter event: event, log_duration: true, level: :error do |fmt|
-            {message: "Error performing #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms: " \
-                      "a before_perform callback halted the job execution"}
+          log_with_formatter event: event, level: :error do |fmt|
+            {
+              message:  "Error performing #{fmt.job_class} from #{fmt.queue_name}: " \
+                        "a before_perform callback halted the job execution",
+              duration: event.duration
+            }
           end
         else
-          log_with_formatter event: event, log_duration: true do |fmt|
-            {message: "Performed #{fmt.job_info} from #{fmt.queue_name} in #{event.duration.round(2)}ms"}
+          log_with_formatter event: event do |fmt|
+            {message: "Performed #{fmt.job_class} from #{fmt.queue_name}", duration: event.duration}
           end
         end
       end
@@ -118,13 +107,10 @@ module RailsSemanticLogger
         wait = event.payload[:wait]
 
         log_with_formatter level: :info, event: event do |fmt|
-          base    = "Retrying #{fmt.job_info} after #{fmt.executions} attempts in #{wait.to_i} seconds"
-          message = ex ? "#{base}, due to a #{ex.class} (#{ex.message})." : "#{base}."
-
           {
-            message:   message,
+            message:   "Retrying #{fmt.job_class}",
             exception: ex,
-            payload:   {executions: fmt.executions, wait: wait.to_i}
+            payload:   {executions: fmt.executions, wait_seconds: wait.to_i}
           }
         end
       end
@@ -134,8 +120,7 @@ module RailsSemanticLogger
 
         log_with_formatter level: :error, event: event do |fmt|
           {
-            message:   "Stopped retrying #{fmt.job_info} due to a #{ex.class} (#{ex.message}), " \
-                       "which reoccurred on #{fmt.executions} attempts.",
+            message:   "Stopped retrying #{fmt.job_class}",
             exception: ex,
             payload:   {executions: fmt.executions}
           }
@@ -146,34 +131,27 @@ module RailsSemanticLogger
         ex = event.payload[:error]
 
         log_with_formatter level: :error, event: event do |fmt|
-          {
-            message:   "Discarded #{fmt.job_info} due to a #{ex.class} (#{ex.message}).",
-            exception: ex
-          }
+          {message: "Discarded #{fmt.job_class}", exception: ex}
         end
       end
 
       # ActiveJob Continuations (Rails 8.1+)
 
+      # The description names the step and its cursor, such as "at 'import', cursor '42'".
       def interrupt(event)
-        description = event.payload[:description]
-        reason      = event.payload[:reason]
-
         log_with_formatter level: :info, event: event do |fmt|
           {
-            message: "Interrupted #{fmt.job_info} #{description} (#{reason})",
-            payload: {description: description, reason: reason}
+            message: "Interrupted #{fmt.job_class}",
+            payload: {description: event.payload[:description], reason: event.payload[:reason]}
           }
         end
       end
 
       def resume(event)
-        description = event.payload[:description]
-
         log_with_formatter level: :info, event: event do |fmt|
           {
-            message: "Resuming #{fmt.job_info} #{description}",
-            payload: {description: description}
+            message: "Resuming #{fmt.job_class}",
+            payload: {description: event.payload[:description]}
           }
         end
       end
@@ -183,8 +161,8 @@ module RailsSemanticLogger
 
         log_with_formatter level: :info, event: event do |fmt|
           {
-            message: "Step '#{step.name}' skipped for #{fmt.job_info}",
-            payload: {step_name: step.name}
+            message: "Step '#{step.name}' skipped for #{fmt.job_class}",
+            payload: {step: step.name}
           }
         end
       end
@@ -193,74 +171,72 @@ module RailsSemanticLogger
         step = event.payload[:step]
 
         log_with_formatter level: :info, event: event do |fmt|
-          message =
-            if step.resumed?
-              "Step '#{step.name}' resumed from cursor '#{step.cursor}' for #{fmt.job_info}"
-            else
-              "Step '#{step.name}' started for #{fmt.job_info}"
-            end
-
           {
-            message: message,
-            payload: {step_name: step.name, step_cursor: step.cursor}
+            message: "Step '#{step.name}' #{step.resumed? ? 'resumed' : 'started'} for #{fmt.job_class}",
+            payload: {step: step.name, cursor: step.cursor, resumed: step.resumed?}
           }
         end
       end
 
       def step(event)
-        step = event.payload[:step]
-        ex   = event.payload[:exception_object]
+        step        = event.payload[:step]
+        ex          = event.payload[:exception_object]
+        interrupted = event.payload[:interrupted]
+        payload     = {step: step.name, cursor: step.cursor}
+        payload[:interrupted] = true if interrupted
 
-        if event.payload[:interrupted]
-          log_with_formatter level: :info, event: event, log_duration: true do |fmt|
+        if interrupted
+          log_with_formatter level: :info, event: event do |fmt|
             {
-              message: "Step '#{step.name}' interrupted at cursor '#{step.cursor}' for " \
-                       "#{fmt.job_info} in #{event.duration.round(2)}ms",
-              payload: {step_name: step.name, step_cursor: step.cursor}
+              message:  "Step '#{step.name}' interrupted for #{fmt.job_class}",
+              payload:  payload,
+              duration: event.duration
             }
           end
         elsif ex
-          log_with_formatter level: :error, event: event, log_duration: true do |fmt|
+          log_with_formatter level: :error, event: event do |fmt|
             {
-              message:   "Error during step '#{step.name}' at cursor '#{step.cursor}' for " \
-                         "#{fmt.job_info} in #{event.duration.round(2)}ms: #{ex.class} (#{ex.message})",
+              message:   "Error during step '#{step.name}' for #{fmt.job_class}",
               exception: ex,
-              payload:   {step_name: step.name, step_cursor: step.cursor}
+              payload:   payload,
+              duration:  event.duration
             }
           end
         else
-          log_with_formatter level: :info, event: event, log_duration: true do |fmt|
+          log_with_formatter level: :info, event: event do |fmt|
             {
-              message: "Step '#{step.name}' completed for #{fmt.job_info} in #{event.duration.round(2)}ms",
-              payload: {step_name: step.name, step_cursor: step.cursor}
+              message:  "Step '#{step.name}' completed for #{fmt.job_class}",
+              payload:  payload,
+              duration: event.duration
             }
           end
         end
       end
 
+      # The counts are in the payload, not the message: `job_count` jobs, of which `enqueued_count`
+      # were enqueued and `failed_enqueue_count` were not, with `job_classes` the count of each class.
       def enqueue_all(event)
         jobs           = event.payload[:jobs]
-        adapter        = event.payload[:adapter]
         enqueued_count = event.payload[:enqueued_count].to_i
-        adapter_name   = ::ActiveJob.adapter_name(adapter)
+        adapter_name   = ::ActiveJob.adapter_name(event.payload[:adapter])
         failed_count   = jobs.size - enqueued_count
 
         message =
           if failed_count.zero?
-            enqueued_jobs_message(adapter_name, jobs)
-          elsif jobs.any?(&:successfully_enqueued?)
-            "#{enqueued_jobs_message(adapter_name, jobs.select(&:successfully_enqueued?))}. " \
-              "Failed enqueuing #{failed_count} #{'job'.pluralize(failed_count)}"
+            "Enqueued jobs to #{adapter_name}"
+          elsif enqueued_count.positive?
+            "Failed enqueuing some jobs to #{adapter_name}"
           else
-            "Failed enqueuing #{failed_count} #{'job'.pluralize(failed_count)} to #{adapter_name}"
+            "Failed enqueuing jobs to #{adapter_name}"
           end
 
         payload = {
-          event_name:     event.name,
-          adapter:        adapter_name,
-          enqueued_count: enqueued_count,
-          total_count:    jobs.size,
-          job_classes:    jobs.map { |job| job.class.name }.tally
+          event_name:           event.name,
+          adapter:              adapter_name,
+          job_count:            jobs.size,
+          enqueued_count:       enqueued_count,
+          failed_enqueue_count: failed_count,
+          job_classes:          jobs.map { |job| job.class.name }.tally
         }
         # No call site when no application code enqueued the jobs, rather than Active Support's frame.
         call_site = application_frame(:info)&.call_site || false
@@ -277,40 +253,33 @@ module RailsSemanticLogger
           (event.payload[:job].respond_to?(:enqueue_error) ? event.payload[:job].enqueue_error : nil)
       end
 
-      def enqueued_jobs_message(adapter_name, enqueued_jobs)
-        enqueued_count     = enqueued_jobs.size
-        job_classes_counts = enqueued_jobs.map(&:class).tally.sort_by { |_k, v| -v }
-        "Enqueued #{enqueued_count} #{'job'.pluralize(enqueued_count)} to #{adapter_name} " \
-          "(#{job_classes_counts.map { |klass, count| "#{count} #{klass}" }.join(', ')})"
-      end
-
       class EventFormatter
-        def initialize(event:, log_duration: false)
+        def initialize(event:)
           @event = event
-          @log_duration = log_duration
         end
 
-        # The job's class and id, such as "ReportJob (Job ID: 8c1e...)". Each message adds the queue
-        # where Rails' does: "to" it for an enqueue, "from" it for a perform, and none otherwise.
-        def job_info
-          "#{job.class.name} (Job ID: #{job.job_id})"
+        # The job's class, which each message names. Each message adds the queue where Rails' does:
+        # "to" it for an enqueue, "from" it for a perform, and none otherwise.
+        def job_class
+          job.class.name
         end
 
-        # Standard payload shared by every event. enqueued_at, scheduled_at, and duration are
-        # only present when applicable (the job was scheduled, has been enqueued, or the event
-        # carries a duration), so that handlers that do not have them never emit blank keys.
+        # Standard payload shared by every event. enqueued_at, scheduled_at, aborted, and arguments
+        # are only present when applicable (the job has been enqueued, was scheduled, a callback
+        # halted it, or its class logs its arguments), so that handlers that do not have them never
+        # emit blank keys.
         def payload
           {}.tap do |h|
             h[:event_name]      = event.name
             h[:adapter]         = adapter_name
             h[:queue]           = job.queue_name
-            h[:job_class]       = job.class.name
+            h[:job_class]       = job_class
             h[:job_id]          = job.job_id
             h[:provider_job_id] = job.provider_job_id
             h[:enqueued_at]     = job.enqueued_at if job.respond_to?(:enqueued_at) && job.enqueued_at.present?
             h[:scheduled_at]    = scheduled_at if job.scheduled_at
-            h[:duration]        = event.duration.round(2) if log_duration?
-            h[:arguments]       = formatted_args
+            h[:aborted]         = true if event.payload[:aborted]
+            h[:arguments]       = RailsSemanticLogger::LoggedArguments.json(job.arguments) if log_arguments?
           end
         end
 
@@ -342,26 +311,18 @@ module RailsSemanticLogger
           event.payload[:adapter].class.name.demodulize.remove("Adapter")
         end
 
-        def formatted_args
-          if defined?(job.class.log_arguments?) && !job.class.log_arguments?
-            ""
-          else
-            RailsSemanticLogger::LoggedArguments.json(job.arguments)
-          end
-        end
-
-        def log_duration?
-          @log_duration
+        def log_arguments?
+          !defined?(job.class.log_arguments?) || job.class.log_arguments?
         end
       end
 
       # Builds the structured log entry for an event. The block is given an EventFormatter and
-      # returns a hash with :message, an optional :exception, and an optional :payload of extra
-      # fields. Those extra fields are merged on top of the formatter's standard payload, so
-      # handlers can add event-specific keys (executions, wait, step_name, ...) without each
-      # having to rebuild the common job payload.
-      def log_with_formatter(level: :info, **kw_args)
-        fmt   = EventFormatter.new(**kw_args)
+      # returns a hash with :message, an optional :exception, an optional :duration, the entry's own
+      # field, in milliseconds, and an optional :payload of extra fields. Those extra fields are
+      # merged on top of the formatter's standard payload, so handlers can add event-specific keys
+      # (executions, wait_seconds, step, ...) without each having to rebuild the common job payload.
+      def log_with_formatter(event:, level: :info)
+        fmt   = EventFormatter.new(event: event)
         msg   = yield fmt
         extra = msg.delete(:payload) || {}
         frame = application_frame(level)
@@ -369,7 +330,7 @@ module RailsSemanticLogger
           level,
           **msg,
           payload:   fmt.payload.merge(extra),
-          call_site: call_site(frame, kw_args[:event], level)
+          call_site: call_site(frame, event, level)
         )
       end
 

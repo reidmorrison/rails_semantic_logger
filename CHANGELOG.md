@@ -275,10 +275,26 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Active Job and Action Mailer: a Symbol in a job's or a mail's arguments whose name is not valid
   UTF-8, as an argument or a Hash key, is logged with those bytes replaced. Its entries were left out,
   with Active Support's "Could not log" error.
-- Active Job: messages name the queue as Rails' do: "Performing", "Performed" and "Error performing"
-  a job `from` its queue, such as `from Async(reports)`, rather than `to` it, and "Retrying",
-  "Stopped retrying", "Discarded", "Interrupted", "Resuming" and the Continuation step messages
-  name no queue.
+- Active Job: each message is fixed text that names only the job's class, its queue and a step, such
+  as `Performed ReportJob from Async(reports)`, so that entries can be grouped and searched by
+  message. The values that Rails writes into its messages are in the payload, or in the entry's own
+  fields: the job id (`job_id`), the time it took (the entry's `duration`, which OTLP sends as
+  `semantic_logger.duration_ms` and a text log prints before the message, rather than a payload
+  `duration`), the exception (the entry's `exception`), the attempts (`executions`), the wait
+  (`wait_seconds`), the step's cursor, and the counts of `perform_all_later`. A job is performed
+  `from` its queue, such as `from Async(reports)`, rather than `to` it, and "Retrying",
+  "Stopped retrying", "Discarded", "Interrupted", "Resuming" and the Continuation step messages name
+  no queue. Update a log search or alert that matches the old text.
+- Active Job: payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
+  (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and the `job_count` (was
+  `total_count`) and new `failed_enqueue_count` of `perform_all_later`. New fields record what only
+  the message said: `aborted: true` when a callback halted the enqueue or the perform, `resumed` when
+  a step starts, `interrupted: true` when a step is interrupted, and the `description` of an
+  interrupt or a resume. A job that does not log its arguments has no `arguments` field, rather than
+  an empty one.
+- Active Job: every entry logged while a job performs, what the job logs itself included, has the
+  named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
+  class, and its id.
 - Action Controller: the fragment cache entries log the expanded key, as Rails' log does, such as
   `Read fragment views/pages/home:5f66.../home-orders`, rather than the key's Array.
 - Action Controller: the `Completed` payload no longer includes the action's `exception_object`,

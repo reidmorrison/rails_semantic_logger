@@ -26,6 +26,14 @@ class ActiveJobTest < Minitest::Test
       end
     end
 
+    class LoggingJob < ActiveJob::Base
+      queue_as :my_jobs
+
+      def perform
+        logger.info("Working")
+      end
+    end
+
     class TestModel
       include GlobalID::Identification
 
@@ -71,6 +79,20 @@ class ActiveJobTest < Minitest::Test
           message_includes: "Performed ActiveJobTest::MyJob",
           payload_includes: {event_name: "perform.active_job", job_class: "ActiveJobTest::MyJob"}
         )
+      end
+
+      it "tags what the job logs with the named tags job_class and job_id, and no positional tags" do
+        job      = LoggingJob.new
+        messages = semantic_logger_events { job.perform_now }
+        working  = messages.find { |message| message.message == "Working" }
+
+        refute_nil working, messages
+        assert_equal({job_class: "ActiveJobTest::LoggingJob", job_id: job.job_id}, working.named_tags)
+        assert_empty working.tags
+        messages.each do |message|
+          assert_equal({job_class: "ActiveJobTest::LoggingJob", job_id: job.job_id}, message.named_tags,
+                       message.inspect)
+        end
       end
     end
 
@@ -179,8 +201,8 @@ class ActiveJobTest < Minitest::Test
             }
           )
           assert_includes messages[0].payload, :job_id
-          # As Rails words it: "Failed enqueuing <job> to <queue>: <exception class> (<message>)".
-          assert_match(/ to Inline\(my_jobs\): ArgumentError \(error\)\z/, messages[0].message)
+          # The exception is the entry's own, not text in the message.
+          assert_equal "Failed enqueuing ActiveJobTest::MyJob to Inline(my_jobs)", messages[0].message
 
           exception = messages[0].exception
 
@@ -221,6 +243,7 @@ class ActiveJobTest < Minitest::Test
           assert_match(/Failed enqueuing .*, a before_enqueue callback halted the enqueuing execution/,
                        messages[0].message)
           assert_includes messages[0].payload, :job_id
+          assert messages[0].payload[:aborted]
         end
       end
 
@@ -255,8 +278,8 @@ class ActiveJobTest < Minitest::Test
             }
           )
           assert_includes messages[0].payload, :job_id
-          # As Rails words it: "Failed enqueuing <job> to <queue>: <exception class> (<message>)".
-          assert_match(/ to Inline\(my_jobs\): ArgumentError \(error\)\z/, messages[0].message)
+          # The exception is the entry's own, not text in the message.
+          assert_equal "Failed enqueuing ActiveJobTest::MyJob to Inline(my_jobs)", messages[0].message
 
           exception = messages[0].exception
 
@@ -297,6 +320,7 @@ class ActiveJobTest < Minitest::Test
           assert_match(/Failed enqueuing .*, a before_enqueue callback halted the enqueuing execution/,
                        messages[0].message)
           assert_includes messages[0].payload, :job_id
+          assert messages[0].payload[:aborted]
         end
       end
 
@@ -332,13 +356,14 @@ class ActiveJobTest < Minitest::Test
             messages[0],
             level:            :info,
             name:             "ActiveJob::Base",
-            message_includes: "Enqueued 2 jobs to Inline",
+            message:          "Enqueued jobs to Inline",
             metric:           :nil,
             payload_includes: {
-              adapter:        "Inline",
-              enqueued_count: 2,
-              total_count:    2,
-              event_name:     "enqueue_all.active_job"
+              adapter:              "Inline",
+              job_count:            2,
+              enqueued_count:       2,
+              failed_enqueue_count: 0,
+              event_name:           "enqueue_all.active_job"
             }
           )
           assert_equal({"ActiveJobTest::MyJob" => 2}, messages[0].payload[:job_classes])
@@ -359,9 +384,10 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Failed enqueuing 1 job/, messages[0].message)
+            assert_equal "Failed enqueuing some jobs to Inline", messages[0].message
             assert_equal 1, messages[0].payload[:enqueued_count]
-            assert_equal 2, messages[0].payload[:total_count]
+            assert_equal 1, messages[0].payload[:failed_enqueue_count]
+            assert_equal 2, messages[0].payload[:job_count]
           end
         end
 
@@ -379,8 +405,9 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/\AFailed enqueuing 2 jobs to Inline/, messages[0].message)
+            assert_equal "Failed enqueuing jobs to Inline", messages[0].message
             assert_equal 0, messages[0].payload[:enqueued_count]
+            assert_equal 2, messages[0].payload[:failed_enqueue_count]
           end
         end
       end
@@ -406,13 +433,12 @@ class ActiveJobTest < Minitest::Test
 
           assert_semantic_logger_event(
             messages[0],
-            level:            :info,
-            name:             "ActiveJob::Base",
-            message_includes: "Retrying ActiveJobTest::MyJob"
+            level:   :info,
+            name:    "ActiveJob::Base",
+            message: "Retrying ActiveJobTest::MyJob"
           )
-          assert_match(/in 5 seconds, due to a StandardError \(boom\)\./, messages[0].message)
           assert_instance_of StandardError, messages[0].exception
-          assert_equal 5, messages[0].payload[:wait]
+          assert_equal 5, messages[0].payload[:wait_seconds]
           assert_includes messages[0].payload, :executions
         end
       end
@@ -437,9 +463,9 @@ class ActiveJobTest < Minitest::Test
 
           assert_semantic_logger_event(
             messages[0],
-            level:            :error,
-            name:             "ActiveJob::Base",
-            message_includes: "Stopped retrying ActiveJobTest::MyJob"
+            level:   :error,
+            name:    "ActiveJob::Base",
+            message: "Stopped retrying ActiveJobTest::MyJob"
           )
           assert_instance_of StandardError, messages[0].exception
           assert_includes messages[0].payload, :executions
@@ -466,51 +492,58 @@ class ActiveJobTest < Minitest::Test
 
           assert_semantic_logger_event(
             messages[0],
-            level:            :error,
-            name:             "ActiveJob::Base",
-            message_includes: "Discarded ActiveJobTest::MyJob"
+            level:   :error,
+            name:    "ActiveJob::Base",
+            message: "Discarded ActiveJobTest::MyJob"
           )
           assert_instance_of StandardError, messages[0].exception
         end
       end
 
-      # Rails' messages name the queue "to" which a job is enqueued and "from" which it is performed,
-      # and name none for a retry, a discard, a retry that stopped, an interrupt, or a resume.
-      describe "the queue in each message" do
-        let(:job_info) { "ActiveJobTest::MyJob (Job ID: #{job.job_id})" }
+      # Each message is fixed text: it names the job's class, and the queue "to" which a job is
+      # enqueued and "from" which it is performed, as Rails' do, but none of the values that Rails writes
+      # into its message, which are in the payload instead.
+      describe "the message of each entry" do
+        let(:job_class) { "ActiveJobTest::MyJob" }
 
-        def message_of(method, name, extra = {})
+        def entry_of(method, name, extra = {})
           event = ActiveSupport::Notifications::Event.new(
             "#{name}.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload.merge(extra)
           )
           messages = semantic_logger_events { subscriber.public_send(method, event) }
 
           assert_equal 1, messages.count, messages
-          messages[0].message
+          messages[0]
         end
 
-        it "is the one a job is enqueued to" do
-          assert_equal "Enqueued #{job_info} to Inline(my_jobs)", message_of(:enqueue, "enqueue")
+        def message_of(...)
+          entry_of(...).message
         end
 
-        it "is the one a job is scheduled to" do
+        it "names the queue a job is enqueued to" do
+          assert_equal "Enqueued #{job_class} to Inline(my_jobs)", message_of(:enqueue, "enqueue")
+        end
+
+        it "names the queue a job is scheduled to, and logs the time in the payload" do
           job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
-            assert_equal "Enqueued #{job_info} to Inline(my_jobs) at 2026-11-25 20:12:05 UTC",
-                         message_of(:enqueue_at, "enqueue_at")
+            entry = entry_of(:enqueue_at, "enqueue_at")
+
+            assert_equal "Enqueued #{job_class} to Inline(my_jobs)", entry.message
+            assert_equal Time.utc(2026, 11, 25, 20, 12, 5), entry.payload[:scheduled_at]
           end
         end
 
-        it "is the one a job failed to be enqueued to" do
-          assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+        it "names the queue a job failed to be enqueued to" do
+          assert_equal "Failed enqueuing #{job_class} to Inline(my_jobs)",
                        message_of(:enqueue, "enqueue", exception_object: StandardError.new("boom"))
           job.stub(:scheduled_at, Time.utc(2026, 11, 25, 20, 12, 5)) do
-            assert_equal "Failed enqueuing #{job_info} to Inline(my_jobs): StandardError (boom)",
+            assert_equal "Failed enqueuing #{job_class} to Inline(my_jobs)",
                          message_of(:enqueue_at, "enqueue_at", exception_object: StandardError.new("boom"))
           end
         end
 
-        it "is the one a callback stopped a job from being enqueued to" do
-          halted = "Failed enqueuing #{job_info} to Inline(my_jobs), " \
+        it "names the queue a callback stopped a job from being enqueued to" do
+          halted = "Failed enqueuing #{job_class} to Inline(my_jobs), " \
                    "a before_enqueue callback halted the enqueuing execution."
 
           assert_equal halted, message_of(:enqueue, "enqueue", aborted: true)
@@ -519,28 +552,50 @@ class ActiveJobTest < Minitest::Test
           end
         end
 
-        it "is the one a job is performed from" do
-          assert_equal "Performing #{job_info} from Inline(my_jobs)", message_of(:perform_start, "perform_start")
-          assert_match(/\APerformed #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
-                       message_of(:perform, "perform"))
-          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms\z/,
-                       message_of(:perform, "perform", exception_object: StandardError.new("boom")))
-          assert_match(/\AError performing #{Regexp.escape(job_info)} from Inline\(my_jobs\) in [\d.]+ms: a before/,
-                       message_of(:perform, "perform", aborted: true))
+        it "names the queue a job is performed from" do
+          assert_equal "Performing #{job_class} from Inline(my_jobs)", message_of(:perform_start, "perform_start")
+          assert_equal "Performed #{job_class} from Inline(my_jobs)", message_of(:perform, "perform")
+          assert_equal "Error performing #{job_class} from Inline(my_jobs)",
+                       message_of(:perform, "perform", exception_object: StandardError.new("boom"))
+          assert_equal "Error performing #{job_class} from Inline(my_jobs): " \
+                       "a before_perform callback halted the job execution",
+                       message_of(:perform, "perform", aborted: true)
         end
 
-        it "is not named for a retry, a discard, a retry that stopped, an interrupt, or a resume" do
+        it "names no queue for a retry, a discard, a retry that stopped, an interrupt, or a resume" do
           error = StandardError.new("boom")
+
+          assert_equal "Retrying #{job_class}", message_of(:enqueue_retry, "enqueue_retry", error: error, wait: 1)
+          assert_equal "Stopped retrying #{job_class}", message_of(:retry_stopped, "retry_stopped", error: error)
+          assert_equal "Discarded #{job_class}", message_of(:discard, "discard", error: error)
+          assert_equal "Interrupted #{job_class}",
+                       message_of(:interrupt, "interrupt", description: "at 'one', cursor '5'", reason: :stopping)
+          assert_equal "Resuming #{job_class}", message_of(:resume, "resume", description: "at 'one', cursor '5'")
+        end
+
+        it "logs the duration of a perform as the entry's own, not in the payload" do
           [
-            message_of(:enqueue_retry, "enqueue_retry", error: error, wait: 1),
-            message_of(:retry_stopped, "retry_stopped", error: error),
-            message_of(:discard, "discard", error: error),
-            message_of(:interrupt, "interrupt", description: "at step 'one'", reason: :stopping),
-            message_of(:resume, "resume", description: "from step 'one'")
-          ].each do |message|
-            assert_includes message, job_info
-            refute_includes message, "Inline(", message
+            entry_of(:perform, "perform"),
+            entry_of(:perform, "perform", exception_object: StandardError.new("boom")),
+            entry_of(:perform, "perform", aborted: true)
+          ].each do |entry|
+            assert_in_delta 5000, entry.duration, 100, entry.inspect
+            refute entry.payload.key?(:duration), entry.payload
           end
+        end
+
+        it "logs the description of an interrupt or a resume in the payload" do
+          interrupted = entry_of(:interrupt, "interrupt", description: "at 'one', cursor '5'", reason: :stopping)
+
+          assert_equal "at 'one', cursor '5'", interrupted.payload[:description]
+          assert_equal :stopping, interrupted.payload[:reason]
+          assert_equal "at 'one', cursor '5'",
+                       entry_of(:resume, "resume", description: "at 'one', cursor '5'").payload[:description]
+        end
+
+        it "logs that a callback halted the job in the payload" do
+          assert entry_of(:perform, "perform", aborted: true).payload[:aborted]
+          refute entry_of(:perform, "perform").payload.key?(:aborted)
         end
       end
 
@@ -562,10 +617,9 @@ class ActiveJobTest < Minitest::Test
 
           assert_equal 1, messages.count, messages
           assert_equal :info, messages[0].level
-          assert_match(/Retrying ActiveJobTest::MyJob.* in 3 seconds\.\z/, messages[0].message)
-          refute_match(/due to a/, messages[0].message)
+          assert_equal "Retrying ActiveJobTest::MyJob", messages[0].message
           assert_nil messages[0].exception
-          assert_equal 3, messages[0].payload[:wait]
+          assert_equal 3, messages[0].payload[:wait_seconds]
         end
       end
 
@@ -642,7 +696,7 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Interrupted ActiveJobTest::MyJob/, messages[0].message)
+            assert_equal "Interrupted ActiveJobTest::MyJob", messages[0].message
             assert_equal "shutdown", messages[0].payload[:reason]
           end
         end
@@ -665,7 +719,7 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Resuming ActiveJobTest::MyJob/, messages[0].message)
+            assert_equal "Resuming ActiveJobTest::MyJob", messages[0].message
           end
         end
 
@@ -687,8 +741,9 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Step 'one' started/, messages[0].message)
-            assert_equal "one", messages[0].payload[:step_name]
+            assert_equal "Step 'one' started for ActiveJobTest::MyJob", messages[0].message
+            assert_equal "one", messages[0].payload[:step]
+            refute messages[0].payload[:resumed]
           end
         end
 
@@ -710,8 +765,8 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Step 'one' skipped/, messages[0].message)
-            assert_equal "one", messages[0].payload[:step_name]
+            assert_equal "Step 'one' skipped for ActiveJobTest::MyJob", messages[0].message
+            assert_equal "one", messages[0].payload[:step]
           end
         end
 
@@ -733,8 +788,9 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Step 'one' resumed from cursor '5'/, messages[0].message)
-            assert_equal "5", messages[0].payload[:step_cursor]
+            assert_equal "Step 'one' resumed for ActiveJobTest::MyJob", messages[0].message
+            assert_equal "5", messages[0].payload[:cursor]
+            assert messages[0].payload[:resumed]
           end
         end
 
@@ -757,8 +813,9 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :error, messages[0].level
-            assert_match(/Error during step 'one' at cursor '5'/, messages[0].message)
-            assert_equal "5", messages[0].payload[:step_cursor]
+            assert_equal "Error during step 'one' for ActiveJobTest::MyJob", messages[0].message
+            assert_equal "5", messages[0].payload[:cursor]
+            assert_in_delta 5000, messages[0].duration, 100
             assert_instance_of StandardError, messages[0].exception
           end
         end
@@ -782,8 +839,11 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Step 'one' interrupted at cursor '5'/, messages[0].message)
+            assert_equal "Step 'one' interrupted for ActiveJobTest::MyJob", messages[0].message
             assert_nil messages[0].exception
+            assert_equal "5", messages[0].payload[:cursor]
+            assert messages[0].payload[:interrupted]
+            assert_in_delta 5000, messages[0].duration, 100
           end
         end
 
@@ -805,8 +865,10 @@ class ActiveJobTest < Minitest::Test
 
             assert_equal 1, messages.count, messages
             assert_equal :info, messages[0].level
-            assert_match(/Step 'one' completed/, messages[0].message)
-            assert_includes messages[0].payload, :duration
+            assert_equal "Step 'one' completed for ActiveJobTest::MyJob", messages[0].message
+            assert_in_delta 5000, messages[0].duration, 100
+            refute messages[0].payload.key?(:duration), messages[0].payload
+            refute messages[0].payload.key?(:interrupted), messages[0].payload
           end
         end
       end
@@ -976,7 +1038,7 @@ class ActiveJobTest < Minitest::Test
 
       describe "ActiveJob::Logging::LogSubscriber::EventFormatter" do
         let(:formatter) do
-          RailsSemanticLogger::ActiveJob::LogSubscriber::EventFormatter.new(event: event, log_duration: true)
+          RailsSemanticLogger::ActiveJob::LogSubscriber::EventFormatter.new(event: event)
         end
 
         let(:event_name) { "perform.active_job" }
@@ -987,7 +1049,8 @@ class ActiveJobTest < Minitest::Test
             assert_equal("Inline", formatter.payload[:adapter])
             assert_equal("my_jobs", formatter.payload[:queue])
             assert_kind_of(String, formatter.payload[:job_id])
-            assert_kind_of(Float, formatter.payload[:duration])
+            refute_includes formatter.payload, :duration
+            refute_includes formatter.payload, :aborted
           end
 
           describe "scheduled_at" do
@@ -1045,14 +1108,14 @@ class ActiveJobTest < Minitest::Test
 
             specify do
               assert_equal("ActiveJobTest::SensitiveJob", formatter.payload[:job_class])
-              assert_equal("", formatter.payload[:arguments])
+              refute_includes formatter.payload, :arguments
             end
           end
         end
 
-        describe "#job_info" do
+        describe "#job_class" do
           specify do
-            assert_match(/\AActiveJobTest::MyJob \(Job ID: [a-z\-0-9]+\)\z/, formatter.job_info)
+            assert_equal "ActiveJobTest::MyJob", formatter.job_class
           end
         end
 

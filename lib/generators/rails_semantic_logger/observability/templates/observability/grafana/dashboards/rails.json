@@ -405,7 +405,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Active Storage service operations per second, from rails.active_storage.operation.duration, by the kind of service and the operation. The link shows the log entries of Active Storage's own logger.",
+      "description": "Active Storage service operations per second, from rails.active_storage.operation.duration, by the kind of service and the operation. The link shows the log entries of Active Storage's own logger, named ActiveStorage unless the application sets config.active_storage.logger.",
       "id": 11
     },
     {

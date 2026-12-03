@@ -49,7 +49,7 @@ and dashboards that the generator writes.
 | `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
 | `GET /files` | Uploads a file with Active Storage, downloads it, checks that it exists and deletes it; one in ten first downloads a file that is not stored, which it logs, giving a 404 |
 | `GET /account` | One in five is redirected to sign in by a `before_action`, which halts it; one in ten of the others raises an exception that `rescue_from` handles, giving a 423 |
-| `GET /account/return?to=` | Redirects to `to`: a path of the app, another host, or a path relative URL, which Rails reports as unsafe redirects |
+| `GET /account/return?to=` | Redirects to `to`: a path of the app, another host, or a path relative URL, which Rails reports as unsafe redirects (a path relative one as open too) |
 | `GET /imports` | Enqueues an `ImportJob`, which Active Job continues step by step: interrupted before its isolated last step, then resumed |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 

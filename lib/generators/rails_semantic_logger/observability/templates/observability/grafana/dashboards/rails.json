@@ -485,7 +485,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Redirects to another host (open) or to a path without a leading slash (path_relative) per second, from rails.action_controller.unsafe_redirects. Rails reports them only while config.action_controller.action_on_open_redirect or action_on_path_relative_redirect is :notify, on Rails 8.1 and later.",
+      "description": "Redirects to another host (open) or to a path without a leading slash (path_relative) per second, from rails.action_controller.unsafe_redirects. Rails usually reports a path relative redirect as open too, since the URL it makes from it has no valid host. Rails reports them only while config.action_controller.action_on_open_redirect or action_on_path_relative_redirect is :notify, on Rails 8.1 and later.",
       "id": 20
     },
     {

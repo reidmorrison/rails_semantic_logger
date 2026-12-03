@@ -1,14 +1,19 @@
 module RailsSemanticLogger
   module Sidekiq
     module Defaults
+      # Sidekiq's context of the exception that a job raised, which passed through the job logger.
+      JOB_RAISED = "Job raised exception".freeze
+
       # Replaces Sidekiq's default error handler. Its message is Sidekiq's context, such as "Job raised exception",
       # and the rest of the context is its payload.
       #
-      # The exception of a job that raised is logged at :error by the job logger, on its "Completed #perform" entry,
-      # so this one is at :info without it (matching upstream Sidekiq's default handler) while the job logger logs
-      # failures. Every other exception is logged here, at :error: that of a job while the job logger's perform
-      # messages are turned off, and those that Sidekiq reports outside any job, such as an exception in its scheduled
-      # job poller or a lifecycle event, often with no context at all.
+      # The exception of a job that raised, which Sidekiq reports as "Job raised exception", passed through the job
+      # logger, which logs it at :error on its "Completed #perform" entry, so this one is at :info without it (matching
+      # upstream Sidekiq's default handler) while that job logger logs failures. Every other exception is logged here,
+      # at :error: that of a job while the job logger's perform messages are turned off, or while Sidekiq runs another
+      # job logger, those that Sidekiq reports about a job after it ran, such as from a `sidekiq_retries_exhausted`
+      # block, and those that it reports outside any job, such as in its scheduled job poller or a lifecycle event,
+      # often with no context at all.
       #
       # Sidekiq calls it after the job's logging context has ended, so an entry about a job is tagged with the job's
       # named tags again, such as its `jid`, as the job logger gives them.
@@ -16,20 +21,29 @@ module RailsSemanticLogger
       # Sidekiq 7.1.6+ calls error handlers with a third config argument; earlier 7.x versions pass only two.
       ERROR_HANDLER =
         lambda do |ex, ctx, config = nil|
-          job_hash   = ctx[:job]
-          job_logger = JobLogger.new(config)
-          klass      = job_hash && (job_hash["display_class"] || job_hash["wrapped"] || job_hash["class"])
-          logger     = klass ? SemanticLogger[klass] : ::Sidekiq.logger
-          payload    = ctx.except(:context).presence
-          SemanticLogger.tagged(job_hash ? job_logger.tags(job_hash) : {}) do
+          job_hash = ctx[:job]
+          klass    = job_hash && (job_hash["display_class"] || job_hash["wrapped"] || job_hash["class"])
+          logger   = klass ? SemanticLogger[klass] : ::Sidekiq.logger
+          payload  = ctx.except(:context).presence
+          SemanticLogger.tagged(job_hash ? JobLogger.new(config).tags(job_hash) : {}) do
             # No call site: Sidekiq calls this handler with none of the application's code on the stack.
-            if job_hash && job_logger.logs_failures?
+            if ctx[:context] == JOB_RAISED && Defaults.job_logger_logs_failures?(config)
               logger.info(message: ctx[:context], payload: payload, call_site: false)
             else
               logger.error(message: ctx[:context], payload: payload, exception: ex, call_site: false)
             end
           end
         end
+
+      # Whether the job logger that Sidekiq runs logs a job that raised, with its exception: only this gem's
+      # answers, while its perform messages are on. Before 7.1.6 Sidekiq gives the handler no config, and the
+      # engine installs this gem's job logger.
+      def self.job_logger_logs_failures?(config)
+        job_logger = config ? config[:job_logger] : JobLogger
+        return false unless job_logger.is_a?(Class) && job_logger.method_defined?(:logs_failures?)
+
+        job_logger.new(config).logs_failures?
+      end
 
       # Returns the default error handler after removing it from the supplied list.
       # Returns [nil] when the default handler was not present.

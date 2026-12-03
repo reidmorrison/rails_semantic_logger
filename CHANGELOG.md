@@ -301,8 +301,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `UserMailer#welcome: processed outbound mail`.
 - Sidekiq: log the exceptions that Sidekiq reports outside a job, at `:error`, such as those of its
   scheduled job poller and its processor, which it reports with no context, and of its lifecycle
-  events, and that of a job while `JobLogger.perform_messages` or `skip_default_job_logging` turns off
-  the job logger's entries. The error handler that replaces Sidekiq's logged none of them: it left out
+  events, those that it reports about a job after it ran, such as from a `sidekiq_retries_exhausted`
+  block or a death handler, and that of a job while `JobLogger.perform_messages` or
+  `skip_default_job_logging` turns off the job logger's entries, or while Sidekiq runs another job
+  logger. The error handler that replaces Sidekiq's logged none of them: it left out
   an exception with no context, and logged the others at `:info` without their exception, as if the
   job logger had already logged it.
 - Sidekiq: the `Completed #perform` entry of a job that raised has the exception that the job raised,

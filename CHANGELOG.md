@@ -16,9 +16,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   level, logger, text, request, action, job, job id, exception and trace. Each dashboard can show one
   process at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
   their log entries. Every dashboard marks each new `service.version` that the application sends as a
-  release, once for a rolling deploy. It runs `rails_semantic_logger:install`, then adds the `:otlp`
-  log appender and the `metric: :otlp` appender, with Semantic Logger's internal metrics, to the
-  development appenders only, and a `semantic_logger:traffic` task that sends sample data.
+  release, once for a rolling deploy. The Jobs dashboard also shows, for jobs that run on Solid Queue,
+  the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations. It
+  runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp`
+  appender, with Semantic Logger's internal metrics, to the development appenders only, and a
+  `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
   Docker Compose with sample traffic, on port 3300, and is the demo of Semantic Logger's
   [Observability](https://logger.reidmorrison.com/observability.html) guide. CI runs it end to end:

@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-jobs",
   "title": "Jobs",
-  "description": "Active Job throughput, failures, duration and queue time.",
+  "description": "Active Job throughput, failures, duration and queue time, and the queues and operations of Solid Queue.",
   "tags": [
     "semantic_logger",
     "rails"
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -314,6 +314,129 @@
       "options": {},
       "description": "active_job.retries, active_job.exhausted_retries and active_job.discards per second.",
       "id": 7
+    },
+    {
+      "type": "row",
+      "title": "Solid Queue",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 8
+    },
+    {
+      "type": "timeseries",
+      "title": "Ready jobs by queue",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, queue, max(latest) AS jobs\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'solid_queue.queue.depth' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, queue, instance\n)\nGROUP BY time, queue\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Jobs ready to run in each queue, waiting for a worker, from solid_queue.queue.depth: not those scheduled, blocked or running. A queue that keeps growing needs more workers. Reported by Solid Queue's supervisor with config.rails_semantic_logger.solid_queue_queue_depth = true: empty without it, or when the jobs do not run on Solid Queue, as in development, where Rails runs them in the app by default. The highest reading of the supervisors, which all read the same queues.",
+      "id": 9
+    },
+    {
+      "type": "timeseries",
+      "title": "Oldest ready job by queue",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, queue, max(latest) AS wait\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge\n  WHERE MetricName = 'solid_queue.queue.latency' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, queue, instance\n)\nGROUP BY time, queue\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long the oldest job ready in each queue has waited for a worker, from solid_queue.queue.latency. Reported by Solid Queue's supervisor with config.rails_semantic_logger.solid_queue_queue_depth = true: empty without it, or when the jobs do not run on Solid Queue, as in development, where Rails runs them in the app by default. The highest reading of the supervisors, which all read the same queues.",
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "Solid Queue operation p95 by name",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, operation, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['solid_queue.operation.name'] AS operation,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'solid_queue.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, operation\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "How long Solid Queue's own operations take, such as claiming jobs and dispatching scheduled ones, from solid_queue.operation.duration: slow claims point to contention in its database. Empty when the jobs do not run on Solid Queue.",
+      "id": 11
     }
   ],
   "annotations": {

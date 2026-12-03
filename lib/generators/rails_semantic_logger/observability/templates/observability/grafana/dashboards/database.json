@@ -692,6 +692,7 @@
       },
       "options": {},
       "description": "p50, p95 and p99 of rails.active_record.transaction.duration: from each transaction's BEGIN, or SAVEPOINT, until it ended, the time it held its locks and its connection.",
+      "interval": "30s",
       "id": 16
     },
     {

@@ -30,10 +30,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   of each process or worker, and the requests waiting for a thread), from Puma's plugin, and Action
   Cable: its WebSocket connections, the subscriptions confirmed and rejected by channel, and its
   worker pool. The Database dashboard also shows transactions: their rate by outcome, their p50, p95
-  and p99, and the share rolled back. The Logs dashboard's exception filter also finds the entry of an exception that `rescue_from`
-  handled. It runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the
-  `metric: :otlp` appender, with Semantic Logger's internal metrics, to the development appenders
-  only, and a `semantic_logger:traffic` task that sends sample data.
+  and p99, and the share rolled back. The Logs dashboard's exception filter also finds the entry of
+  an exception that `rescue_from` handled. It runs `rails_semantic_logger:install`, then adds the
+  `:otlp` log appender and the `metric: :otlp` appender, with Semantic Logger's internal metrics, to
+  the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
   Docker Compose with sample traffic, on port 3300, Active Storage on its Disk service included,
   mail delivered from jobs, controller events, a continuable job, and an `X-Request-Start` header as

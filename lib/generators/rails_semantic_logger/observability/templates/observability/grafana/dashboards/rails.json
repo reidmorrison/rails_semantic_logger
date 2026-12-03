@@ -421,7 +421,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "The highest share of its threads that each Puma process, or in cluster mode each worker, had busy: one can run out of threads while the others have some free. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries.",
+      "description": "The highest share of its threads that each Puma process, or in cluster mode each worker, had busy: one can run out of threads while the others have some free. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
       "id": 27
     },
     {
@@ -485,7 +485,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "The most requests that Puma had read and that waited for a thread (its backlog), from puma.thread_pool.pending_requests, by process, and in cluster mode by worker. Each is read once per metric interval, so a short wait can be missed: the request queue time shows every wait. Any that stay above 0 need more threads or processes.",
+      "description": "The most requests that Puma had read and that waited for a thread (its backlog), from puma.thread_pool.pending_requests, by process, and in cluster mode by worker. Each is read once per metric interval, so a short wait can be missed: the request queue time shows every wait. Any that stay above 0 need more threads or processes. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
       "id": 28
     },
     {

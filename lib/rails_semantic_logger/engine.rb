@@ -80,8 +80,11 @@ module RailsSemanticLogger
 
         # The metrics of each Rails component, recorded whatever is logged. Decided here, with the
         # middleware, so that the setting is read once, when the logger is initialized.
-        solid_queue = config.rails_semantic_logger.replace_solid_queue_logger
-        config.after_initialize { RailsSemanticLogger::Metrics.attach(solid_queue: solid_queue) }
+        solid_queue        = config.rails_semantic_logger.replace_solid_queue_logger
+        solid_queue_queues = solid_queue && config.rails_semantic_logger.solid_queue_queue_depth
+        config.after_initialize do
+          RailsSemanticLogger::Metrics.attach(solid_queue: solid_queue, solid_queue_queues: solid_queue_queues)
+        end
       end
 
       # Existing loggers are ignored because servers like trinidad supply their

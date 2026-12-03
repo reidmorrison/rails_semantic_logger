@@ -56,6 +56,29 @@ module Metrics
         stubbed.each { |subscriber| subscriber.singleton_class.send(:remove_method, :attach_to) }
       end
 
+      it "reports Solid Queue's queues only when told to" do
+        queues  = 0
+        stubbed = RailsSemanticLogger::Metrics::SUBSCRIBERS.keys.map do |name|
+          RailsSemanticLogger::Metrics.const_get(name).tap do |subscriber|
+            subscriber.define_singleton_method(:attach_to) { |_namespace| nil }
+          end
+        end
+
+        RailsSemanticLogger::Metrics::ConnectionPools.stub(:attach, nil) do
+          RailsSemanticLogger::Metrics::SolidQueueQueues.stub(:attach, -> { queues += 1 }) do
+            RailsSemanticLogger::Metrics.attach
+
+            assert_equal 0, queues
+
+            RailsSemanticLogger::Metrics.attach(solid_queue_queues: true)
+
+            assert_equal 1, queues
+          end
+        end
+      ensure
+        stubbed.each { |subscriber| subscriber.singleton_class.send(:remove_method, :attach_to) }
+      end
+
       it "keeps a dimension key that a sensitive key matches" do
         original = SemanticLogger.sensitive_keys
         SemanticLogger.sensitive_keys = %i[name type]

@@ -88,6 +88,17 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.replace_solid_queue_logger = false
   #
+  # * Report how many jobs are ready to run in each of Solid Queue's queues, and how long the oldest of
+  #   them has waited: the gauges `solid_queue.queue.depth` and `solid_queue.queue.latency`, by
+  #   `messaging.destination.name`.
+  #
+  #     Off by default, as they read the database each time the metrics are collected, with one query
+  #     grouped by queue over the jobs that are ready. Only Solid Queue's supervisor reads them, and
+  #     only while a metric appender collects the metrics, `metrics` is on, and Solid Queue's logger is
+  #     replaced. Set it in `config/application.rb` or `config/environments/*.rb`.
+  #
+  #     config.rails_semantic_logger.solid_queue_queue_depth = true
+  #
   # * Do not redact the application's filter parameters from every log entry.
   #
   #   Rails filters `config.filter_parameters` only from the request parameters that it logs. By
@@ -122,7 +133,9 @@ module RailsSemanticLogger
     # Settings consumed while the logger itself is built, during Rails'
     # `:initialize_logger` initializer. Changing them after that (e.g. from
     # `config/initializers/*`, which Rails loads later) has no effect.
-    LOGGER_INIT_SETTINGS = %i[semantic metrics replace_sidekiq_logger replace_solid_queue_logger].freeze
+    LOGGER_INIT_SETTINGS = %i[
+      semantic metrics replace_sidekiq_logger replace_solid_queue_logger solid_queue_queue_depth
+    ].freeze
 
     # Settings consumed as Rails finishes initializing (`config.after_initialize`),
     # which runs *after* `config/initializers/*`. They may still be set there, but
@@ -182,6 +195,7 @@ module RailsSemanticLogger
       @action_message_format      = nil
       @replace_sidekiq_logger     = true
       @replace_solid_queue_logger = true
+      @solid_queue_queue_depth    = false
       @redact_filter_parameters   = true
       @slow_query_duration        = nil
       @slow_query_log_level       = nil

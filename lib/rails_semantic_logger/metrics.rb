@@ -7,6 +7,7 @@ module RailsSemanticLogger
   # Semantic Logger takes the name of the logger that records a metric as the metric's meter: one
   # meter for each component, never one for each controller or job class, which are dimensions.
   module Metrics
+    autoload :ActionCable, "rails_semantic_logger/metrics/action_cable"
     autoload :ActionController, "rails_semantic_logger/metrics/action_controller"
     autoload :ActionMailer, "rails_semantic_logger/metrics/action_mailer"
     autoload :ActionView, "rails_semantic_logger/metrics/action_view"
@@ -28,6 +29,7 @@ module RailsSemanticLogger
       "ActiveJob"        => :active_job,
       "ActionMailer"     => :action_mailer,
       "ActiveStorage"    => :active_storage,
+      "ActionCable"      => :action_cable,
       "Cache"            => :active_support,
       "SolidQueue"       => :solid_queue
     }.freeze

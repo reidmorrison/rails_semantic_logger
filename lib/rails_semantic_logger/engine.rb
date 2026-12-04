@@ -249,6 +249,17 @@ module RailsSemanticLogger
       end
     end
 
+    # Action Cable has no log subscriber to swap: it logs directly, through its logger. Log its events
+    # with this gem's subscriber, and what it logs directly as structured entries, unless the application
+    # turned `semantic` off. Attaching the subscriber, and patching Action Cable from its own load hooks,
+    # loads none of it.
+    config.after_initialize do
+      if Rails.application.config.rails_semantic_logger.semantic && defined?(::ActionCable)
+        require "rails_semantic_logger/extensions/action_cable/logging"
+        RailsSemanticLogger::ActionCable::LogSubscriber.attach_to(:action_cable)
+      end
+    end
+
     # After any initializers run, but after the gems have been loaded
     config.after_initialize do
       config = Rails.application.config

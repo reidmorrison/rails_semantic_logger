@@ -62,6 +62,11 @@ module RailsSemanticLogger
         end
       end
 
+      # Whether it logs a job that raised, with its exception: unless its perform messages are turned off.
+      def logs_failures?
+        perform_messages_enabled?
+      end
+
       # Returns [Hash] the named tags of every entry logged about the job: its `jid`, its `class` (the
       # class that Active Job wraps, if any), the job attributes that `logged_job_attributes` lists, and
       # its `queue`.

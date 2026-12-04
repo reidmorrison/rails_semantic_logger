@@ -494,19 +494,92 @@ exception: ArgumentError)
           )
         end
 
-        it "logs a context without a job through Sidekiq's logger, with no named tags" do
-          messages = semantic_logger_events do
+        # No job logger logged it: an exception outside any job, such as in a lifecycle event.
+        it "logs the exception of a context without a job at error, through Sidekiq's logger" do
+          exception = ArgumentError.new("boom")
+          messages  = semantic_logger_events do
             RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
-              ArgumentError.new("boom"), {context: "Exception during Sidekiq lifecycle event"}
+              exception, {context: "Exception during Sidekiq lifecycle event", event: :startup}
             )
           end
 
           assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
           assert_semantic_logger_event(
             messages[0],
+            level:      :error,
+            name:       "Sidekiq",
             message:    "Exception during Sidekiq lifecycle event",
-            named_tags: {}
+            payload:    {event: :startup},
+            named_tags: {},
+            exception:  exception
           )
+        end
+
+        # Sidekiq's scheduled job poller and processor report their exceptions with no context.
+        it "logs the exception of an empty context at error" do
+          exception = IOError.new("connection lost")
+          messages  = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(exception, {}, Sidekiq.default_configuration)
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(messages[0], level: :error, name: "Sidekiq", exception: exception)
+          assert_nil messages[0].payload
+        end
+
+        # The job logger never saw it: Sidekiq reports it after the job ran.
+        it "logs the exception of a job's retries_exhausted block at error, with the job's named tags" do
+          exception = ArgumentError.new("boom")
+          messages  = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              exception, {context: "Error calling retries_exhausted", job: job_hash}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(
+            messages[0],
+            level:      :error,
+            message:    "Error calling retries_exhausted",
+            named_tags: {jid: "123", class: "SimpleJob", queue: "default"},
+            exception:  exception
+          )
+        end
+
+        it "logs the exception of a job at error while Sidekiq runs another job logger" do
+          exception = ArgumentError.new("boom")
+          config    = Sidekiq::Config.new
+          config[:job_logger] = Sidekiq::JobLogger
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              exception, {context: "Job raised exception", job: job_hash}, config
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(messages[0], level: :error, message: "Job raised exception",
+exception: exception)
+        end
+
+        it "logs the exception of a job at error while the job logger's perform messages are off" do
+          exception = ArgumentError.new("boom")
+          RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              exception, {context: "Job raised exception", job: job_hash}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(
+            messages[0],
+            level:      :error,
+            message:    "Job raised exception",
+            named_tags: {jid: "123", class: "SimpleJob", queue: "default"},
+            exception:  exception
+          )
+        ensure
+          RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = true
         end
       end
 

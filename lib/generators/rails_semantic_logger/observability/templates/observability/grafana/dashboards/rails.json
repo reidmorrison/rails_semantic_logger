@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-rails",
   "title": "Rails",
-  "description": "Requests, views and cache, from the Rails metrics that Rails Semantic Logger records.",
+  "description": "Requests, views, cache and Active Storage, from the Rails metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "rails"
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -351,6 +351,175 @@
       "options": {},
       "description": "Cache reads per second from rails.cache.operation.duration, hits against misses.",
       "id": 9
+    },
+    {
+      "type": "row",
+      "title": "Active Storage",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 10
+    },
+    {
+      "type": "timeseries",
+      "title": "Active Storage operations by name",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rails.active_storage.service'], ' ', Attributes['rails.active_storage.operation.name']) AS operation, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.active_storage.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, operation\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of Active Storage",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-logger=ActiveStorage"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Active Storage service operations per second, from rails.active_storage.operation.duration, by the kind of service and the operation. The link shows the log entries of Active Storage's own logger, named ActiveStorage unless the application sets config.active_storage.logger.",
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Active Storage operation p95 by name",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 27,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, operation, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, concat(Attributes['rails.active_storage.service'], ' ', Attributes['rails.active_storage.operation.name']) AS operation,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.active_storage.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, operation\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p95 of rails.active_storage.operation.duration, by the kind of service and the operation: slow uploads and downloads point to the storage service, or the network to it.",
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "Active Storage errors by type",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 27,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.active_storage.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] != ''\nGROUP BY time, error\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this error",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Active Storage operations that raised, per second, by error.type, such as ActiveStorage::FileNotFoundError for a file that is not stored. The links to the logs find the exceptions that the application logged.",
+      "id": 13
+    },
+    {
+      "type": "table",
+      "title": "Active Storage operations",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT Attributes['rails.active_storage.service'] AS service, Attributes['rails.active_storage.operation.name'] AS operation,\n       sumIf(Count, i = 1) AS calls,\n       sumIf(Count, i = 1 AND Attributes['error.type'] != '') AS errors,\n       round(quantileExactWeighted(0.5)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p50_ms,\n       round(quantileExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) * 1000, 1) AS p95_ms,\n       round(sumIf(Sum, i = 1) / sumIf(Count, i = 1) * 1000, 1) AS mean_ms\nFROM (\n  SELECT Attributes, PositiveOffset, Scale, Count, Sum, c, i FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.active_storage.operation.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n)\nGROUP BY service, operation\nORDER BY p95_ms DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "description": "Each operation of each kind of service, by p95 of rails.active_storage.operation.duration, with its p50, its mean, and the calls that raised.",
+      "id": 14
     }
   ],
   "annotations": {

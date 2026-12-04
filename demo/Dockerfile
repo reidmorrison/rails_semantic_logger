@@ -12,7 +12,7 @@ COPY . /rails_semantic_logger
 
 RUN rails new /demo --skip-git --skip-docker --skip-kamal --skip-thruster --skip-ci --skip-test \
       --skip-system-test --skip-javascript --skip-asset-pipeline --skip-action-cable \
-      --skip-active-storage --skip-action-mailbox --skip-action-text --skip-solid --skip-bootsnap \
+      --skip-action-mailbox --skip-action-text --skip-solid --skip-bootsnap \
       --skip-dev-gems --skip-brakeman --skip-rubocop --skip-bundler-audit \
       --template /rails_semantic_logger/demo/template.rb
 

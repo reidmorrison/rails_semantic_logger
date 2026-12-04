@@ -6,12 +6,13 @@ require "securerandom"
 class DemoTraffic
   # The endpoints of a steady mix, each with its share of the requests.
   MIX = [
-    [50, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
+    [45, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
     [15, -> { "/orders/#{rand(1..220)}" }],
     [15, -> { "/reports/#{rand(1..50)}" }],
     [10, -> { "/checkout" }],
     [5, -> { "/invoices" }],
-    [5, -> { "/signup" }]
+    [5, -> { "/signup" }],
+    [5, -> { "/files" }]
   ].freeze
 
   def initialize(url: ENV.fetch("APP_URL", "http://localhost:3300"))
@@ -32,12 +33,14 @@ class DemoTraffic
     Array.new(threads) { Thread.new { requests.times { get(pick) } } }.each(&:join)
   end
 
-  # A burst of failing checkouts, for the errors panels and a log search that finds the cause, and of
-  # signups whose email is taken, for the failed queries.
+  # A burst of failing checkouts, for the errors panels and a log search that finds the cause, of
+  # signups whose email is taken, for the failed queries, and of downloads of files that are not stored,
+  # for the Active Storage errors.
   def errors(count: 40)
     count.times do
       get("/checkout?fail=1")
       get("/signup?taken=1")
+      get("/files?missing=1")
     end
   end
 
@@ -86,7 +89,7 @@ namespace :demo do
     DemoTraffic.new.spike
   end
 
-  desc "Send a burst of failing checkouts and signups to the demo app"
+  desc "Send a burst of failing checkouts, signups and file downloads to the demo app"
   task :errors do
     DemoTraffic.new.errors
   end

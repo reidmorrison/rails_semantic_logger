@@ -162,6 +162,47 @@ def add_demo_database_endpoints
   RUBY
 end
 
+# Stores files with Active Storage, on the Disk service that `rails new` configures for development, so
+# that the Rails dashboard's Active Storage panels have operations to show, and one that fails.
+def add_demo_files
+  rails_command "active_storage:install"
+
+  environment(<<~RUBY, env: "development")
+    # The demo stores only text files, so it needs no variants, nor libvips, which the image lacks and
+    # which Active Storage would otherwise warn of each time the app starts.
+    config.active_storage.variant_processor = :disabled
+  RUBY
+
+  route <<~RUBY
+    get "files", to: "files#show"
+  RUBY
+
+  file "app/controllers/files_controller.rb", <<~RUBY
+    # Uploads a file, downloads it, checks that it exists, and deletes it. One request in ten, or every
+    # one with ?missing=1, first downloads a file that is not stored, which raises.
+    class FilesController < ApplicationController
+      def show
+        if params[:missing] == "1" || rand < 0.1
+          ActiveStorage::Blob.service.download("missing-\#{SecureRandom.base36}")
+        end
+
+        blob = ActiveStorage::Blob.create_and_upload!(
+          io: StringIO.new("Report \#{rand(1..1000)}\\n" * rand(1..500)), filename: "report.txt",
+          content_type: "text/plain"
+        )
+        bytes  = blob.download.bytesize
+        exists = blob.service.exist?(blob.key)
+        blob.purge
+        render json: {bytes: bytes, exists: exists}
+      rescue ActiveStorage::FileNotFoundError => e
+        # Logged with its exception, which the Rails dashboard's link to the logs finds.
+        logger.warn("File is missing", e)
+        render json: {status: "missing"}, status: :not_found
+      end
+    end
+  RUBY
+end
+
 # A job that is sometimes retried and sometimes fails for good, and the customers and their orders.
 def add_demo_job
   file "app/jobs/report_job.rb", <<~RUBY
@@ -245,6 +286,7 @@ after_bundle do
            "--no-test-framework"
   add_demo_endpoints
   add_demo_database_endpoints
+  add_demo_files
   add_demo_job
   add_solid_queue
   add_demo_traffic_tasks

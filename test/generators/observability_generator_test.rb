@@ -232,6 +232,28 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # Active Storage's operations run in any process, such as a job worker that only stores files, so its
+  # metric is in the process menu, and its log entries are found by the logger that Active Storage logs to.
+  test "shows Active Storage's operations on the Rails dashboard" do
+    run_generator
+
+    rails   = dashboards.find { |dashboard| dashboard["title"] == "Rails" }
+    row     = rails["panels"].index { |panel| panel["type"] == "row" && panel["title"] == "Active Storage" }
+    panels  = rails["panels"].drop(row + 1).take_while { |panel| panel["type"] != "row" }
+    menu    = rails.dig("templating", "list").find { |variable| variable["name"] == "process" }
+    metrics = panels.flat_map { |panel| panel["targets"] }.flat_map { |target| metric_names(target["rawSql"]) }
+    links   = panels.flat_map { |panel| panel.dig("fieldConfig", "defaults").fetch("links", []) }.
+              map { |link| link["url"] }.join("\n")
+    titles  = panels.map { |panel| panel["title"] }
+
+    assert_equal ["Active Storage operations by name", "Active Storage operation p95 by name",
+                  "Active Storage errors by type", "Active Storage operations"], titles
+    assert_equal ["rails.active_storage.operation.duration"], metrics.uniq
+    assert_includes metric_names(menu["query"]), "rails.active_storage.operation.duration"
+    assert_includes links, "&var-logger=ActiveStorage"
+    assert_includes links, "&var-exception=${__field.labels.error:percentencode}"
+  end
+
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
   # from a link, to one that it does.
   test "covers the time until data expires in the service and process menus" do

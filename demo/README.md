@@ -47,6 +47,7 @@ and dashboards that the generator writes.
 | `GET /checkout` | One in ten raise, giving a 500 |
 | `GET /invoices` | N+1 queries, each reported as a strict loading violation |
 | `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
+| `GET /files` | Uploads a file with Active Storage, downloads it, checks that it exists and deletes it; one in ten first downloads a file that is not stored, which it logs, giving a 404 |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
 
 Every log entry of a request carries the `request_id` and `user_id` named tags, and the trace id of

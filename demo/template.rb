@@ -10,6 +10,10 @@
 gem "semantic_logger", github: "reidmorrison/semantic_logger", branch: "main"
 gem "rails_semantic_logger", path: File.expand_path("..", __dir__)
 
+# Runs the demo's jobs, as a Rails 8 application does in production, so that the Jobs dashboard's Solid
+# Queue panels have data to show.
+gem "solid_queue"
+
 # Every log entry carries the request id, the user that the traffic tasks claim to be, and the trace id
 # of the W3C traceparent header that they send, as a proxy or a tracing agent would, so that a log
 # search can follow one request, one user, or one trace. Semantic Logger sends the trace_id named tag
@@ -192,6 +196,43 @@ def add_demo_job
   RUBY
 end
 
+# Runs the jobs with Solid Queue, in a database of its own as a Rails 8 application does in production,
+# from a supervisor that Puma starts beside the app, so that the app's container runs them too, and
+# reports the depth of its queues.
+def add_solid_queue
+  generate "solid_queue:install"
+
+  gsub_file "config/database.yml", <<~YAML, <<~YAML
+    development:
+      <<: *default
+      database: storage/development.sqlite3
+  YAML
+    development:
+      primary:
+        <<: *default
+        database: storage/development.sqlite3
+      queue:
+        <<: *default
+        database: storage/development_queue.sqlite3
+        migrations_paths: db/queue_migrate
+  YAML
+  raise "config/database.yml has no development database to add the queue to" unless
+    File.read("config/database.yml").include?("development_queue")
+
+  environment(<<~RUBY, env: "development")
+    # Run the jobs with Solid Queue, and report how many wait in each queue, for the Jobs dashboard.
+    config.active_job.queue_adapter = :solid_queue
+    config.solid_queue.connects_to = {database: {writing: :queue}}
+    config.rails_semantic_logger.solid_queue_queue_depth = true
+  RUBY
+
+  append_to_file "config/puma.rb", <<~RUBY
+
+    # Run the Solid Queue supervisor beside the app, which then shares its release (service.version).
+    plugin :solid_queue
+  RUBY
+end
+
 # The demo:traffic, demo:spike, demo:errors and demo:connections tasks.
 def add_demo_traffic_tasks
   copy_file File.expand_path("files/lib/tasks/demo.rake", __dir__), "lib/tasks/demo.rake"
@@ -205,5 +246,6 @@ after_bundle do
   add_demo_endpoints
   add_demo_database_endpoints
   add_demo_job
+  add_solid_queue
   add_demo_traffic_tasks
 end

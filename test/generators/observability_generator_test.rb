@@ -24,6 +24,9 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     "active_job.retries"                            => "messaging.process.duration",
     "active_job.exhausted_retries"                  => "messaging.process.duration",
     "active_job.discards"                           => "messaging.process.duration",
+    # Solid Queue's supervisor reads its queues, and times its own operations, as its workers do.
+    "solid_queue.queue.depth"                       => "solid_queue.operation.duration",
+    "solid_queue.queue.latency"                     => "solid_queue.operation.duration",
     # Semantic Logger's internal metrics are recorded together, by each process that sends them.
     "semantic_logger.log.queue.size"                => "semantic_logger.log.processed",
     "semantic_logger.log.queue.capacity"            => "semantic_logger.log.processed"

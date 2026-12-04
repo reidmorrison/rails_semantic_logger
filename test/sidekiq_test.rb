@@ -704,6 +704,26 @@ exception: exception)
           )
         end
       end
+
+      describe "#tags" do
+        let(:job_logger) { RailsSemanticLogger::Sidekiq::JobLogger.new }
+
+        it "tags a job that Active Job wraps with its Active Job job_id, as Active Job's entries are" do
+          job_hash = {
+            "jid"     => "abc", "class" => "Sidekiq::ActiveJob::Wrapper", "wrapped" => "SimpleJob",
+            "queue"   => "default",
+            "args"    => [{"job_class" => "SimpleJob", "job_id" => "0d1e2f", "arguments" => []}]
+          }
+
+          assert_equal({jid: "abc", class: "SimpleJob", job_id: "0d1e2f", queue: "default"}, job_logger.tags(job_hash))
+        end
+
+        it "tags no job_id for a job that Active Job does not wrap" do
+          job_hash = {"jid" => "abc", "class" => "SimpleJob", "args" => [{"job_id" => "not an Active Job"}]}
+
+          refute job_logger.tags(job_hash).key?(:job_id)
+        end
+      end
     end
   end
 end

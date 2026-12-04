@@ -179,7 +179,8 @@ module RailsSemanticLogger
           config[:job_logger] = RailsSemanticLogger::Sidekiq::JobLogger
           RailsSemanticLogger::Sidekiq::JobLogger.metrics = Rails.application.config.rails_semantic_logger.metrics
 
-          # Add back the default console logger (unless the app declared its own appenders, or one exists)
+          # The server appenders, unless an earlier call in this process added them (see
+          # RailsSemanticLogger.add_server_appenders).
           RailsSemanticLogger.add_server_appenders
 
           # Replace default error handler when present

@@ -87,6 +87,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   (its `run_at`) until a worker started it. Both go through `Delayed::Worker.logger`, and are turned
   off with `config.rails_semantic_logger.metrics = false`. A job that Active Job runs on Delayed Job
   is recorded under both systems, `active_job` and `delayed_job`.
+- `RailsSemanticLogger.add_server_appenders` adds the `add_server` appenders once per process, so
+  that a process that is a server in more than one way, such as `rails server` that also starts a
+  Delayed Job worker, or a Puma master whose `on_booted` hook runs again on each phased restart, no
+  longer writes each entry twice. A process forked from one that added them inherits them. Once they have
+  all been removed, such as by `SemanticLogger.clear_appenders!`, it adds them again.
 - Remove the support for Sidetiq, which has not been maintained since 2016: its logger is no longer
   replaced.
 - Action Dispatch: log a redirect declared in the routes, such as `get "/old", to: redirect("/new")`,

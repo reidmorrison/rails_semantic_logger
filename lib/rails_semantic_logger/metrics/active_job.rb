@@ -3,8 +3,9 @@ module RailsSemanticLogger
     # Records the metrics of Active Job. Enqueuing and performing a job follow OpenTelemetry's
     # messaging conventions, with `active_job` as the messaging system, as OpenTelemetry's
     # active_job instrumentation names it. The rest has no convention, so it is named under
-    # `active_job`, the system's name. So are the job's class and adapter, as the conventions require
-    # of an attribute specific to one system.
+    # `rails.active_job`, as the metrics of every other Rails component are under `rails.<component>`,
+    # never under OpenTelemetry's `messaging`. So are the job's class and adapter, as the conventions
+    # require of an attribute specific to one system.
     #
     # A job that Active Job runs on Sidekiq is also recorded by Sidekiq's job logger, under the
     # messaging system `sidekiq`: sum one system or the other, never both.
@@ -17,8 +18,8 @@ module RailsSemanticLogger
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[
         messaging.system.name messaging.destination.name messaging.operation.name messaging.operation.type
-        active_job.job.class active_job.adapter.name active_job.step.name
-        active_job.step.interrupted error.type
+        rails.active_job.job.class rails.active_job.adapter.name rails.active_job.step.name
+        rails.active_job.step.interrupted error.type
       ].freeze
 
       SYSTEM = "active_job".freeze
@@ -51,7 +52,7 @@ module RailsSemanticLogger
         end
 
         dimensions = operation_dimensions("enqueue_all", "send")
-        dimensions["active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
+        dimensions["rails.active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
         failure = enqueue_all_failure(jobs, sent ? sent.size : count, error)
         dimensions["error.type"] = failure if failure
         time("messaging.client.operation.duration", event, dimensions)
@@ -69,7 +70,7 @@ module RailsSemanticLogger
         due = [to_time(job.scheduled_at), to_time(job.enqueued_at)].compact.max
         return unless due
 
-        record_duration("active_job.queue.duration", [(Time.now - due) * 1000, 0].max, job_dimensions(job))
+        record_duration("rails.active_job.queue.duration", [(Time.now - due) * 1000, 0].max, job_dimensions(job))
       end
 
       def perform(event)
@@ -81,35 +82,35 @@ module RailsSemanticLogger
       end
 
       def enqueue_retry(event)
-        increment("active_job.retries", "{retry}", failure_dimensions(event.payload))
+        increment("rails.active_job.retries", "{retry}", failure_dimensions(event.payload))
       end
 
       def retry_stopped(event)
-        increment("active_job.exhausted_retries", "{job}", failure_dimensions(event.payload))
+        increment("rails.active_job.exhausted_retries", "{job}", failure_dimensions(event.payload))
       end
 
       def discard(event)
-        increment("active_job.discards", "{job}", failure_dimensions(event.payload))
+        increment("rails.active_job.discards", "{job}", failure_dimensions(event.payload))
       end
 
       # Continuations (Rails 8.1+).
       def interrupt(event)
-        increment("active_job.interrupts", "{interrupt}", job_dimensions(event.payload[:job]))
+        increment("rails.active_job.interrupts", "{interrupt}", job_dimensions(event.payload[:job]))
       end
 
       def resume(event)
-        increment("active_job.resumes", "{resume}", job_dimensions(event.payload[:job]))
+        increment("rails.active_job.resumes", "{resume}", job_dimensions(event.payload[:job]))
       end
 
       def step(event)
         payload    = event.payload
         dimensions = job_dimensions(payload[:job])
-        dimensions["active_job.step.name"]        = payload[:step].name.to_s if payload[:step]
-        dimensions["active_job.step.interrupted"] = payload[:interrupted] == true
+        dimensions["rails.active_job.step.name"]        = payload[:step].name.to_s if payload[:step]
+        dimensions["rails.active_job.step.interrupted"] = payload[:interrupted] == true
         # An interrupted step raises Interrupt through the instrumentation, which is not a failure.
         error = payload[:exception_object] unless payload[:interrupted]
         dimensions["error.type"] = error_type(error) if error
-        time("active_job.step.duration", event, dimensions)
+        time("rails.active_job.step.duration", event, dimensions)
       end
 
       private
@@ -133,7 +134,7 @@ module RailsSemanticLogger
         end
 
         dimensions = job_dimensions(job).merge(operation_dimensions(operation, "send"))
-        dimensions["active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
+        dimensions["rails.active_job.adapter.name"] = adapter_name(payload[:adapter]) if payload[:adapter]
         failure = failure_type(error, payload[:aborted])
         dimensions["error.type"] = failure if failure
         time("messaging.client.operation.duration", event, dimensions)
@@ -143,7 +144,7 @@ module RailsSemanticLogger
         {
           "messaging.system.name"      => SYSTEM,
           "messaging.destination.name" => job.queue_name.to_s,
-          "active_job.job.class"       => class_name(job.class)
+          "rails.active_job.job.class" => class_name(job.class)
         }
       end
 

@@ -16,7 +16,9 @@ module RailsSemanticLogger
     # bounded as Rails' text was. A String alone, such as the HTML of a Turbo Stream, cannot be
     # filtered: only its first 300 characters are logged. So a key always holds values of one type (a
     # Hash under "<key>", a String under "<key>_text", an Integer under "<key>_length"), whatever the
-    # data. A subscription's identifier, and the command that a client sent, are bounded the same way.
+    # data. A subscription's identifier, and the command that a client sent, are bounded the same way,
+    # as are the names that a client sends: the channel that it subscribes to, and the action that it
+    # asks for.
     #
     # Each caller gives its own Action Cable configuration (see .filter), so that this module holds
     # no configuration of its own: it only keeps the filter that it last built, for as long as the
@@ -89,6 +91,19 @@ module RailsSemanticLogger
         return {command: name} if name.is_a?(String) && name.length <= MAX_LENGTH
 
         text_payload(:command, text(filtered(name, filter)))
+      end
+
+      # Returns [Hash] the payload fields that log a name that a client sent, such as the channel that
+      # it subscribes to, or the action that it asks a channel for: under the given key while it is a
+      # String or Symbol of at most MAX_LENGTH characters, as Action Cable names a channel or an action,
+      # otherwise as text cut short at MAX_LENGTH characters under "<key>_text", with the length of the
+      # whole text under "<key>_length" (see .payload), so that a client cannot make an entry as large
+      # as what it sends. Empty when there is none.
+      def self.name_payload(key, name)
+        return {} if name.nil?
+        return {key => name} if (name.is_a?(String) || name.is_a?(Symbol)) && name.length <= MAX_LENGTH
+
+        text_payload(key, name.is_a?(Symbol) ? name.to_s : text(name))
       end
 
       # The fields of data that is already filtered: a Hash when it is small and plain, otherwise text.

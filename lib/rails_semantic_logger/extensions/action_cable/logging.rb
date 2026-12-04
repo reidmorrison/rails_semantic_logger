@@ -218,7 +218,8 @@ module RailsSemanticLogger
           # without calling it, rather than calling `<` on whatever object a client names.
           return super if channel && ::ActionCable::Channel::Base > channel # rubocop:disable Style/YodaCondition
 
-          logger.error(message: "Subscription class not found", payload: {channel_class: channel_name})
+          logger.error(message: "Subscription class not found",
+                       payload: LoggedData.name_payload(:channel_class, channel_name))
         end
 
         # Copied.
@@ -257,7 +258,7 @@ module RailsSemanticLogger
             message: "Unable to process action",
             payload: {
               channel_class: self.class.name,
-              action:        action,
+              **LoggedData.name_payload(:action, action),
               **(arguments.empty? ? {} : LoggedData.payload(:data, arguments, parameter_filter))
             }.compact
           )

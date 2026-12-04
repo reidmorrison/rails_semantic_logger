@@ -270,7 +270,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   execute command`, or on Rails 8.2 in Rails' own text line about the message. A command or a
   message that a client sent is no longer logged in an error entry, as it may hold a secret: only
   its command (`command` while it is a String of at most 300 characters, otherwise `command_text`
-  and `command_length`) and the subscription that it names. The actions, transmissions,
+  and `command_length`) and the subscription that it names. The names that a client sends, the
+  channel of a subscription class not found and an action that a channel cannot process, are bounded
+  the same way (`channel_class` or `channel_class_text`, `action` or `action_text`, with their
+  `_length`). The actions, transmissions,
   subscription confirmations and rejections, and broadcasts are logged from the events that Action
   Cable instruments, so they are not built at all below `:debug`, and carry the connection's log tags
   (`config.action_cable.log_tags`, and those that `connect` adds), as Rails' lines did, wherever they

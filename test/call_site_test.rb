@@ -225,6 +225,24 @@ class CallSiteTest < ActiveSupport::TestCase
 
         assert_nil RailsSemanticLogger::ApplicationFrame.in_backtrace(exception, app_cleaner).call_site
       end
+
+      # As for Rails' Processing and Completed entries, which it logs around the action, inside the
+      # application's Rack middleware.
+      it "stops where the router dispatched the request" do
+        router     = BacktraceFrame.new("/gems/actionpack/lib/action_dispatch/journey/router.rb", 30, "serve")
+        middleware = BacktraceFrame.new("/app/middleware/tenant_middleware.rb", 12, "call")
+        exception  = exception_with(router, middleware)
+
+        assert_nil RailsSemanticLogger::ApplicationFrame.in_backtrace(exception, app_cleaner).call_site
+      end
+
+      it "goes on past another method of the router" do
+        router = BacktraceFrame.new("/gems/actionpack/lib/action_dispatch/journey/router.rb", 50, "recognize")
+        app    = BacktraceFrame.new("/app/models/order.rb", 12, "submit")
+        site   = RailsSemanticLogger::ApplicationFrame.in_backtrace(exception_with(router, app), app_cleaner).call_site
+
+        assert_equal ["/app/models/order.rb", 12], site.file_name_and_line
+      end
     end
   end
 

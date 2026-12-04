@@ -279,6 +279,30 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   and count the messages broadcast as `rails.action_cable.broadcasts` (`{broadcast}`), by
   `error.type` only, as the names of broadcastings are not a fixed set. Action Cable had no metric
   before.
+- Action Cable: count the subscriptions that channels confirmed and rejected as
+  `rails.action_cable.subscriptions` (`{subscription}`), by `rails.action_cable.channel` (the channel
+  class) and `rails.action_cable.subscription.status` (`confirmed` or `rejected`). Report the state of
+  the process's Action Cable server each time the metrics are collected, as up-down counters:
+  `rails.action_cable.connection.count`, its open WebSocket connections, and while it has any, its
+  worker pool's `rails.action_cable.worker_pool.pending_tasks`, the work waiting for a thread,
+  `rails.action_cable.worker_pool.thread.count` by `rails.action_cable.worker_pool.thread.state`
+  (`busy` or `idle`), and `rails.action_cable.worker_pool.thread.limit`. Only once Action Cable has
+  built its server, so an application that does not use it reports none.
+- Active Record: record `rails.active_record.transaction.duration`, a histogram in seconds of each
+  transaction that reached the database, by `rails.active_record.transaction.outcome` (`commit`,
+  `rollback`, `restart` or `incomplete`), `db.system.name` and `db.namespace` (Rails 7.1+ instruments
+  them as `transaction.active_record`).
+- Puma: add a Puma plugin, `plugin :rails_semantic_logger` in `config/puma.rb`, which reports the
+  state of Puma's thread pool each time the metrics are collected, as up-down counters:
+  `puma.thread_pool.thread.count` by `puma.thread_pool.thread.state` (`busy` or `idle`),
+  `puma.thread_pool.thread.limit` (`max_threads`), and `puma.thread_pool.pending_requests` (Puma's
+  `backlog`). In cluster mode the master reports each worker's last reading, by `puma.worker.index`,
+  when it preloads the application, Puma's default with more than one worker.
+- Sidekiq: with `config.rails_semantic_logger.sidekiq_queue_depth = true`, report how many jobs wait
+  in each queue, as the gauge `sidekiq.queue.depth`, and how long the oldest of them has waited, as
+  the gauge `sidekiq.queue.latency` in seconds, by `messaging.destination.name`. Off by default, as
+  they read Redis each time the metrics are collected; each Sidekiq server process reads them, and
+  only while a metric appender collects the metrics.
 - Record `rails.cache.operation.duration`, a histogram in seconds of each operation on an
   `ActiveSupport::Cache` store, by `rails.cache.operation.name` (`read`, `write`, `fetch_hit`,
   `generate`, `delete`, `exist`, ...), `rails.cache.store`, and `rails.cache.hit` for a read. The

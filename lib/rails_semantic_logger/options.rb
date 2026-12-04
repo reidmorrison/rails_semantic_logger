@@ -108,6 +108,17 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.solid_queue_queue_depth = true
   #
+  # * Report how many jobs wait in each of Sidekiq's queues, and how long the oldest of them has
+  #   waited: the gauges `sidekiq.queue.depth` and `sidekiq.queue.latency`, by
+  #   `messaging.destination.name`.
+  #
+  #     Off by default, as they read Redis each time the metrics are collected, with two commands for
+  #     each queue. Every Sidekiq server process reads them, as Sidekiq has no supervisor, and only
+  #     while a metric appender collects the metrics, `metrics` is on, and Sidekiq's logger is
+  #     replaced. Set it in `config/application.rb` or `config/environments/*.rb`.
+  #
+  #     config.rails_semantic_logger.sidekiq_queue_depth = true
+  #
   # * Do not redact the application's filter parameters from every log entry.
   #
   #   Rails filters `config.filter_parameters` only from the request parameters that it logs. By
@@ -144,7 +155,7 @@ module RailsSemanticLogger
     # `config/initializers/*`, which Rails loads later) has no effect.
     LOGGER_INIT_SETTINGS = %i[
       semantic metrics replace_sidekiq_logger replace_solid_queue_logger replace_delayed_job_logger
-      solid_queue_queue_depth
+      solid_queue_queue_depth sidekiq_queue_depth
     ].freeze
 
     # Settings consumed as Rails finishes initializing (`config.after_initialize`),
@@ -207,6 +218,7 @@ module RailsSemanticLogger
       @replace_solid_queue_logger = true
       @replace_delayed_job_logger = true
       @solid_queue_queue_depth    = false
+      @sidekiq_queue_depth        = false
       @redact_filter_parameters   = true
       @slow_query_duration        = nil
       @slow_query_log_level       = nil

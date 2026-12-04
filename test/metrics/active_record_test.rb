@@ -61,6 +61,57 @@ module Metrics
         end
       end
 
+      describe "transactions" do
+        def transaction_metrics(&block)
+          semantic_logger_metrics(&block).select { |metric| metric.name == "rails.active_record.transaction.duration" }
+        end
+
+        def outcomes(metrics)
+          metrics.map { |metric| metric.dimensions["rails.active_record.transaction.outcome"] }
+        end
+
+        it "records a transaction rolled back, with the database's system and namespace" do
+          metrics = transaction_metrics do
+            Sample.transaction do
+              Sample.create!(name: "rolled back")
+              raise ActiveRecord::Rollback
+            end
+          end
+
+          assert_metric(metrics, name: "rails.active_record.transaction.duration", kind: :histogram, unit: "s",
+                                 value: Float,
+                                 dimensions: {"db.system.name" => "sqlite", "db.namespace" => "test",
+                                              "rails.active_record.transaction.outcome" => "rollback"})
+        end
+
+        it "records a transaction committed, as a nested one that a savepoint holds" do
+          # Rolled back, as the database is checked in.
+          metrics = transaction_metrics do
+            Sample.transaction do
+              Sample.create!(name: "outer")
+              Sample.transaction(requires_new: true) { Sample.create!(name: "committed") }
+              raise ActiveRecord::Rollback
+            end
+          end
+
+          assert_equal %w[commit rollback], outcomes(metrics)
+        end
+
+        it "records no transaction that never reached the database" do
+          assert_empty(transaction_metrics { Sample.transaction { nil } })
+        end
+
+        it "records a transaction without the database when the event names no connection" do
+          subscriber = RailsSemanticLogger::Metrics::ActiveRecord.new
+          event      = ActiveSupport::Notifications::Event.new("transaction.active_record", 1.second.ago, Time.zone.now,
+                                                               "1", {outcome: :restart})
+          metrics    = semantic_logger_metrics { subscriber.transaction(event) }
+
+          assert_metric(metrics, name:       "rails.active_record.transaction.duration",
+                                 dimensions: {"rails.active_record.transaction.outcome" => "restart"})
+        end
+      end
+
       it "leaves out queries served from the query cache" do
         metrics = semantic_logger_metrics do
           Sample.cache do

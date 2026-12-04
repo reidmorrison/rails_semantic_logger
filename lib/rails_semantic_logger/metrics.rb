@@ -8,6 +8,7 @@ module RailsSemanticLogger
   # meter for each component, never one for each controller or job class, which are dimensions.
   module Metrics
     autoload :ActionCable, "rails_semantic_logger/metrics/action_cable"
+    autoload :ActionCableServer, "rails_semantic_logger/metrics/action_cable_server"
     autoload :ActionController, "rails_semantic_logger/metrics/action_controller"
     autoload :ActionMailer, "rails_semantic_logger/metrics/action_mailer"
     autoload :ActionView, "rails_semantic_logger/metrics/action_view"
@@ -17,6 +18,8 @@ module RailsSemanticLogger
     autoload :Cache, "rails_semantic_logger/metrics/cache"
     autoload :Mongo, "rails_semantic_logger/metrics/mongo"
     autoload :ConnectionPools, "rails_semantic_logger/metrics/connection_pools"
+    autoload :Puma, "rails_semantic_logger/metrics/puma"
+    autoload :SidekiqQueues, "rails_semantic_logger/metrics/sidekiq_queues"
     autoload :SolidQueue, "rails_semantic_logger/metrics/solid_queue"
     autoload :SolidQueueQueues, "rails_semantic_logger/metrics/solid_queue_queues"
     autoload :Subscriber, "rails_semantic_logger/metrics/subscriber"
@@ -51,17 +54,29 @@ module RailsSemanticLogger
       subscribers.each { |subscriber, namespace| const_get(subscriber).attach_to(namespace) }
       ConnectionPools.attach
       SolidQueueQueues.attach if solid_queue_queues && defined?(::SolidQueue)
+      @attached = true
+    end
+
+    # Whether the Rails metrics are recorded in this process: once the engine has attached them, as it
+    # does unless `config.rails_semantic_logger.metrics` is false. Asked by the recorders that something
+    # other than the engine attaches, such as Puma's plugin, so that the option turns them off too.
+    def self.attached?
+      @attached ? true : false
     end
 
     # Returns [Array<Class>] the recorders of the Rails metrics, each of which names the dimension keys
-    # it records: the subscribers, the connection pools, the Solid Queue queues, the request middleware,
-    # the Sidekiq and Delayed Job job loggers, and the MongoDB commands.
+    # it records: the subscribers, the connection pools, the Action Cable server, the Solid Queue and
+    # Sidekiq queues, Puma's thread pool, the request middleware, the Sidekiq and Delayed Job job
+    # loggers, and the MongoDB commands.
     def self.recorders
       [
         RailsSemanticLogger::Rack::Metrics,
         *SUBSCRIBERS.keys.map { |subscriber| const_get(subscriber) },
         ConnectionPools,
+        ActionCableServer,
         SolidQueueQueues,
+        SidekiqQueues,
+        Puma,
         RailsSemanticLogger::Sidekiq::JobLogger,
         RailsSemanticLogger::DelayedJob::JobLogger,
         Mongo

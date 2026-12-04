@@ -12,13 +12,15 @@ open http://localhost:3301     # Grafana: the Rails, Database, Jobs, Overview, L
 open http://localhost:3300     # the app
 ```
 
-The `traffic` service sends a steady mix of requests. For a burst, a burst of
-errors, or to use up the database connections:
+The `traffic` service sends a steady mix of requests, and keeps a few chat clients connected to Action
+Cable. For a burst, a burst of errors, to use up the database connections, or a burst of busy chat
+clients:
 
 ```sh
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
 docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
+docker compose -f demo/compose.yml run --rm traffic bin/rails demo:cable
 ```
 
 The app's version is the time it started. Restart it to release a new version, which every dashboard
@@ -52,6 +54,10 @@ and dashboards that the generator writes.
 | `GET /account/return?to=` | Redirects to `to`: a path of the app, another host, or a path relative URL, which Rails reports as unsafe redirects (a path relative one as open too) |
 | `GET /imports` | Enqueues an `ImportJob`, which Active Job continues step by step: interrupted before its isolated last step, then resumed |
 | `GET /totals` | Eight threads that each hold a connection, more than the pool has. Only `demo:connections` calls it |
+| `/cable` | Action Cable, with Solid Cable in a database of its own, so that `ReportJob` broadcasts from its worker. `ChatChannel` rejects a subscription to any room but `lobby`, `orders` and `support`, and its `speak` action takes a moment, then broadcasts to the room. The traffic chats through `lib/tasks/demo_cable_client.rb`, a small WebSocket client: one client in five first asks for the `private` room |
+
+A signup whose email is taken rolls its transaction back, for the Database dashboard's transactions.
+`config/puma.rb` enables Rails Semantic Logger's Puma plugin, for the Rails dashboard's Puma row.
 
 Every log entry of a request carries the `request_id` and `user_id` named tags, and the trace id of
 the `traceparent` header that the traffic sends, so the Logs dashboard can follow one request or one

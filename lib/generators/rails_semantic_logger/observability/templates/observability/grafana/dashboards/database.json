@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-database",
   "title": "Database",
-  "description": "Queries, the actions that run them, and connection pools, from the Active Record, MongoDB and Action Controller metrics that Rails Semantic Logger records.",
+  "description": "Queries, the actions that run them, transactions, and connection pools, from the Active Record, MongoDB and Action Controller metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "database"
@@ -600,6 +600,146 @@
       "options": {},
       "description": "The most threads waiting for a connection, by pool and process. Each process is read once per metric interval, so a short wait can be missed. Any that stay above 0 need a larger pool, or fewer threads.",
       "id": 13
+    },
+    {
+      "type": "row",
+      "title": "Transactions",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 14
+    },
+    {
+      "type": "timeseries",
+      "title": "Transactions by outcome",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 50,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_record.transaction.outcome'] = '', 'no outcome', Attributes['rails.active_record.transaction.outcome']) AS outcome,\n       sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.active_record.transaction.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, outcome\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "displayName": "${__field.labels.outcome}",
+          "links": [
+            {
+              "title": "Show the logs of the transactions",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=TRANSACTION"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Transactions per second that reached the database, from rails.active_record.transaction.duration, by how they ended: commit, rollback, restart (rolled back to its start and begun again), or incomplete (neither, such as when its thread was killed). A nested transaction with requires_new: true, a savepoint, counts too. The links find the BEGIN, COMMIT and ROLLBACK statements, which are logged at debug.",
+      "id": 15
+    },
+    {
+      "type": "timeseries",
+      "title": "Transaction latency",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 50,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, q[1] AS p50, q[2] AS p95, q[3] AS p99\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         quantilesExactWeighted(0.5, 0.95, 0.99)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.active_record.transaction.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p50, p95 and p99 of rails.active_record.transaction.duration: from each transaction's BEGIN, or SAVEPOINT, until it ended, the time it held its locks and its connection.",
+      "interval": "30s",
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "Transactions rolled back",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 50,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time,\n       sumIf(Count, Attributes['rails.active_record.transaction.outcome'] = 'rollback') / sum(Count) AS rolled_back\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.active_record.transaction.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time\nHAVING sum(Count) > 0\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "displayName": "rolled back",
+          "links": [
+            {
+              "title": "Show the logs of the transactions",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-search=TRANSACTION"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The share of the transactions that rolled back, from rails.active_record.transaction.duration: a validation that failed, an exception, or ActiveRecord::Rollback. A rise without a change of release often means errors in the code that runs inside transactions.",
+      "id": 17
     }
   ],
   "annotations": {

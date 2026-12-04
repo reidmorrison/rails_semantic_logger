@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-rails",
   "title": "Rails",
-  "description": "Requests, controller events, views, cache, mail and Active Storage, from the Rails metrics that Rails Semantic Logger records.",
+  "description": "Requests, Puma's threads, controller events, views, cache, mail, Active Storage and Action Cable, from the Rails metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "rails"
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName IN ('puma.thread_pool.thread.count', 'rails.action_cable.connection.count') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName IN ('puma.thread_pool.thread.count', 'rails.action_cable.connection.count') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -305,11 +305,196 @@
     },
     {
       "type": "row",
-      "title": "Controller events",
+      "title": "Puma",
       "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 29
+    },
+    {
+      "type": "timeseries",
+      "title": "Puma threads",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, state AS series, sum(latest) AS threads\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         if(MetricName = 'puma.thread_pool.thread.limit', 'limit', Attributes['puma.thread_pool.thread.state']) AS state,\n         Attributes['puma.worker.index'] AS worker, ResourceAttributes['service.instance.id'] AS instance,\n         argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName IN ('puma.thread_pool.thread.count', 'puma.thread_pool.thread.limit') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, state, worker, instance\n)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Puma's busy and idle threads, and the most it starts (max_threads), from puma.thread_pool.thread.count and puma.thread_pool.thread.limit: the last reading of each process, and in cluster mode of each worker, added together. Busy threads that reach the limit leave new requests waiting. Reported only with plugin :rails_semantic_logger in config/puma.rb, by Puma's own process: in cluster mode the master, which reads each worker's.",
+      "id": 26
+    },
+    {
+      "type": "timeseries",
+      "title": "Puma thread use by process",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 26,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time,\n       concat(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')', if(Attributes['puma.worker.index'] = '', '', concat(' worker ', Attributes['puma.worker.index']))) AS series,\n       ResourceAttributes['service.instance.id'] AS process,\n       maxIf(Value, MetricName = 'puma.thread_pool.thread.count') / maxIf(Value, MetricName = 'puma.thread_pool.thread.limit') AS used\nFROM otel.otel_metrics_sum\nWHERE (MetricName = 'puma.thread_pool.thread.limit'\n       OR (MetricName = 'puma.thread_pool.thread.count' AND Attributes['puma.thread_pool.thread.state'] = 'busy'))\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, process\nHAVING maxIf(Value, MetricName = 'puma.thread_pool.thread.limit') > 0\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this process",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-process=${__field.labels.process:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The highest share of its threads that each Puma process, or in cluster mode each worker, had busy: one can run out of threads while the others have some free. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
+      "id": 27
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests waiting for a Puma thread",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 26,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid']), ' (', substring(ResourceAttributes['service.instance.id'], 1, 8), ')', if(Attributes['puma.worker.index'] = '', '', concat(' worker ', Attributes['puma.worker.index']))) AS series, ResourceAttributes['service.instance.id'] AS process, max(Value) AS waiting\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'puma.thread_pool.pending_requests' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, series, process\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "displayName": "${__field.labels.series}",
+          "links": [
+            {
+              "title": "Show the logs of this process",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&var-process=${__field.labels.process:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The most requests that Puma had read and that waited for a thread (its backlog), from puma.thread_pool.pending_requests, by process, and in cluster mode by worker. Each is read once per metric interval, so a short wait can be missed: the request queue time shows every wait. Any that stay above 0 need more threads or processes. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
+      "id": 28
+    },
+    {
+      "type": "row",
+      "title": "Controller events",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 34,
         "w": 24,
         "h": 1
       },
@@ -325,7 +510,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 35,
         "w": 6,
         "h": 8
       },
@@ -368,7 +553,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 26,
+        "y": 35,
         "w": 6,
         "h": 8
       },
@@ -411,7 +596,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 26,
+        "y": 35,
         "w": 6,
         "h": 8
       },
@@ -454,7 +639,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 26,
+        "y": 35,
         "w": 6,
         "h": 8
       },
@@ -494,7 +679,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 43,
         "w": 24,
         "h": 1
       },
@@ -510,7 +695,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -545,7 +730,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 35,
+        "y": 44,
         "w": 12,
         "h": 8
       },
@@ -579,7 +764,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 52,
         "w": 24,
         "h": 1
       },
@@ -595,7 +780,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       },
@@ -638,7 +823,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       },
@@ -674,7 +859,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       },
@@ -710,7 +895,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 44,
+        "y": 53,
         "w": 6,
         "h": 8
       },
@@ -750,7 +935,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 61,
         "w": 24,
         "h": 1
       },
@@ -766,7 +951,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 62,
         "w": 8,
         "h": 8
       },
@@ -809,7 +994,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 53,
+        "y": 62,
         "w": 8,
         "h": 8
       },
@@ -845,7 +1030,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 53,
+        "y": 62,
         "w": 8,
         "h": 8
       },
@@ -888,7 +1073,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 70,
         "w": 24,
         "h": 8
       },
@@ -912,6 +1097,148 @@
       "options": {},
       "description": "Each operation of each kind of service, by p95 of rails.active_storage.operation.duration, with its p50, its mean, and the calls that raised.",
       "id": 14
+    },
+    {
+      "type": "row",
+      "title": "Action Cable",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 78,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 33
+    },
+    {
+      "type": "timeseries",
+      "title": "WebSocket connections",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, sum(latest) AS connections\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName = 'rails.action_cable.connection.count' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, instance\n)\nGROUP BY time\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "links": [
+            {
+              "title": "Show the logs of Action Cable",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-logger=ActionCable"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The WebSocket connections open to Action Cable, from rails.action_cable.connection.count: the last reading of each process, added together. A process that ended during an interval still counts in it.",
+      "id": 30
+    },
+    {
+      "type": "timeseries",
+      "title": "Subscriptions by channel",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.action_cable.channel'] = '', 'no channel', Attributes['rails.action_cable.channel']) AS channel,\n       Attributes['rails.action_cable.subscription.status'] AS status, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.action_cable.subscriptions' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, channel, status\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "displayName": "${__field.labels.channel} ${__field.labels.status}",
+          "links": [
+            {
+              "title": "Show the logs of this channel's subscriptions",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${process:queryparam}&${__url_time_range}&var-logger=ActionCable&var-search=${__field.labels.channel:percentencode}%20transmitted%20the%20subscription"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Subscriptions per second, from rails.action_cable.subscriptions, by channel and whether the channel confirmed or rejected them. Many rejected can mean clients that subscribe without the right to. The links find the entries that Action Cable logs at debug.",
+      "id": 31
+    },
+    {
+      "type": "timeseries",
+      "title": "Action Cable worker pool",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 79,
+        "w": 8,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, series, sum(latest) AS value\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         multiIf(MetricName = 'rails.action_cable.worker_pool.pending_tasks', 'pending tasks',\n                 MetricName = 'rails.action_cable.worker_pool.thread.limit', 'thread limit',\n                 concat(Attributes['rails.action_cable.worker_pool.thread.state'], ' threads')) AS series,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum\n  WHERE MetricName IN ('rails.action_cable.worker_pool.pending_tasks', 'rails.action_cable.worker_pool.thread.count', 'rails.action_cable.worker_pool.thread.limit') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\n  GROUP BY time, series, instance\n)\nGROUP BY time, series\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "The work waiting for a thread of Action Cable's worker pool, such as an action a client asked for or a message to send it, and the pool's busy and idle threads and their limit (config.action_cable.worker_pool_size), from the last reading of each process, added together. Reported only while a process has connections. Pending tasks that stay above 0 mean the pool is too small, or the channels' actions too slow.",
+      "id": 32
     }
   ],
   "annotations": {

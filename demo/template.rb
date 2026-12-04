@@ -14,6 +14,10 @@ gem "rails_semantic_logger", path: File.expand_path("..", __dir__)
 # Queue panels have data to show.
 gem "solid_queue"
 
+# Carries Action Cable's broadcasts through the database, as a Rails 8 application does in production,
+# so that a job, which runs in a process of its own, can broadcast to the app's WebSocket clients.
+gem "solid_cable"
+
 # Every log entry carries the request id, the user that the traffic tasks claim to be, and the trace id
 # of the W3C traceparent header that they send, as a proxy or a tracing agent would, so that a log
 # search can follow one request, one user, or one trace. Semantic Logger sends the trace_id named tag
@@ -380,6 +384,8 @@ def add_demo_job
           raise EmptyReport, "Report \#{report_id} has no rows" if (report_id % 10).zero?
           raise ReportStoreUnavailable, "Report store unavailable" if rand < 0.2
         end
+        # Tells the clients in the orders room, from the job's own process, through Solid Cable.
+        ActionCable.server.broadcast("chat:orders", {report_id: report_id, status: "stored"})
       end
     end
   RUBY
@@ -433,9 +439,95 @@ def add_solid_queue
   RUBY
 end
 
-# The demo:traffic, demo:spike, demo:errors and demo:connections tasks.
+# A chat over Action Cable, its broadcasts carried by Solid Cable, in a database of its own as a Rails 8
+# application does in production, for the Rails dashboard's Action Cable panels: the traffic tasks open
+# WebSocket connections, subscribe to rooms, one of which the channel rejects, and speak in them, which
+# the channel broadcasts to the room, as ReportJob does from its own process.
+def add_action_cable
+  generate "solid_cable:install"
+
+  # After the queue database of development that add_solid_queue adds, at its indentation.
+  gsub_file "config/database.yml", "    migrations_paths: db/queue_migrate\n", <<~YAML.indent(2)
+      migrations_paths: db/queue_migrate
+    cable:
+      <<: *default
+      database: storage/development_cable.sqlite3
+      migrations_paths: db/cable_migrate
+  YAML
+  raise "config/database.yml has no development queue database to add the cable one after" unless
+    File.read("config/database.yml").include?("development_cable")
+
+  file "config/cable.yml", <<~YAML, force: true
+    # Solid Cable in development, the demo's environment, so that a job, which runs in a process of its
+    # own, can broadcast to the app's clients.
+    development:
+      adapter: solid_cable
+      connects_to:
+        database:
+          writing: cable
+      polling_interval: 0.1.seconds
+      message_retention: 1.day
+
+    test:
+      adapter: test
+  YAML
+
+  file "app/channels/application_cable/connection.rb", <<~RUBY, force: true
+    module ApplicationCable
+      # Identifies each connection by the user that the traffic tasks claim to be, and refuses one without.
+      class Connection < ActionCable::Connection::Base
+        identified_by :user_id
+
+        def connect
+          self.user_id = request.headers["X-Demo-User"].presence || reject_unauthorized_connection
+        end
+      end
+    end
+  RUBY
+
+  file "app/channels/application_cable/channel.rb", <<~RUBY, force: true
+    module ApplicationCable
+      class Channel < ActionCable::Channel::Base
+      end
+    end
+  RUBY
+
+  file "app/channels/chat_channel.rb", <<~RUBY, force: true
+    # A chat in a few rooms. A client that asks for any other room, such as the private one, is rejected.
+    # Each message takes a moment to handle, as one that wrote to the database would, so that many at once
+    # wait for a thread of Action Cable's worker pool.
+    class ChatChannel < ApplicationCable::Channel
+      ROOMS = %w[lobby orders support].freeze
+
+      def subscribed
+        return reject unless ROOMS.include?(params[:room])
+
+        stream_from "chat:\#{params[:room]}"
+      end
+
+      def speak(data)
+        sleep(rand(0.05..0.3))
+        ActionCable.server.broadcast("chat:\#{params[:room]}", {user: user_id, text: data["text"].to_s.first(100)})
+      end
+    end
+  RUBY
+end
+
+# Reports Puma's thread pool, with the Puma plugin that Rails Semantic Logger ships, for the Rails
+# dashboard's Puma panels.
+def add_puma_plugin
+  append_to_file "config/puma.rb", <<~RUBY
+
+    # Report Puma's threads and the requests waiting for one as metrics.
+    plugin :rails_semantic_logger
+  RUBY
+end
+
+# The demo:traffic, demo:spike, demo:errors, demo:connections and demo:cable tasks, and the WebSocket
+# client that they chat with.
 def add_demo_traffic_tasks
   copy_file File.expand_path("files/lib/tasks/demo.rake", __dir__), "lib/tasks/demo.rake"
+  copy_file File.expand_path("files/lib/tasks/demo_cable_client.rb", __dir__), "lib/tasks/demo_cable_client.rb"
 end
 
 after_bundle do
@@ -451,5 +543,7 @@ after_bundle do
   add_demo_import_job
   add_demo_job
   add_solid_queue
+  add_action_cable
+  add_puma_plugin
   add_demo_traffic_tasks
 end

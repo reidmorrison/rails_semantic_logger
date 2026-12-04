@@ -1,5 +1,6 @@
 require "net/http"
 require "securerandom"
+require_relative "demo_cable_client"
 
 # Sends requests to the demo app over HTTP, as users would, from outside the app's process. It does
 # not load the app, so it adds no log entries or metrics of its own.
@@ -22,17 +23,42 @@ class DemoTraffic
   # last two of which Rails reports as unsafe redirects.
   RETURN_TO = %w[%2Forders https%3A%2F%2Fsign-in.example.com%2F orders%3Fstatus%3Dpaid].freeze
 
+  # The rooms of the demo's chat (see ChatChannel).
+  CHAT_ROOMS = %w[lobby orders support].freeze
+
   def initialize(url: ENV.fetch("APP_URL", "http://localhost:3300"))
     @uri = URI(url)
   end
 
-  # A steady mix of requests, for `seconds`, or until stopped when it is 0.
+  # A steady mix of requests, for `seconds`, or until stopped when it is 0, beside a few chat clients.
   def steady(seconds:)
     deadline = seconds.zero? ? nil : Time.now + seconds
+    chatters = Thread.new { chat(clients: 3, deadline: deadline) }
     until deadline && Time.now > deadline
       get(pick)
       sleep(rand(0.05..0.3))
     end
+    chatters.join
+  end
+
+  # Chat clients over Action Cable, until the deadline, or forever without one: each connects, subscribes
+  # to a room, and if the channel rejects it, to the lobby, then speaks every `pause` seconds, receiving
+  # what the room is sent, for 20 to 40 seconds, longer than the 10 seconds between the readings of the
+  # connections, then leaves, and connects again.
+  def chat(clients:, deadline: nil, pause: 0.5..2.0)
+    Array.new(clients) do
+      Thread.new do
+        until deadline && Time.now > deadline
+          chat_once(pause: pause, until_time: [Time.now + rand(20..40), deadline].compact.min)
+        end
+      end
+    end.each(&:join)
+  end
+
+  # A burst of busy chat clients, more than Action Cable's worker pool has threads for, so that their
+  # work waits for one.
+  def cable(clients: 8, seconds: 40)
+    chat(clients: clients, deadline: Time.now + seconds, pause: 0.1..0.5)
   end
 
   # A burst of concurrent requests, so that the request rate and latency move together.
@@ -68,6 +94,31 @@ class DemoTraffic
   end
 
   private
+
+  # Connects one chat client until `until_time`. One in five asks for the private room, which the channel
+  # rejects, then joins the lobby.
+  def chat_once(pause:, until_time:)
+    client = DemoCableClient.new(@uri, user: "user-#{rand(1..25)}")
+    unless client.open
+      sleep(1) # Do not spin while the app cannot be reached.
+      return
+    end
+
+    room = rand < 0.2 ? "private" : CHAT_ROOMS.sample
+    unless client.subscribe(room) == "confirm_subscription"
+      room = "lobby"
+      client.subscribe(room)
+    end
+    while Time.now < until_time && !client.closed?
+      client.speak("Hello from #{room}")
+      client.receive(rand(pause))
+    end
+  rescue SystemCallError, SocketError, IOError, JSON::ParserError => e
+    warn("/cable: #{e.class}: #{e.message}")
+    sleep(1)
+  ensure
+    client&.close
+  end
 
   def pick
     roll = rand(100)
@@ -110,5 +161,10 @@ namespace :demo do
   desc "Use up the demo app's database connections for 40 seconds"
   task :connections do
     DemoTraffic.new.connections
+  end
+
+  desc "Keep 8 busy chat clients connected to the demo app's Action Cable for 40 seconds"
+  task :cable do
+    DemoTraffic.new.cable
   end
 end

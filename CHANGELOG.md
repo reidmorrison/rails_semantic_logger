@@ -218,7 +218,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Active Job: record its metrics apart from its log entries, which no longer carry a `metric` (was
   `rails.job.<event>`). Enqueuing and performing follow OpenTelemetry's messaging conventions, with
   `messaging.system.name` `active_job`, `messaging.destination.name` (the queue) and
-  `active_job.job.class`:
+  `rails.active_job.job.class`:
   - `messaging.client.sent.messages`, a counter of the attempts to enqueue a job, by
     `messaging.operation.name` (`enqueue`, `enqueue_at`, `enqueue_all`), and `error.type` when the
     attempt failed: a successful one has none. A job that a callback halted or skipped is not
@@ -232,16 +232,18 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     as Sidekiq's enqueued only some jobs without saying which, the enqueued and the failed ones are
     counted by their queue and class if all share them, else by the system and the operation alone.
   - `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`,
-    `active_job.adapter.name`, and `error.type` (for `enqueue_all`, the exception it raised, `failed`
-    when no job was enqueued, and `partial` when only some were).
+    `rails.active_job.adapter.name`, and `error.type` (for `enqueue_all`, the exception it raised,
+    `failed` when no job was enqueued, and `partial` when only some were).
   - `messaging.process.duration`, how long the job ran, with `error.type` when it raised (`aborted`
     when a callback halted it).
-  - `active_job.queue.duration`, how long a job taken from its queue waited, from when it was due
-    until it started.
-  - Counters `active_job.retries`, `active_job.exhausted_retries`, `active_job.discards` (by
-    `error.type`), `active_job.interrupts` and `active_job.resumes`, and the histogram
-    `active_job.step.duration` (by `active_job.step.name`, `active_job.step.interrupted`, and
-    `error.type`).
+  - `rails.active_job.queue.duration`, how long a job taken from its queue waited, from when it was
+    due until it started.
+  - Counters `rails.active_job.retries`, `rails.active_job.exhausted_retries`,
+    `rails.active_job.discards` (by `error.type`), `rails.active_job.interrupts` and
+    `rails.active_job.resumes`, and the histogram `rails.active_job.step.duration` (by
+    `rails.active_job.step.name`, `rails.active_job.step.interrupted`, and `error.type`).
+  The names that OpenTelemetry does not define are under `rails.active_job`, as those of every other
+  Rails component are under `rails.<component>`, never under OpenTelemetry's `messaging`.
   A job that Active Job runs on Sidekiq is recorded under both systems, `active_job` and `sidekiq`.
 - Action Mailer: record `rails.action_mailer.delivery.duration` (was `rails.mailer.deliver`), by
   `rails.action_mailer.mailer` and `error.type`, and `rails.action_mailer.process.duration`, how long

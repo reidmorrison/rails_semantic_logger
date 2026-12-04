@@ -20,7 +20,7 @@ module Metrics
         {
           "messaging.system.name"      => "active_job",
           "messaging.destination.name" => "reports",
-          "active_job.job.class"       => "Metrics::ActiveJobTest::ReportJob"
+          "rails.active_job.job.class" => "Metrics::ActiveJobTest::ReportJob"
         }
       end
 
@@ -47,9 +47,9 @@ module Metrics
             kind:       :histogram,
             unit:       "s",
             dimensions: job_dimensions.merge(
-              "messaging.operation.name" => "enqueue",
-              "messaging.operation.type" => "send",
-              "active_job.adapter.name"  => "Test"
+              "messaging.operation.name"      => "enqueue",
+              "messaging.operation.type"      => "send",
+              "rails.active_job.adapter.name" => "Test"
             )
           )
         end
@@ -88,7 +88,7 @@ module Metrics
           raising = Class.new(ReportJob) { after_enqueue { raise ArgumentError, "after" } }
           metrics = semantic_logger_metrics { assert_raises(ArgumentError) { raising.perform_later } }
 
-          assert_equal([[1, sent_dimensions("enqueue").merge("active_job.job.class" => "_OTHER")]], sent(metrics))
+          assert_equal([[1, sent_dimensions("enqueue").merge("rails.active_job.job.class" => "_OTHER")]], sent(metrics))
           assert_equal "ArgumentError",
                        assert_metric(metrics, name: "messaging.client.operation.duration").dimensions["error.type"]
         end
@@ -141,7 +141,7 @@ module Metrics
 
           metric = assert_metric(metrics, name: "messaging.process.duration")
 
-          assert_equal "_OTHER", metric.dimensions["active_job.job.class"]
+          assert_equal "_OTHER", metric.dimensions["rails.active_job.job.class"]
         end
 
         it "records the exception class of a job that raised" do
@@ -160,7 +160,7 @@ module Metrics
 
           metrics = semantic_logger_metrics { job.perform_now }
 
-          latency = assert_metric(metrics, name: "active_job.queue.duration", kind: :histogram,
+          latency = assert_metric(metrics, name: "rails.active_job.queue.duration", kind: :histogram,
 dimensions: job_dimensions)
 
           assert_in_delta 60, latency.value, 5
@@ -171,7 +171,7 @@ dimensions: job_dimensions)
           job.enqueued_at  = 10.minutes.ago
           job.scheduled_at = 60.seconds.ago
 
-          latency = assert_metric(semantic_logger_metrics { job.perform_now }, name: "active_job.queue.duration")
+          latency = assert_metric(semantic_logger_metrics { job.perform_now }, name: "rails.active_job.queue.duration")
 
           assert_in_delta 60, latency.value, 5
         end
@@ -181,7 +181,7 @@ dimensions: job_dimensions)
           job.scheduled_at = 2.hours.ago
           job.enqueued_at  = 60.seconds.ago
 
-          latency = assert_metric(semantic_logger_metrics { job.perform_now }, name: "active_job.queue.duration")
+          latency = assert_metric(semantic_logger_metrics { job.perform_now }, name: "rails.active_job.queue.duration")
 
           assert_in_delta 60, latency.value, 5
         end
@@ -189,13 +189,13 @@ dimensions: job_dimensions)
         it "records no queue duration for a job performed at once with a wait" do
           metrics = semantic_logger_metrics { ReportJob.set(wait_until: Date.tomorrow).perform_now }
 
-          assert_empty(metrics.select { |metric| metric.name == "active_job.queue.duration" })
+          assert_empty(metrics.select { |metric| metric.name == "rails.active_job.queue.duration" })
         end
 
         it "records no queue duration for a job that was never enqueued" do
           metrics = semantic_logger_metrics { ReportJob.perform_now }
 
-          assert_empty(metrics.select { |metric| metric.name == "active_job.queue.duration" })
+          assert_empty(metrics.select { |metric| metric.name == "rails.active_job.queue.duration" })
         end
       end
 
@@ -297,19 +297,19 @@ dimensions: job_dimensions)
 
         it "records an interrupted step as interrupted, not as an error" do
           metric = assert_metric(record(interrupted: true, exception_object: RuntimeError.new("interrupt")),
-                                 name: "active_job.step.duration")
+                                 name: "rails.active_job.step.duration")
 
-          assert metric.dimensions["active_job.step.interrupted"]
+          assert metric.dimensions["rails.active_job.step.interrupted"]
           refute metric.dimensions.key?("error.type")
         end
 
         it "records the error.type of a step that raised" do
           metric = assert_metric(record(interrupted: false, exception_object: ArgumentError.new("boom")),
-                                 name: "active_job.step.duration")
+                                 name: "rails.active_job.step.duration")
 
-          refute metric.dimensions["active_job.step.interrupted"]
+          refute metric.dimensions["rails.active_job.step.interrupted"]
           assert_equal "ArgumentError", metric.dimensions["error.type"]
-          assert_equal "process_rows", metric.dimensions["active_job.step.name"]
+          assert_equal "process_rows", metric.dimensions["rails.active_job.step.name"]
         end
       end
 
@@ -319,8 +319,8 @@ dimensions: job_dimensions)
         subscriber = RailsSemanticLogger::Metrics::ActiveJob.new
         expected   = job_dimensions.merge("error.type" => "ArgumentError")
 
-        {enqueue_retry: "active_job.retries", retry_stopped: "active_job.exhausted_retries",
-discard: "active_job.discards"}.each do |event, name|
+        {enqueue_retry: "rails.active_job.retries", retry_stopped: "rails.active_job.exhausted_retries",
+discard: "rails.active_job.discards"}.each do |event, name|
           notification = ActiveSupport::Notifications::Event.new("#{event}.active_job", Time.now, Time.now, "1",
                                                                  {job: job, error: error})
           metrics = semantic_logger_metrics { subscriber.public_send(event, notification) }

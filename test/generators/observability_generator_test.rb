@@ -29,13 +29,13 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     # Enqueuing a job is timed, whether it is sent or fails.
     "messaging.client.sent.messages"                => "messaging.client.operation.duration",
     # Active Job retries, gives up on, or discards a job while it performs it.
-    "active_job.retries"                            => "messaging.process.duration",
-    "active_job.exhausted_retries"                  => "messaging.process.duration",
-    "active_job.discards"                           => "messaging.process.duration",
+    "rails.active_job.retries"                      => "messaging.process.duration",
+    "rails.active_job.exhausted_retries"            => "messaging.process.duration",
+    "rails.active_job.discards"                     => "messaging.process.duration",
     # A continuable job is interrupted, resumed, and runs its steps while Active Job performs it.
-    "active_job.interrupts"                         => "messaging.process.duration",
-    "active_job.resumes"                            => "messaging.process.duration",
-    "active_job.step.duration"                      => "messaging.process.duration",
+    "rails.active_job.interrupts"                   => "messaging.process.duration",
+    "rails.active_job.resumes"                      => "messaging.process.duration",
+    "rails.active_job.step.duration"                => "messaging.process.duration",
     # A controller rescues, halts and redirects while it processes its action.
     "rails.action_controller.rescued_exceptions"    => "rails.action_controller.process_action.duration",
     "rails.action_controller.halted_callbacks"      => "rails.action_controller.process_action.duration",
@@ -381,7 +381,8 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     assert_equal ["Step duration p95 by job and step", "Interrupts and resumes by job"],
                  panels.pluck("title")
-    assert_equal %w[active_job.step.duration active_job.interrupts active_job.resumes], panel_metrics(panels)
+    assert_equal %w[rails.active_job.step.duration rails.active_job.interrupts rails.active_job.resumes],
+                 panel_metrics(panels)
     assert_equal ["&var-job=${__field.labels.job:percentencode}"], panel_links(panels).scan(/&var-[^\n]*$/).uniq
   end
 

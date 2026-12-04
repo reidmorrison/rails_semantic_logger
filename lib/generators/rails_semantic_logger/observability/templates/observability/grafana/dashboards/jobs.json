@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'rails.active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE (MetricName IN ('messaging.process.duration', 'rails.active_job.queue.duration', 'messaging.client.operation.duration') AND Attributes['messaging.system.name'] = 'active_job' OR MetricName = 'solid_queue.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -96,7 +96,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['messaging.system.name'] = 'active_job'\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -181,7 +181,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
+          "rawSql": "SELECT time, job, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'messaging.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0 AND Attributes['messaging.system.name'] = 'active_job'\n  GROUP BY time, job\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -222,7 +222,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
+          "rawSql": "SELECT time, queue, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, Attributes['messaging.destination.name'] AS queue,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.active_job.queue.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, queue\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -232,7 +232,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "How long jobs waited between being due and starting, from active_job.queue.duration.",
+      "description": "How long jobs waited between being due and starting, from rails.active_job.queue.duration.",
       "id": 5
     },
     {
@@ -259,7 +259,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -302,7 +302,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName AS metric, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('active_job.retries', 'active_job.exhausted_retries', 'active_job.discards')\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, metric\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName AS metric, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('rails.active_job.retries', 'rails.active_job.exhausted_retries', 'rails.active_job.discards')\n  AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, metric\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -312,7 +312,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "active_job.retries, active_job.exhausted_retries and active_job.discards per second.",
+      "description": "rails.active_job.retries, rails.active_job.exhausted_retries and rails.active_job.discards per second.",
       "id": 7
     },
     {
@@ -474,7 +474,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, job, step, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, Attributes['active_job.step.name'] AS step,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'active_job.step.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, job, step\n)\nORDER BY time"
+          "rawSql": "SELECT time, job, step, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, Attributes['rails.active_job.step.name'] AS step,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.active_job.step.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, job, step\n)\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -490,7 +490,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "p95 of active_job.step.duration, by the class of a job that includes ActiveJob::Continuable, and the step, those that were interrupted or raised included (Rails 8.1 and later).",
+      "description": "p95 of rails.active_job.step.duration, by the class of a job that includes ActiveJob::Continuable, and the step, those that were interrupted or raised included (Rails 8.1 and later).",
       "id": 13
     },
     {
@@ -517,7 +517,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['active_job.job.class'] = '', 'no class', Attributes['active_job.job.class']) AS job, replaceOne(MetricName, 'active_job.', '') AS event, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('active_job.interrupts', 'active_job.resumes') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job, event\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, replaceOne(MetricName, 'active_job.', '') AS event, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('rails.active_job.interrupts', 'rails.active_job.resumes') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job, event\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -533,7 +533,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Continuable jobs interrupted and resumed per second, from active_job.interrupts and active_job.resumes, by job class. Active Job interrupts a job at a checkpoint while its queue adapter is stopping, or before a step that is isolated, and enqueues it again to resume it.",
+      "description": "Continuable jobs interrupted and resumed per second, from rails.active_job.interrupts and rails.active_job.resumes, by job class. Active Job interrupts a job at a checkpoint while its queue adapter is stopping, or before a step that is isolated, and enqueues it again to resume it.",
       "id": 14
     }
   ],

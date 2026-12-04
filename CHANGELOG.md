@@ -440,6 +440,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `config/application.rb`. Set another level, or `nil`, in `config/application.rb`,
   `config/environments/development.rb`, or an initializer. Other environments keep Semantic Logger's
   `:error`. The Rails console still records them at its log level, whatever was set.
+- The entries that Rails' own text log subscribers log, with `config.rails_semantic_logger.semantic =
+  false`, and those of other gems' `ActiveSupport::LogSubscriber`s, record the application code behind
+  them as their call site, such as the template that ran a query, or none, rather than the subscriber's
+  own frame, such as `log_subscriber.rb:158 ActiveSupport::LogSubscriber#info`. Rails' `Started` line
+  records none, as it does with `semantic` on.
 - Active Record: a query's entry no longer carries a backtrace of its own: its call site says where
   the query ran, the file, line, and method of the application code that ran it. It carried that
   code's backtrace while `SemanticLogger.backtrace_level` was `:debug` or below, which Semantic

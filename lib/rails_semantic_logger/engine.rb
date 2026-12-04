@@ -288,6 +288,12 @@ module RailsSemanticLogger
       end
     end
 
+    # The call site of each entry that Rails' own text log subscribers, or those of other gems, log: the
+    # application code behind it rather than the subscriber's frame.
+    config.after_initialize do
+      require "rails_semantic_logger/extensions/active_support/log_subscriber"
+    end
+
     # After any initializers run, but after the gems have been loaded
     config.after_initialize do
       config = Rails.application.config

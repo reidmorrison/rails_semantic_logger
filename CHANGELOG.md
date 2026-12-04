@@ -124,6 +124,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   with the formatter, filter and Amazing Print options on each appender. Without an appenders block
   the defaults are unchanged: `log/<environment>.log` in color (plain text when
   `config.colorize_logging` is false), and the screen under `rails server` and `rails console`.
+- A metric appender declared in `config.rails_semantic_logger.appenders` by name, such as
+  `appenders.add(metric: :otlp)`, sends Semantic Logger's own metrics too (entries processed,
+  dropped and queued), unless it says `internal_metrics: false`: next to the metrics of Rails, they
+  are few, and show whether logging keeps up. One added with `SemanticLogger.add_appender`, or given
+  as an instance, keeps Semantic Logger's default, off. The observability generator no longer writes
+  `internal_metrics: true`.
 - The default file appender no longer changes the formatter of the file and IO appenders that the
   application added before Rails initialized, through `config.semantic_logger.add_appender`. Each
   keeps the formatter it was given.

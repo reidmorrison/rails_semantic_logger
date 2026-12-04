@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-pipeline",
   "title": "Semantic Logger",
-  "description": "Is logging keeping up, and are entries lost? From the metrics that Semantic Logger records about its own queues, when a metric appender is added with internal_metrics: true.",
+  "description": "Is logging keeping up, and are entries lost? From the metrics that Semantic Logger records about its own queues, which a metric appender declared in the appenders block sends unless it says internal_metrics: false.",
   "tags": [
     "semantic_logger"
   ],

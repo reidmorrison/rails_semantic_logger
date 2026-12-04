@@ -28,10 +28,16 @@ module RailsSemanticLogger
       end
 
       # Whether an OTLP metric appender that the file always adds (see #sends_to_otlp) sends Semantic
-      # Logger's own metrics, with `internal_metrics: true`.
+      # Logger's own metrics: with `internal_metrics: true`, or, when it does not say, as one declared
+      # in the appenders block with `metric: :otlp` does by default (see RailsSemanticLogger::Appenders),
+      # unlike one that SemanticLogger.add_appender adds, or one given as an instance.
       def sends_internal_metrics?
         always_added.any? do |statement|
-          otlp_kinds(statement).include?(:metrics) && statement.match?(/\binternal_metrics:\s*true\b/)
+          next false unless otlp_kinds(statement).include?(:metrics)
+          next true if statement.match?(/\binternal_metrics:\s*true\b/)
+          next false if statement.match?(/\binternal_metrics:\s*false\b/)
+
+          statement.match?(/\bmetric:\s*:otlp\b/) && !statement.match?(/\bSemanticLogger\.add_appender\b/)
         end
       end
 

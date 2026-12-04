@@ -9,14 +9,16 @@
 # methods (`debug`, `info`, ...) instead records the application's frame on the stack (see
 # RailsSemanticLogger::ApplicationFrame.on_stack), such as the template that ran a query, or none.
 #
-# Rails also logs three entries by calling the logger itself, which are patched one by one: Active
-# Record's query source line (`↳ app/views/...`), Action View's "Rendering" lines (up to Rails 8.1), and
-# the "Started" line of Rails::Rack::Logger, which, as that of this gem's own Rack::Logger, records none.
+# Rails also logs four entries by calling the logger itself, which are patched one by one: Active
+# Record's query source line (`↳ app/views/...`), Active Job's enqueue source line, Action View's
+# "Rendering" lines (up to Rails 8.1), and the "Started" line of Rails::Rack::Logger, which, as that of
+# this gem's own Rack::Logger, records none.
 module RailsSemanticLogger
   module Extensions
     module ActiveSupport
       module LogSubscriber
-        LEVELS = %i[debug info warn error fatal unknown].freeze
+        # Not `unknown`, which stays Active Support's own, as a Semantic Logger logger has no such level.
+        LEVELS = %i[debug info warn error fatal].freeze
 
         # Logs the text at the level through the subscriber's logger, with the call site of the
         # application code on the stack. A logger that is not Semantic Logger's, which only another gem's
@@ -54,9 +56,27 @@ module RailsSemanticLogger
 
       # Active Record's line that names the application code behind a query, with verbose_query_logs.
       module QuerySource
+        private
+
         def log_query_source
           source = query_source_location
           LogSubscriber.log(logger, :debug, "  ↳ #{source}") if source
+        end
+      end
+
+      # Active Job's line that names the application code that enqueued a job, with verbose_enqueue_logs.
+      module EnqueueSource
+        private
+
+        def log_enqueue_source
+          # Rails 7.2 finds the source in the frames it is given, Rails 8.0 and later on the stack.
+          source =
+            if respond_to?(:enqueue_source_location, true)
+              enqueue_source_location
+            else
+              extract_enqueue_source_location(caller)
+            end
+          LogSubscriber.log(logger, :info, "↳ #{source}") if source
         end
       end
 
@@ -122,6 +142,13 @@ ActiveSupport.on_load(:active_record, run_once: true) do
   if ActiveRecord::LogSubscriber.private_method_defined?(:log_query_source) ||
      ActiveRecord::LogSubscriber.method_defined?(:log_query_source)
     ActiveRecord::LogSubscriber.prepend(RailsSemanticLogger::Extensions::ActiveSupport::QuerySource)
+  end
+end
+
+ActiveSupport.on_load(:active_job, run_once: true) do
+  if ActiveJob::LogSubscriber.private_method_defined?(:log_enqueue_source) ||
+     ActiveJob::LogSubscriber.method_defined?(:log_enqueue_source)
+    ActiveJob::LogSubscriber.prepend(RailsSemanticLogger::Extensions::ActiveSupport::EnqueueSource)
   end
 end
 

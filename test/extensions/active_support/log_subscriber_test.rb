@@ -106,7 +106,7 @@ class LogSubscriberCallSiteTest < ActiveSupport::TestCase
     it "records no call site for Started" do
       app      = Rails::Rack::Logger.new(->(_env) { [200, {}, []] })
       messages = with_call_sites do
-        semantic_logger_events { app.call(Rack::MockRequest.env_for("/call_site")) }
+        semantic_logger_events { app.call(Rack::MockRequest.env_for("/call_site"))[2].close }
       end
       started = messages.find { |log| log.message.to_s.start_with?("Started GET \"/call_site\"") }
 
@@ -130,6 +130,25 @@ class LogSubscriberCallSiteTest < ActiveSupport::TestCase
       end
 
       assert_semantic_logger_event(messages[0], level: :debug, message_includes: "↳ #{__FILE__}:#{line}:in ")
+      assert_equal [__FILE__, line], messages[0].call_site.file_name_and_line
+    end
+  end
+
+  describe "Active Job's enqueue source" do
+    it "records the application code that enqueued the job" do
+      log_subscriber = ActiveJob::LogSubscriber.new
+      cleaner        = this_file_cleaner
+      line           = nil
+      messages       = with_call_sites do
+        log_subscriber.stub(:backtrace_cleaner, cleaner) do
+          semantic_logger_events do
+            line = __LINE__ + 1
+            log_subscriber.send(:log_enqueue_source)
+          end
+        end
+      end
+
+      assert_semantic_logger_event(messages[0], level: :info, message_includes: "↳ #{__FILE__}:#{line}:in ")
       assert_equal [__FILE__, line], messages[0].call_site.file_name_and_line
     end
   end

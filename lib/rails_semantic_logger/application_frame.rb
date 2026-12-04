@@ -2,8 +2,8 @@ module RailsSemanticLogger
   # The application code behind a log entry: the first frame that the application's backtrace cleaner
   # keeps, on the stack that led to the entry (.on_stack) or in an exception's backtrace (.in_backtrace).
   # It is the entry's call site (#call_site) only when Rails did not take over from the application
-  # before reaching it: application code further out, such as an around_action or a worker's
-  # middleware, did not cause what Rails then logged.
+  # before reaching it: application code further out, such as an around_action, the application's Rack
+  # middleware, or a worker's middleware, did not cause what Rails then logged.
   class ApplicationFrame
     # This gem's own code, which is never the application code behind an entry: lib/rails_semantic_logger/
     # and lib/rails_semantic_logger.rb, as Ruby loaded them.
@@ -13,6 +13,10 @@ module RailsSemanticLogger
     ACTION_DISPATCH_PATHS = %w[
       /action_controller/metal/basic_implicit_render.rb /action_controller/metal/implicit_render.rb
     ].freeze
+
+    # Where the router dispatches a request to its route, such as a controller's action, inside the Rack
+    # middleware, the application's own included.
+    ROUTER_PATH = "/action_dispatch/journey/router.rb".freeze
 
     # Where Active Job performs a job from its serialized form (Base.execute), as a worker does with a job
     # that it took from its queue, and as the inline and test adapters do.
@@ -46,11 +50,12 @@ module RailsSemanticLogger
     end
 
     # Whether Rails, at this frame, takes over from the application's code to run code of its own: it
-    # dispatches an action and renders its template once the action has returned, or performs a job from
-    # its serialized form.
+    # dispatches a request to its route, dispatches an action and renders its template once the action
+    # has returned, or performs a job from its serialized form.
     def self.rails_took_over?(location)
       path = location.path.to_s
       path.end_with?(*ACTION_DISPATCH_PATHS) ||
+        (path.end_with?(ROUTER_PATH) && base_label(location) == "serve") ||
         (path.end_with?(JOB_EXECUTION_PATH) && base_label(location) == "execute")
     end
     private_class_method :rails_took_over?

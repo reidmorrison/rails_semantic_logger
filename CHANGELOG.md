@@ -376,8 +376,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   gracefully. Solid Queue ends the processes that it forks, and Puma's plugin the supervisor that it
   forks, with `exit!`, which skips Semantic Logger's flush at exit, so they were lost at every deploy or
   restart. It flushes as the flush at exit does, with `SemanticLogger.flush(exiting: true)`, so that an
-  outage of a destination does not hold up the shutdown. A process that Solid Queue terminates at once,
-  such as after its `shutdown_timeout`, still loses them.
+  outage of a destination does not hold up the shutdown. A flush that fails is reported to Semantic
+  Logger's internal logger rather than raised, so the process still ends with `exit!`, and keeps the
+  exception of its shutdown. A process that Solid Queue terminates at once, such as after its
+  `shutdown_timeout`, still loses them.
 - Solid Queue: count, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because
   the process that claimed them died or stopped, by `error.type`, such as
   `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one. No Active Job metric counts them, as they never

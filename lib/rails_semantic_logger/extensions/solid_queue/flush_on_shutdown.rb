@@ -48,6 +48,7 @@ module RailsSemanticLogger
       rescue StandardError
         nil
       end
+      private_class_method :report
 
       # Whether the Solid Queue process that has shut down ends the process that it runs in. A supervisor
       # knows whether it runs on its own; a process that it supervises runs in a process of its own when

@@ -1,0 +1,80 @@
+require_relative "../../test_helper"
+
+module SolidQueueExtensions
+  class FlushOnShutdownTest < Minitest::Test
+    # A process that a supervisor runs: forked when its supervisor runs in another process.
+    Supervised = Struct.new(:supervisor)
+    Owner      = Struct.new(:pid)
+
+    describe RailsSemanticLogger::SolidQueue::FlushOnShutdown do
+      let(:calls) { [] }
+
+      let(:forked) { Supervised.new(Owner.new(::Process.pid + 1)) }
+
+      # A supervisor that runs on its own, or not, such as the one Puma's plugin runs in its process.
+      def supervisor(standalone:)
+        ::SolidQueue::Supervisor.allocate.tap do |supervisor|
+          supervisor.define_singleton_method(:standalone?) { standalone }
+        end
+      end
+
+      # Records the subscriber and the flush, in the order they run.
+      def instrument(channel, process: forked, &block)
+        recorded     = calls
+        subscription = ActiveSupport::Notifications.subscribe("#{channel}.solid_queue") { recorded << :subscriber }
+        SemanticLogger.stub(:flush, ->(exiting: false) { recorded << [:flush, exiting] }) do
+          ::SolidQueue.instrument(channel, process: process, &block)
+        end
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscription)
+      end
+
+      it "is prepended to Solid Queue, once it has loaded" do
+        assert_includes ::SolidQueue.singleton_class.ancestors, RailsSemanticLogger::SolidQueue::FlushOnShutdown
+      end
+
+      it "flushes as the process exits once a forked process has shut down, after the subscribers" do
+        result = instrument(:shutdown_process) { :shut_down }
+
+        assert_equal :shut_down, result
+        assert_equal [:subscriber, [:flush, true]], calls
+      end
+
+      it "flushes when shutting the process down raises" do
+        assert_raises(IOError) { instrument(:shutdown_process) { raise IOError, "closed" } }
+
+        assert_equal [:subscriber, [:flush, true]], calls
+      end
+
+      it "flushes once a supervisor that runs on its own has shut down" do
+        instrument(:shutdown_process, process: supervisor(standalone: true)) { nil }
+
+        assert_equal [:subscriber, [:flush, true]], calls
+      end
+
+      it "does not flush once a supervisor that runs in another's process has shut down, as that goes on" do
+        instrument(:shutdown_process, process: supervisor(standalone: false)) { nil }
+
+        assert_equal %i[subscriber], calls
+      end
+
+      it "does not flush once a process that runs as a thread of its supervisor's process has shut down" do
+        instrument(:shutdown_process, process: Supervised.new(Owner.new(::Process.pid))) { nil }
+
+        assert_equal %i[subscriber], calls
+      end
+
+      it "does not flush once a process that no supervisor runs has shut down" do
+        instrument(:shutdown_process, process: Supervised.new(nil)) { nil }
+
+        assert_equal %i[subscriber], calls
+      end
+
+      it "does not flush after any other operation" do
+        instrument(:claim) { nil }
+
+        assert_equal %i[subscriber], calls
+      end
+    end
+  end
+end

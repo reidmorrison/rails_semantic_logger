@@ -273,16 +273,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   and `command_length`) and the subscription that it names. The names that a client sends, the
   channel of a subscription class not found and an action that a channel cannot process, are bounded
   the same way (`channel_class` or `channel_class_text`, `action` or `action_text`, with their
-  `_length`). The actions, transmissions,
-  subscription confirmations and rejections, and broadcasts are logged from the events that Action
-  Cable instruments, so they are not built at all below `:debug`, and carry the connection's log tags
-  (`config.action_cable.log_tags`, and those that `connect` adds), as Rails' lines did, wherever they
-  happen; a broadcast, made by the server, carries none. Rails 8.2 moved the WebSocket to
-  `ActionCable::Server::Socket` and changed how it handles commands and streams: its request's
-  start, upgrade, end and WebSocket errors are structured, but it still logs as text a message that
-  it could not handle (`dispatch_websocket_message`), a refused origin, a registered connection, what
-  its subscriptions log, and a stream that `stop_stream_from` stops (the streams that a channel
-  stops when it unsubscribes are structured).
+  `_length`). The actions, transmissions, subscription confirmations and rejections, and broadcasts
+  are logged from the events that Action Cable instruments, so they are not built at all below
+  `:debug`, and carry the connection's log tags (`config.action_cable.log_tags`, and those that
+  `connect` adds), as Rails' lines did, wherever they happen; a broadcast, made by the server,
+  carries none. Rails 8.2 moved the WebSocket to `ActionCable::Server::Socket` and changed how it
+  handles commands and streams: its request's start, upgrade, end and WebSocket errors are
+  structured, but it still logs as text a message that it could not handle
+  (`dispatch_websocket_message`), a refused origin, a registered connection, what its subscriptions
+  log, and a stream that `stop_stream_from` stops (the streams that a channel stops when it
+  unsubscribes are structured).
 - Action Cable: record `rails.action_cable.perform_action.duration`, a histogram in seconds of each
   action that a channel performed, by `code.function.name` (`ChatChannel#speak`) and `error.type`,
   and count the messages broadcast as `rails.action_cable.broadcasts` (`{broadcast}`), by

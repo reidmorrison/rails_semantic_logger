@@ -98,12 +98,16 @@ module RailsSemanticLogger
       # String or Symbol of at most MAX_LENGTH characters, as Action Cable names a channel or an action,
       # otherwise as text cut short at MAX_LENGTH characters under "<key>_text", with the length of the
       # whole text under "<key>_length" (see .payload), so that a client cannot make an entry as large
-      # as what it sends. Empty when there is none.
+      # as what it sends. Any other value is not a name that Action Cable would accept (it raises on one
+      # first), so nothing of it is logged: only "<key>_text" `[FILTERED]`, without a length, as an
+      # identifier that is not the JSON of a Hash is.
+      # Empty when there is none.
       def self.name_payload(key, name)
         return {} if name.nil?
-        return {key => name} if (name.is_a?(String) || name.is_a?(Symbol)) && name.length <= MAX_LENGTH
+        return {"#{key}_text": ActiveSupport::ParameterFilter::FILTERED} unless name.is_a?(String) || name.is_a?(Symbol)
+        return {key => name} if name.length <= MAX_LENGTH
 
-        text_payload(key, name.is_a?(Symbol) ? name.to_s : text(name))
+        text_payload(key, name.to_s)
       end
 
       # The fields of data that is already filtered: a Hash when it is small and plain, otherwise text.

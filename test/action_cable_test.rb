@@ -696,6 +696,28 @@ class ActionCableTest < Minitest::Test
       end
     end
 
+    describe "a name that a client sent" do
+      def name_payload(name) = RailsSemanticLogger::ActionCable::LoggedData.name_payload(:action, name)
+
+      it "is logged as it is while it is short" do
+        assert_equal({action: :speak}, name_payload(:speak))
+        assert_equal({action: "speak"}, name_payload("speak"))
+      end
+
+      it "is logged as text cut short, with its length, when long" do
+        assert_equal({action_text: "#{'s' * 297}...", action_length: 301}, name_payload(:"#{'s' * 301}"))
+      end
+
+      # Which no filter could make safe.
+      it "is logged as [FILTERED], without a length, when it is not a String or Symbol" do
+        assert_equal({action_text: "[FILTERED]"}, name_payload({"password" => "secret"}))
+      end
+
+      it "is not logged when there is none" do
+        assert_empty name_payload(nil)
+      end
+    end
+
     describe "the filter of a configuration" do
       let(:config) { Struct.new(:filter_parameters).new([:password]) }
 

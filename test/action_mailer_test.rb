@@ -78,9 +78,12 @@ class ActionMailerTest < Minitest::Test
           assert_semantic_logger_event(
             events.first,
             level:            :info,
-            message_includes: "Delivered mail <abc@mail>",
-            metric:           :nil
+            message:          "Delivered mail",
+            metric:           :nil,
+            payload_includes: {message_id: "<abc@mail>"}
           )
+          assert_in_delta 5000, events.first.duration, 100
+          refute events.first.payload.key?(:duration), events.first.payload
         end
 
         it "logs skipped delivery when perform_deliveries is false" do
@@ -92,8 +95,11 @@ class ActionMailerTest < Minitest::Test
           assert_semantic_logger_event(
             events.first,
             level:            :info,
-            message_includes: "Skipped delivery of mail <abc@mail>"
+            message:          "Skipped delivery of mail as `perform_deliveries` is false",
+            payload_includes: {message_id: "<abc@mail>", perform_deliveries: false}
           )
+          assert_in_delta 5000, events.first.duration, 100
+          refute events.first.payload.key?(:duration), events.first.payload
         end
 
         it "logs an error when delivery raises" do
@@ -106,10 +112,13 @@ class ActionMailerTest < Minitest::Test
           assert_semantic_logger_event(
             events.first,
             level:            :error,
-            message_includes: "Error delivering mail <abc@mail>",
+            message:          "Error delivering mail",
             exception:        exception,
-            metric:           :nil
+            metric:           :nil,
+            payload_includes: {message_id: "<abc@mail>"}
           )
+          assert_in_delta 5000, events.first.duration, 100
+          refute events.first.payload.key?(:duration), events.first.payload
         end
 
         it "includes the encoded mail in the payload" do
@@ -140,9 +149,10 @@ class ActionMailerTest < Minitest::Test
           assert_equal 1, events.count, events
           assert_semantic_logger_event(
             events.first,
-            level:            :debug,
-            message_includes: "MyMailer#some_email: processed outbound mail"
+            level:   :debug,
+            message: "MyMailer#some_email: processed outbound mail"
           )
+          assert_in_delta 5000, events.first.duration, 100
           # No Action Mailer log entry carries a metric: Metrics::ActionMailer records them.
           assert_nil events.first.metric
         end
@@ -193,7 +203,7 @@ class ActionMailerTest < Minitest::Test
 
       describe "ActiveJob::Logging::LogSubscriber::EventFormatter" do
         let(:formatter) do
-          RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event, log_duration: true)
+          RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event)
         end
 
         let(:event_name) { "deliver.action_mailer" }
@@ -203,14 +213,12 @@ class ActionMailerTest < Minitest::Test
             assert_equal("deliver.action_mailer", formatter.payload[:event_name])
             assert_equal("MyMailer", formatter.payload[:mailer])
             assert_equal(:some_email, formatter.payload[:action])
-            assert_kind_of(Float, formatter.payload[:duration])
+            refute_includes formatter.payload, :duration
           end
         end
 
         # Rails' process event names only the mailer, the action and its arguments.
         describe "of a process event" do
-          # As the process handler builds it: its entry has no duration in its payload.
-          let(:formatter) { RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event) }
           let(:event_name) { "process.action_mailer" }
           let(:payload) { {mailer: "MyMailer", action: :some_email, args: [42]} }
 

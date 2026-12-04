@@ -217,7 +217,13 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_includes sql, "ScopeName AS logger"
     assert_includes sql, "LogAttributes['semantic_logger.duration_ms']"
     assert_includes sql, " AS duration,"
-    assert_includes sql, "LogAttributes AS labels"
+    assert_includes sql, "LogAttributes) AS labels"
+    # Grafana shows a label before a field of the same name, so an attribute named like a column is
+    # renamed, or a payload's own duration would replace the entry's.
+    columns = sql[/\ASELECT (.*?)\nFROM /m, 1].scan(/ AS (\w+)/).flatten - ["labels"]
+    renamed = sql[/if\(k IN \((.*?)\)/, 1].scan(/'(\w+)'/).flatten
+
+    assert_equal columns.sort, renamed.sort
   end
 
   # One process can be in trouble while the others hide it, such as a Puma worker with a full pool.

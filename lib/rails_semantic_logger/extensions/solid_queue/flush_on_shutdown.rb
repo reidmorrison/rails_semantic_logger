@@ -15,6 +15,12 @@
 # were exiting. A supervisor that ends with exit, such as one that `bin/jobs` starts, flushes at exit
 # too, which is harmless.
 #
+# A flush that fails is reported, never raised: the flush runs in an `ensure`, so its exception would
+# replace the one that shutting the process down raised, and in a forked process it would skip the
+# exit! that follows, which Solid Queue calls rather than let Ruby run the finalizers of the objects
+# still alive, such as SQLite database handles whose lock a killed thread can leave held, deadlocking
+# the exit.
+#
 # Solid Queue ends a process that it terminates at once, such as after its shutdown timeout, or on
 # QUIT, with exit! and no `shutdown_process`, which still loses them.
 #
@@ -25,9 +31,22 @@ module RailsSemanticLogger
       def instrument(channel, **options, &)
         super
       ensure
-        if channel.to_s == "shutdown_process" && FlushOnShutdown.ends_process?(options[:process])
-          SemanticLogger.flush(exiting: true)
-        end
+        FlushOnShutdown.flush if channel.to_s == "shutdown_process" && FlushOnShutdown.ends_process?(options[:process])
+      end
+
+      # Flushes as the process exits, and reports a failure rather than raising it.
+      def self.flush
+        SemanticLogger.flush(exiting: true)
+      rescue StandardError => e
+        report(e)
+      end
+
+      def self.report(exception)
+        SemanticLogger.internal_logger.warn(
+          "#{name} failed to flush as the Solid Queue process shut down.", exception
+        )
+      rescue StandardError
+        nil
       end
 
       # Whether the Solid Queue process that has shut down ends the process that it runs in. A supervisor

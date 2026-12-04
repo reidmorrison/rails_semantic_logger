@@ -189,6 +189,37 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # The query builder fills in a new logs or traces query only when the data source names the
+  # OpenTelemetry schema of its tables, and otherwise asks for the default logs configuration.
+  test "gives the data source the OpenTelemetry schema of its logs and traces tables" do
+    run_generator
+
+    datasource = YAML.load_file(destination_path("observability/grafana/provisioning/datasources/clickhouse.yaml"))
+    json_data  = datasource.fetch("datasources").first.fetch("jsonData")
+
+    %w[logs traces].each do |signal|
+      assert json_data.dig(signal, "otelEnabled"), "#{signal}.otelEnabled"
+      assert_equal "latest", json_data.dig(signal, "otelVersion"), signal
+    end
+  end
+
+  # The panel shows each displayed field as a column before the message, and its field selector lets a
+  # viewer show any attribute, as LogAttributes is selected as the entries' labels.
+  test "shows the logger and duration of each log entry as columns, and lets viewers choose more" do
+    run_generator
+
+    logs    = dashboards.find { |dashboard| dashboard["title"] == "Logs" }
+    entries = logs["panels"].find { |panel| panel["type"] == "logs" }
+    sql     = entries.dig("targets", 0, "rawSql")
+
+    assert_equal %w[logger duration ___LOG_LINE_BODY___], entries.dig("options", "displayedFields")
+    assert entries.dig("options", "showFieldSelector")
+    assert_includes sql, "ScopeName AS logger"
+    assert_includes sql, "LogAttributes['semantic_logger.duration_ms']"
+    assert_includes sql, " AS duration,"
+    assert_includes sql, "LogAttributes AS labels"
+  end
+
   # One process can be in trouble while the others hide it, such as a Puma worker with a full pool.
   test "lets every dashboard show one process, in each of its panels" do
     run_generator

@@ -348,6 +348,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   repeats the message as `context`.
 - Sidekiq: the entries about a job that Active Job runs, such as `Start #perform`, also have its Active
   Job `job_id` as a named tag, so that the Logs dashboard's job id filter finds them by either id.
+- The Logs dashboard's job filter also finds the entries logged while a Sidekiq job runs, Sidekiq's own
+  such as `Start #perform` and `Completed #perform` included, and its `Job raised exception`, by the
+  job's class that Sidekiq tags them with as `class`, that of a job that Active Job runs on Sidekiq
+  included. An entry about another job, such as one that the job enqueues, is still found under that
+  other job only.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.

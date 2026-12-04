@@ -15,6 +15,7 @@ module RailsSemanticLogger
     autoload :Cache, "rails_semantic_logger/metrics/cache"
     autoload :ConnectionPools, "rails_semantic_logger/metrics/connection_pools"
     autoload :SolidQueue, "rails_semantic_logger/metrics/solid_queue"
+    autoload :SolidQueueQueues, "rails_semantic_logger/metrics/solid_queue_queues"
     autoload :Subscriber, "rails_semantic_logger/metrics/subscriber"
 
     # The subscribers that record the metrics of each Rails component, by the namespace of the events
@@ -37,20 +38,25 @@ module RailsSemanticLogger
     # solid_queue: whether to record Solid Queue's metrics, which are recorded through its logger, a
     # Semantic Logger one only while Rails Semantic Logger replaces it, as the Sidekiq job metrics are
     # recorded only while Sidekiq's is.
-    def self.attach(solid_queue: true)
+    #
+    # solid_queue_queues: whether to report the depth and latency of Solid Queue's queues, which read
+    # the database (see SolidQueueQueues), when Solid Queue is loaded.
+    def self.attach(solid_queue: true, solid_queue_queues: false)
       subscribers = solid_queue ? SUBSCRIBERS : SUBSCRIBERS.except("SolidQueue")
       subscribers.each { |subscriber, namespace| const_get(subscriber).attach_to(namespace) }
       ConnectionPools.attach
+      SolidQueueQueues.attach if solid_queue_queues && defined?(::SolidQueue)
     end
 
     # Returns [Array<Class>] the recorders of the Rails metrics, each of which names the dimension keys
-    # it records: the subscribers, the connection pools, the request middleware and the Sidekiq job
-    # logger.
+    # it records: the subscribers, the connection pools, the Solid Queue queues, the request middleware
+    # and the Sidekiq job logger.
     def self.recorders
       [
         RailsSemanticLogger::Rack::Metrics,
         *SUBSCRIBERS.keys.map { |subscriber| const_get(subscriber) },
         ConnectionPools,
+        SolidQueueQueues,
         RailsSemanticLogger::Sidekiq::JobLogger
       ]
     end

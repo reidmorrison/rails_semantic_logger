@@ -383,7 +383,7 @@
           "rawSql": "SELECT if(count() = 0, NULL, sumIf(Value, Attributes['error.type'] != '')) AS lost\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'semantic_logger.log.processed' AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})"
         }
       ],
-      "description": "Log entries that Semantic Logger dropped, because a queue was full, or discarded, because they could not be written. No data when no metric appender was added with internal_metrics: true.",
+      "description": "Log entries that Semantic Logger dropped, because a queue was full, or discarded, because they could not be written. No data when no metric appender sends them: one declared in the appenders block does, unless it says internal_metrics: false.",
       "id": 5
     },
     {

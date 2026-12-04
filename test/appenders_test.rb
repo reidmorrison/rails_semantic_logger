@@ -27,6 +27,44 @@ class AppendersTest < Minitest::Test
       assert_same block, collected[1][1]
     end
 
+    describe "a metric appender" do
+      it "sends Semantic Logger's own metrics by default, in every context" do
+        appenders.add(metric: :otlp, interval: 10)
+        appenders.add_server(metric: :statsd)
+        appenders.add_console(metric: :new_relic)
+
+        assert_equal({metric: :otlp, interval: 10, internal_metrics: true}, appenders.first[0])
+        assert_equal({metric: :statsd, internal_metrics: true}, appenders.server.first[0])
+        assert_equal({metric: :new_relic, internal_metrics: true}, appenders.console.first[0])
+      end
+
+      it "keeps internal_metrics: false" do
+        appenders.add(metric: :otlp, internal_metrics: false)
+
+        assert_equal({metric: :otlp, internal_metrics: false}, appenders.first[0])
+      end
+
+      # It was created with its own options, which Semantic Logger refuses to add to.
+      it "leaves one given as an instance as it is" do
+        metric = SemanticLogger::Metric::Otlp.new
+        appenders.add(metric: metric)
+
+        assert_equal({metric: metric}, appenders.first[0])
+      ensure
+        metric&.close
+      end
+
+      it "creates one that sends Semantic Logger's own metrics" do
+        appenders.add(metric: :otlp)
+        args, = appenders.first
+        metric = SemanticLogger.add_appender(**args)
+
+        assert_predicate metric, :internal_metrics?
+      ensure
+        SemanticLogger.remove_appender(metric) if metric
+      end
+    end
+
     it "is chainable" do
       result = appenders.add(io: $stdout).add(file_name: "log/test.log")
 
@@ -70,7 +108,8 @@ class AppendersTest < Minitest::Test
         appenders.add_server(appender: appender)
         appenders.add_server(logger: logger)
 
-        assert_equal([{metric: :otlp}, {appender: appender}, {logger: logger}], appenders.server.map(&:first))
+        assert_equal([{metric: :otlp, internal_metrics: true}, {appender: appender}, {logger: logger}],
+                     appenders.server.map(&:first))
       end
 
       it "gives a file the :color formatter by default" do

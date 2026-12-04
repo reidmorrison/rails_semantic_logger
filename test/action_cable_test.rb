@@ -359,6 +359,14 @@ class ActionCableTest < Minitest::Test
         )
       end
 
+      it "logs a long channel name that a client sent as text, cut short, with its length" do
+        name   = "N" * 1000
+        events = execute(connection, command: "subscribe", identifier: {channel: name}.to_json)
+
+        assert_equal "Subscription class not found", events.first.message
+        assert_equal({channel_class_text: "#{'N' * 297}...", channel_class_length: 1000}, events.first.payload)
+      end
+
       it "does not call a constant that is not a module, that a client names as its channel" do
         conn   = connection
         events = execute(conn, command: "subscribe", identifier: {channel: "RUBY_VERSION"}.to_json)
@@ -499,6 +507,15 @@ class ActionCableTest < Minitest::Test
             message: "Unable to process action",
             payload: {channel_class: "ChatChannel", action: :dance, data: {"password" => "[FILTERED]"}}
           )
+        end
+
+        it "logs a long action that a client asked for as text, cut short, with its length" do
+          events = execute(conn, action_message("d" * 1000))
+
+          assert_equal "Unable to process action", events.first.message
+          assert_equal "#{'d' * 297}...", events.first.payload[:action_text]
+          assert_equal 1000, events.first.payload[:action_length]
+          refute events.first.payload.key?(:action)
         end
 
         it "logs unsubscribing, with the identifier filtered" do
@@ -676,6 +693,28 @@ class ActionCableTest < Minitest::Test
         assert_includes logged, "[FILTERED]"
         assert_operator events.first.payload[:message_length], :>, 300
         refute_secret(events)
+      end
+    end
+
+    describe "a name that a client sent" do
+      def name_payload(name) = RailsSemanticLogger::ActionCable::LoggedData.name_payload(:action, name)
+
+      it "is logged as it is while it is short" do
+        assert_equal({action: :speak}, name_payload(:speak))
+        assert_equal({action: "speak"}, name_payload("speak"))
+      end
+
+      it "is logged as text cut short, with its length, when long" do
+        assert_equal({action_text: "#{'s' * 297}...", action_length: 301}, name_payload(:"#{'s' * 301}"))
+      end
+
+      # Which no filter could make safe.
+      it "is logged as [FILTERED], without a length, when it is not a String or Symbol" do
+        assert_equal({action_text: "[FILTERED]"}, name_payload({"password" => "secret"}))
+      end
+
+      it "is not logged when there is none" do
+        assert_empty name_payload(nil)
       end
     end
 

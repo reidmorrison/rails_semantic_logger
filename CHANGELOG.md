@@ -82,8 +82,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     would record as a counter. A job with no `enqueued_at` records none.
   - `messaging.process.duration` (was `sidekiq.job.perform`): how long the job ran, a histogram in
     seconds, with the same dimensions plus `messaging.operation.name` (`process`),
-    `sidekiq.job.class`, and `error.type`, the exception class, when the job raises. An
-    iterable job that Sidekiq interrupts and re-queues, such as at a deploy, has no `error.type`.
+    `sidekiq.job.class`, and `error.type`, the exception class, when the job raises. A job
+    that Sidekiq skips (`Sidekiq::JobRetry::Skip`), such as an iterable job that Sidekiq interrupts
+    and re-queues at a deploy, has no `error.type` from Sidekiq 7.3, as Sidekiq::Metrics does not
+    count it as failed. Before 7.3, Sidekiq raises `Skip` in place of every job error that it will
+    retry, so a skipped job keeps its `error.type`.
   - `RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = false` and Sidekiq 8's
     `skip_default_job_logging` turn off only the log entries now. The entries no longer carry a
     `metric`.
@@ -318,11 +321,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   job logger had already logged it.
 - Sidekiq: the `Completed #perform` entry of a job that raised has the exception that the job raised,
   rather than `Sidekiq::JobRetry::Handled`, which Sidekiq raises in its place when it will retry the
-  job, so that its `exception.type` names the job's error. An iterable job that Sidekiq interrupted and
-  re-queued, such as at a deploy, is logged as `Interrupted #perform` at `:info`, rather than as an
-  error with `Sidekiq::JobRetry::Skip`. Sidekiq's `Job raised exception` entry, which it logs after the
-  job's logging context has ended, has the job's named tags again, such as its `jid`, and its payload
-  no longer repeats the message as `context`.
+  job, so that its `exception.type` names the job's error. A job that Sidekiq skipped
+  (`Sidekiq::JobRetry::Skip`) or stopped as it shut down (`Sidekiq::Shutdown`) did not fail, and
+  Sidekiq reports neither to its error handlers: it is logged at `:info`, without an exception,
+  rather than as an error. Before Sidekiq 7.3, which raises `Skip` in place of every job error that
+  it will retry, a skipped job is still logged as an error, with the job's exception. An iterable
+  job that Sidekiq interrupted and re-queued, such as at a deploy, or a job that Sidekiq stopped as
+  it shut down, is `Interrupted #perform`, and a job skipped for any other reason
+  `Skipped #perform`. Sidekiq's `Job raised exception` entry, which it logs after the job's logging
+  context has ended, has the job's named tags again, such as its `jid`, and its payload no longer
+  repeats the message as `context`.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.

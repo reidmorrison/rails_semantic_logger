@@ -386,6 +386,19 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_equal ["&var-job=${__field.labels.job:percentencode}"], panel_links(panels).scan(/&var-[^\n]*$/).uniq
   end
 
+  # A panel that names each series after its metric strips a prefix that every metric it reads has, so
+  # that a renamed metric cannot leave the old prefix in its legend.
+  test "strips only a prefix of the metrics that a panel reads from their names" do
+    run_generator
+
+    dashboard_panels.each do |panel|
+      sql = panel.dig("targets", 0, "rawSql").to_s
+      sql.scan(/replaceOne\(MetricName, '([^']*)'/).flatten.each do |prefix|
+        metric_names(sql).each { |name| assert name.start_with?(prefix), "#{panel['title']}: #{name} has no #{prefix}" }
+      end
+    end
+  end
+
   # When the time range changes, Grafana changes a value that its menu does not list, such as a process
   # from a link, to one that it does.
   test "covers the time until data expires in the service and process menus" do

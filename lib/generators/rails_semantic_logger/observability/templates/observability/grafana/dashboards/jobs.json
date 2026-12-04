@@ -517,7 +517,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, replaceOne(MetricName, 'active_job.', '') AS event, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('rails.active_job.interrupts', 'rails.active_job.resumes') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job, event\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, replaceOne(MetricName, 'rails.active_job.', '') AS event, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName IN ('rails.active_job.interrupts', 'rails.active_job.resumes') AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job, event\nORDER BY time"
         }
       ],
       "fieldConfig": {

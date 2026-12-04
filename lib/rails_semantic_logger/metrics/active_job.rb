@@ -3,8 +3,9 @@ module RailsSemanticLogger
     # Records the metrics of Active Job. Enqueuing and performing a job follow OpenTelemetry's
     # messaging conventions, with `active_job` as the messaging system, as OpenTelemetry's
     # active_job instrumentation names it. The rest has no convention, so it is named under
-    # `active_job`, the system's name. So are the job's class and adapter, as the conventions require
-    # of an attribute specific to one system.
+    # `rails.active_job`, as the metrics of every other Rails component are under `rails.<component>`,
+    # never under OpenTelemetry's `messaging`. So are the job's class and adapter, as the conventions
+    # require of an attribute specific to one system.
     #
     # A job that Active Job runs on Sidekiq is also recorded by Sidekiq's job logger, under the
     # messaging system `sidekiq`: sum one system or the other, never both.

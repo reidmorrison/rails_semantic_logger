@@ -296,12 +296,14 @@ class SidekiqTest < Minitest::Test
 
           assert_semantic_logger_event(
             messages[2],
-            level:            :info,
-            name:             "BadJob",
-            message:          "Job raised exception",
-            payload_includes: {context: "Job raised exception"},
-            exception:        :nil
+            level:      :info,
+            name:       "BadJob",
+            message:    "Job raised exception",
+            named_tags: {jid: nil, class: "BadJob"},
+            exception:  :nil
           )
+          # The message is Sidekiq's context: the payload does not repeat it.
+          refute messages[2].payload.key?(:context), messages[2].payload
           assert_equal "BadJob", messages[2].payload[:job]["class"]
           assert_equal [], messages[2].payload[:job]["args"]
         end
@@ -402,6 +404,109 @@ class SidekiqTest < Minitest::Test
 
           assert performed
           assert_equal 0, messages.count, -> { messages.collect(&:to_h).ai }
+        end
+      end
+
+      describe "a job that fails" do
+        let(:job_logger) { RailsSemanticLogger::Sidekiq::JobLogger.new(Sidekiq.default_configuration) }
+
+        it "logs the exception that the job raised, not Sidekiq's Handled, when Sidekiq will retry it" do
+          messages = semantic_logger_events do
+            assert_raises(Sidekiq::JobRetry::Handled) do
+              job_logger.call(item, "default") do
+                raise ArgumentError, "boom"
+              rescue ArgumentError
+                raise Sidekiq::JobRetry::Handled
+              end
+            end
+          end
+
+          assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(messages[1], level: :error, message: "Completed #perform",
+exception: ArgumentError)
+          assert_equal "boom", messages[1].exception.message
+          assert_kind_of Float, messages[1].duration
+        end
+
+        it "logs an iterable job that Sidekiq interrupted and re-queued as interrupted, not as an error" do
+          skip "Sidekiq 7.3 added iterable jobs" unless defined?(Sidekiq::Job::InterruptHandler)
+
+          messages = semantic_logger_events do
+            assert_raises(Sidekiq::JobRetry::Skip) do
+              job_logger.call(item, "default") do
+                raise Sidekiq::Job::Interrupted
+              rescue Sidekiq::Job::Interrupted
+                raise Sidekiq::JobRetry::Skip
+              end
+            end
+          end
+
+          assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(messages[1], level: :info, message: "Interrupted #perform", exception: :nil)
+          assert_kind_of Float, messages[1].duration
+        end
+
+        it "does not log a job that completed as failed when logging its completion raises" do
+          logger   = SemanticLogger["SimpleJob"]
+          info     = ->(*_args, **kwargs) { raise IOError, "disk full" if kwargs[:message] == "Completed #perform" }
+          messages = semantic_logger_events do
+            assert_raises(IOError) do
+              logger.stub(:info, info) do
+                SemanticLogger.stub(:[], logger) { job_logger.call(item, "default") { nil } }
+              end
+            end
+          end
+
+          assert_empty messages.select { |message| message.level == :error }, -> { messages.collect(&:to_h).ai }
+        end
+
+        it "logs the error of a job skipped for any other reason" do
+          messages = semantic_logger_events do
+            assert_raises(Sidekiq::JobRetry::Skip) do
+              job_logger.call(item, "default") { raise Sidekiq::JobRetry::Skip }
+            end
+          end
+
+          assert_semantic_logger_event(messages[1], level: :error, message: "Completed #perform",
+                                                    exception: Sidekiq::JobRetry::Skip)
+        end
+      end
+
+      describe "the default error handler" do
+        let(:job_hash) { {"jid" => "123", "class" => "SimpleJob", "queue" => "default", "args" => [1]} }
+
+        it "logs Sidekiq's context as the message, with the job's named tags" do
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              ArgumentError.new("boom"), {context: "Job raised exception", job: job_hash}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(
+            messages[0],
+            level:      :info,
+            name:       "SimpleJob",
+            message:    "Job raised exception",
+            named_tags: {jid: "123", class: "SimpleJob", queue: "default"},
+            payload:    {job: job_hash},
+            exception:  :nil
+          )
+        end
+
+        it "logs a context without a job through Sidekiq's logger, with no named tags" do
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              ArgumentError.new("boom"), {context: "Exception during Sidekiq lifecycle event"}
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(
+            messages[0],
+            message:    "Exception during Sidekiq lifecycle event",
+            named_tags: {}
+          )
         end
       end
 

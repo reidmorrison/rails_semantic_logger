@@ -299,6 +299,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, and
   `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`.
+- Sidekiq: the `Completed #perform` entry of a job that raised has the exception that the job raised,
+  rather than `Sidekiq::JobRetry::Handled`, which Sidekiq raises in its place when it will retry the
+  job, so that its `exception.type` names the job's error. An iterable job that Sidekiq interrupted and
+  re-queued, such as at a deploy, is logged as `Interrupted #perform` at `:info`, rather than as an
+  error with `Sidekiq::JobRetry::Skip`. Sidekiq's `Job raised exception` entry, which it logs after the
+  job's logging context has ended, has the job's named tags again, such as its `jid`, and its payload
+  no longer repeats the message as `context`.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.

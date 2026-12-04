@@ -400,6 +400,39 @@ class CallSiteTest < ActiveSupport::TestCase
     end
   end
 
+  describe "Active Storage" do
+    let(:subscriber) { RailsSemanticLogger::ActiveStorage::LogSubscriber }
+    let(:root) { Dir.mktmpdir("rails_semantic_logger_call_site") }
+    let(:service) { ActiveStorage::Service.configure(:local, local: {service: "Disk", root: root}) }
+
+    after { FileUtils.rm_rf(root) }
+
+    it "records the code that stored the file" do
+      line     = nil
+      messages = with_call_sites do
+        with_cleaner(this_file_cleaner, subscriber) do
+          semantic_logger_events do
+            line = __LINE__ + 1
+            service.upload("call-site", StringIO.new("Hello"))
+          end
+        end
+      end
+
+      assert_equal 1, messages.count, messages
+      assert_equal [__FILE__, line], call_site(messages.first)
+    end
+
+    it "records no call site when no application code stored the file" do
+      messages = with_call_sites do
+        with_cleaner(no_app_cleaner, subscriber) do
+          semantic_logger_events { service.upload("call-site", StringIO.new("Hello")) }
+        end
+      end
+
+      assert_nil messages.first.call_site
+    end
+  end
+
   describe "Action View" do
     it "records the code that rendered the template" do
       line     = nil

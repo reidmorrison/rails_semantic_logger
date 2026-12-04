@@ -196,6 +196,29 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `ActiveSupport::Cache` store, by `rails.cache.operation.name` (`read`, `write`, `fetch_hit`,
   `generate`, `delete`, `exist`, ...), `rails.cache.store`, and `rails.cache.hit` for a read. The
   cache had no metric before.
+- Active Storage: log its service operations (upload, download, delete, delete by prefix, exist, URL,
+  mirror) and previews as structured entries, at the levels Rails logs them at, through a logger of
+  its own, `ActiveStorage`. An application that sets `config.active_storage.logger` must give it a
+  Semantic Logger logger, such as `SemanticLogger["Storage"]`: any other logger breaks its entries and
+  its metrics. To log less from Active Storage, set the level of its logger. Rails wrote
+  the service, the key, the prefix, the checksum, whether the file exists and the URL into its text:
+  each entry's message is now fixed text, such as `Uploaded file`, with those values in the payload
+  (`service`, `key`, `prefix`, `checksum`, `exist`, `url`), named as Rails 8.1's structured events
+  name them, and the time taken as the entry's `duration`. An operation that raised, which Rails
+  logged as if it had succeeded, is logged at the same level with the exception and a message that
+  says so, such as `Failed to download file`. A streamed download's event also times the block that
+  the caller gives each chunk to, so its `duration` includes the caller's work, such as sending the
+  file to a slow client, and one that raised is `Download of file interrupted`, as the exception may
+  be the caller's, such as a client that disconnected. Active Storage used to log through
+  `Rails.logger`, as text.
+- Active Storage: record `rails.active_storage.operation.duration`, a histogram in seconds of each
+  operation of a storage service, by `rails.active_storage.operation.name` (`upload`, `download`,
+  `streaming_download`, `download_chunk`, `delete`, `delete_prefixed`, `exist`, `url`,
+  `update_metadata`, `mirror`), `rails.active_storage.service` (the kind of service, such as `Disk`,
+  `S3`, `GCS`, `Mirror`, or `AzureStorage` on Rails 7.2, and the name of a custom service class
+  without its `Service` suffix) and `error.type`, whatever is logged. A `streaming_download`'s
+  duration and `error.type` include the block that the caller gives each chunk to, as Active Storage
+  instruments the two together.
 - Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a histogram in
   seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
   `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer

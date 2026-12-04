@@ -97,6 +97,29 @@ class SilencedBelowLevelTest < Minitest::Test
       end
     end
 
+    describe RailsSemanticLogger::ActiveStorage::LogSubscriber do
+      it "is silenced for each event below the level that Rails logs it at" do
+        sub = subscriber(RailsSemanticLogger::ActiveStorage::LogSubscriber)
+
+        at_level(::ActiveStorage.logger, :info) do
+          refute sub.silenced?("service_upload.active_storage")
+          assert sub.silenced?("service_exist.active_storage")
+        end
+        at_level(::ActiveStorage.logger, :warn) { assert sub.silenced?("service_upload.active_storage") }
+        at_level(::ActiveStorage.logger, :debug) { refute sub.silenced?("service_url.active_storage") }
+      end
+
+      it "gives a level for every event that it logs" do
+        assert_equal handled_events(RailsSemanticLogger::ActiveStorage::LogSubscriber, "active_storage"),
+                     RailsSemanticLogger::ActiveStorage::LogSubscriber::LOG_LEVELS.keys.sort
+      end
+
+      it "gives only levels that a logger can be asked about" do
+        assert_empty RailsSemanticLogger::ActiveStorage::LogSubscriber::LOG_LEVELS.values -
+                     RailsSemanticLogger::SilencedBelowLevel::PREDICATES.keys
+      end
+    end
+
     describe RailsSemanticLogger::SolidQueue::LogSubscriber do
       it "listens to an event while it would log its warning" do
         sub    = subscriber(RailsSemanticLogger::SolidQueue::LogSubscriber)

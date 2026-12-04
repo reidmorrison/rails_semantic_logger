@@ -12,6 +12,7 @@ module RailsSemanticLogger
     autoload :ActionView, "rails_semantic_logger/metrics/action_view"
     autoload :ActiveJob, "rails_semantic_logger/metrics/active_job"
     autoload :ActiveRecord, "rails_semantic_logger/metrics/active_record"
+    autoload :ActiveStorage, "rails_semantic_logger/metrics/active_storage"
     autoload :Cache, "rails_semantic_logger/metrics/cache"
     autoload :ConnectionPools, "rails_semantic_logger/metrics/connection_pools"
     autoload :SolidQueue, "rails_semantic_logger/metrics/solid_queue"
@@ -26,6 +27,7 @@ module RailsSemanticLogger
       "ActiveRecord"     => :active_record,
       "ActiveJob"        => :active_job,
       "ActionMailer"     => :action_mailer,
+      "ActiveStorage"    => :active_storage,
       "Cache"            => :active_support,
       "SolidQueue"       => :solid_queue
     }.freeze

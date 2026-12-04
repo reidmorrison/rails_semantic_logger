@@ -126,6 +126,19 @@ module RailsSemanticLogger
       RailsSemanticLogger.give_logger(:active_job, SemanticLogger["ActiveJob::Base"])
     end
 
+    # Rails gives ActiveStorage.logger config.active_storage.logger, else Rails.logger, from an
+    # after_initialize hook of Active Storage's engine. Give it a logger of its own name
+    # instead, unless the application configured one, through config.active_storage.logger, which
+    # Active Storage owns and reads: the one instance through which its entries are logged, whose
+    # level silences them, and its metrics recorded. Set after the environment's configuration has
+    # been read, which may configure it, and before the application's initializers, which may
+    # configure it too. A logger that the application configures must be a Semantic Logger one (see
+    # "Replaced loggers" in CLAUDE.md). Only when Active Storage's engine is loaded, which loads none
+    # of Active Storage's models or services.
+    initializer "rails_semantic_logger.active_storage_logger", before: :load_config_initializers do |app|
+      app.config.active_storage.logger ||= SemanticLogger["ActiveStorage"] if defined?(::ActiveStorage::Engine)
+    end
+
     # Before any initializers run, but after the gems have been loaded
     config.before_initialize do
       if config.respond_to?(:assets) && defined?(Rails::Rack::Logger) && config.rails_semantic_logger.semantic
@@ -205,6 +218,20 @@ module RailsSemanticLogger
         subscriber.slow_query_duration  = options.slow_query_duration
         # nil, unless the application chose a level, gives the subscriber's own, :warn.
         subscriber.slow_query_log_level = options.slow_query_log_level
+      end
+    end
+
+    # Active Storage: swap Rails' log subscriber for ours, only when its engine is loaded. Requiring
+    # Rails' subscriber loads none of Active Storage's models or services.
+    config.after_initialize do
+      if Rails.application.config.rails_semantic_logger.semantic && defined?(::ActiveStorage::Engine)
+        require "active_storage/log_subscriber"
+
+        RailsSemanticLogger.swap_subscriber(
+          ::ActiveStorage::LogSubscriber,
+          RailsSemanticLogger::ActiveStorage::LogSubscriber,
+          :active_storage
+        )
       end
     end
 

@@ -23,6 +23,10 @@ module RailsSemanticLogger
     autoload :LogSubscriber, "rails_semantic_logger/active_record/log_subscriber"
   end
 
+  module ActiveStorage
+    autoload :LogSubscriber, "rails_semantic_logger/active_storage/log_subscriber"
+  end
+
   module Rack
     autoload :Logger, "rails_semantic_logger/rack/logger"
     autoload :Metrics, "rails_semantic_logger/rack/metrics"

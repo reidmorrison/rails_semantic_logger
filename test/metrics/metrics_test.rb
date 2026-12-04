@@ -18,7 +18,8 @@ module Metrics
           RailsSemanticLogger::Metrics::ActiveRecord     => ::ActiveRecord::Base.logger,
           RailsSemanticLogger::Metrics::ActiveJob        => ::ActiveJob::Base.logger,
           RailsSemanticLogger::Metrics::ActionMailer     => ::ActionMailer::Base.logger,
-          RailsSemanticLogger::Metrics::Cache            => ::ActiveSupport::Cache::Store.logger
+          RailsSemanticLogger::Metrics::Cache            => ::ActiveSupport::Cache::Store.logger,
+          RailsSemanticLogger::Metrics::ActiveStorage    => ::ActiveStorage.logger
         }
         loggers[RailsSemanticLogger::Metrics::SolidQueue] = ::SolidQueue.logger if defined?(::SolidQueue)
 
@@ -26,8 +27,8 @@ module Metrics
           assert_same logger, subscriber.logger, subscriber.name
         end
         assert_equal %w[ActionController::Base ActionView::Base ActiveRecord::Base ActiveJob::Base ActionMailer::Base
-                        ActiveSupport::Cache::Store],
-                     loggers.values.first(6).map(&:name)
+                        ActiveSupport::Cache::Store ActiveStorage],
+                     loggers.values.first(7).map(&:name)
       end
 
       it "attaches every subscriber, and Solid Queue's only when told to, and the connection pools" do

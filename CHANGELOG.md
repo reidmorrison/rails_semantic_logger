@@ -128,7 +128,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `appenders.add(metric: :otlp)`, sends Semantic Logger's own metrics too (entries processed,
   dropped and queued), unless it says `internal_metrics: false`: next to the metrics of Rails, they
   are few, and show whether logging keeps up. One added with `SemanticLogger.add_appender`, or given
-  as an instance, keeps Semantic Logger's default, off. The observability generator no longer writes
+  as an instance, keeps Semantic Logger's default, off, unless `rails_semantic_logger:install` moves
+  it into the appenders block, where it gets the default too. A metric class of the application's own
+  under `SemanticLogger::Metric` must accept `internal_metrics:`, as every one that includes
+  `SemanticLogger::Metric::Snapshots` does. The observability generator no longer writes
   `internal_metrics: true`.
 - The default file appender no longer changes the formatter of the file and IO appenders that the
   application added before Rails initialized, through `config.semantic_logger.add_appender`. Each

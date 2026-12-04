@@ -50,6 +50,8 @@ class AppendersTest < Minitest::Test
         appenders.add(metric: metric)
 
         assert_equal({metric: metric}, appenders.first[0])
+      ensure
+        metric&.close
       end
 
       it "creates one that sends Semantic Logger's own metrics" do

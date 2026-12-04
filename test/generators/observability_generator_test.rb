@@ -561,6 +561,30 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_includes output, "one that SemanticLogger.add_appender adds needs `internal_metrics: true`"
   end
 
+  # The install generator moves it into the appenders block, which gives it the internal metrics.
+  test "says nothing of the internal metrics when config.semantic_logger.add_appender adds the metric appender" do
+    metrics = "Rails.application.configure do\n  config.semantic_logger.add_appender(metric: :otlp)\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "config.semantic_logger.add_appender"
+      assert_equal 1, config.scan("metric: :otlp").size
+    end
+    refute_includes output, "internal_metrics"
+  end
+
+  test "asks for the internal metrics when the metric appender reads them from elsewhere" do
+    metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders { |a| " \
+              "a.add(metric: :otlp, internal_metrics: ENV.key?(\"SL_INTERNAL\")) }\nend\n"
+    write("config/environments/development.rb", metrics)
+
+    output = run_generator
+
+    assert_includes output, "its `metric: :otlp` appender needs `internal_metrics: true`"
+  end
+
   test "asks for the internal metrics when only another metric appender sends them" do
     metrics = "Rails.application.configure do\n  config.rails_semantic_logger.appenders do |a|\n    " \
               "a.add(metric: :otlp, internal_metrics: false)\n    a.add(metric: :statsd)\n  end\nend\n"

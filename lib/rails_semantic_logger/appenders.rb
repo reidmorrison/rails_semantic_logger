@@ -39,6 +39,13 @@ module RailsSemanticLogger
     # The destinations that take the default formatter: a stream or a file.
     FORMATTED_DESTINATIONS = %i[io file_name].freeze
 
+    # Whether a metric appender declared here with this `metric:`, and without `internal_metrics:`,
+    # sends Semantic Logger's own metrics: one named by a Symbol, such as :otlp, does. One given as an
+    # instance was created with its own options.
+    def self.internal_metrics_by_default?(metric)
+      metric.is_a?(Symbol)
+    end
+
     def initialize
       @definitions = []
       @server      = []
@@ -98,7 +105,7 @@ module RailsSemanticLogger
 
     # Turns on Semantic Logger's own metrics for a metric appender named by a Symbol that does not say.
     def metric_defaults(args)
-      return args unless args[:metric].is_a?(Symbol) && !args.key?(:internal_metrics)
+      return args unless self.class.internal_metrics_by_default?(args[:metric]) && !args.key?(:internal_metrics)
 
       args.merge(internal_metrics: true)
     end

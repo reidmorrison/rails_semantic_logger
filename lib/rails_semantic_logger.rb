@@ -7,6 +7,10 @@ module RailsSemanticLogger
     autoload :LogSubscriber, "rails_semantic_logger/action_controller/log_subscriber"
   end
 
+  module ActionDispatch
+    autoload :LogSubscriber, "rails_semantic_logger/action_dispatch/log_subscriber"
+  end
+
   module ActionMailer
     autoload :LogSubscriber, "rails_semantic_logger/action_mailer/log_subscriber"
   end

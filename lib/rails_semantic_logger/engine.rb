@@ -235,6 +235,20 @@ module RailsSemanticLogger
       end
     end
 
+    # Action Dispatch, which logs the redirects declared in the routes. Rails always loads it, as Rails
+    # itself depends on it.
+    config.after_initialize do
+      if Rails.application.config.rails_semantic_logger.semantic
+        require "action_dispatch/log_subscriber"
+
+        RailsSemanticLogger.swap_subscriber(
+          ::ActionDispatch::LogSubscriber,
+          RailsSemanticLogger::ActionDispatch::LogSubscriber,
+          :action_dispatch
+        )
+      end
+    end
+
     # After any initializers run, but after the gems have been loaded
     config.after_initialize do
       config = Rails.application.config

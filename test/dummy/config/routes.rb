@@ -29,6 +29,9 @@ Dummy::Application.routes.draw do
 
   resource :dashboard, controller: :dashboard
 
+  # A redirect that the router answers, which no controller serves.
+  get "old_articles", to: redirect("/articles", status: 302)
+
   # A Rack application mounted at a path, an engine, and both under a dynamic segment.
   mount ->(_env) { [200, {"content-type" => "text/plain"}, ["mounted"]] }, at: "/mounted"
   mount Blog::Engine, at: "/blog"

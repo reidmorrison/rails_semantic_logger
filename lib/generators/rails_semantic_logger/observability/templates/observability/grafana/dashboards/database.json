@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-database",
   "title": "Database",
-  "description": "Queries, the actions that run them, and connection pools, from the Active Record and Action Controller metrics that Rails Semantic Logger records.",
+  "description": "Queries, the actions that run them, and connection pools, from the Active Record, MongoDB and Action Controller metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "database"
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName = 'rails.action_controller.process_action.queries' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName IN ('db.client.operation.duration', 'rails.action_controller.process_action.queries') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM (\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_sum\n    WHERE MetricName = 'db.client.connection.count' AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n    UNION ALL\n    SELECT ResourceAttributes, TimeUnix FROM otel.otel_metrics_exponential_histogram\n    WHERE MetricName IN ('db.client.operation.duration', 'rails.action_controller.process_action.queries') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  )\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -113,7 +113,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries. Cached and schema queries are not counted. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
+      "description": "Queries per second from db.client.operation.duration, for the 10 most frequent summaries: Active Record's queries, and MongoDB's commands by their name, such as find. Cached and schema queries are not counted. The links to the logs find only queries and commands that are logged, at debug or as slow queries, and none without a summary.",
       "id": 2
     },
     {
@@ -157,7 +157,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Seconds spent in queries per second, for the 10 summaries that take the most time in total: 1 is the same as one query always running. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
+      "description": "Seconds spent in queries and MongoDB commands per second, for the 10 summaries that take the most time in total: 1 is the same as one query always running. The links to the logs find only queries and commands that are logged, at debug or as slow queries, and none without a summary.",
       "id": 3
     },
     {
@@ -201,7 +201,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "p95 of db.client.operation.duration, for the 10 summaries that take the most time in total. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
+      "description": "p95 of db.client.operation.duration, of Active Record's queries and MongoDB's commands, for the 10 summaries that take the most time in total. The links to the logs find only queries and commands that are logged, at debug or as slow queries, and none without a summary.",
       "id": 4
     },
     {
@@ -245,7 +245,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Queries that raised, per second, by error.type. Empty while no query fails. The links to the logs find only errors that are logged: one that the application rescues may not be. Nor do they find _OTHER, an error whose class has no name.",
+      "description": "Queries and MongoDB commands that failed, per second, by error.type: the class of a query's exception, or the name of the error code that the MongoDB server returned. Empty while none fails. The links to the logs find only errors that are logged as exceptions: one that the application rescues may not be, and a MongoDB command's entry logs its error as its failure, not as an exception. Nor do they find _OTHER, an error whose class has no name, or a MongoDB command that failed before the server replied.",
       "id": 5
     },
     {
@@ -297,7 +297,7 @@
         ]
       },
       "options": {},
-      "description": "The summaries that take the most time in total: a fast query that runs often can cost more than a slow one. percent_of_time is of the time of every query. The links to the logs find only queries that are logged, at debug or as slow queries, and none without a summary.",
+      "description": "The summaries that take the most time in total, of Active Record's queries and MongoDB's commands: a fast query that runs often can cost more than a slow one. percent_of_time is of the time of every query and command. The links to the logs find only queries and commands that are logged, at debug or as slow queries, and none without a summary.",
       "id": 6
     },
     {

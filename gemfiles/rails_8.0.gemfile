@@ -9,6 +9,7 @@ gem "active_model_serializers"
 gem "amazing_print"
 gem "minitest"
 gem "minitest-rails"
+gem "mongo"
 gem "rake"
 gem "simplecov", require: false
 gem "solargraph", require: false, platform: :ruby

@@ -85,6 +85,11 @@ module RailsSemanticLogger
         config.after_initialize do
           RailsSemanticLogger::Metrics.attach(solid_queue: solid_queue, solid_queue_queues: solid_queue_queues)
         end
+
+        # The MongoDB driver's commands, of every client. Subscribed now, rather than once the
+        # application has initialized, since the driver gives a client only the subscribers it has when
+        # it creates the client, which an initializer can do. A client created earlier records none.
+        RailsSemanticLogger::Metrics::Mongo.attach if defined?(::Mongo::Monitoring::Global)
       end
 
       # Existing loggers are ignored because servers like trinidad supply their
@@ -149,9 +154,16 @@ module RailsSemanticLogger
       end
 
       # Replace the Mongo Loggers
-      Mongoid.logger       = SemanticLogger[Mongoid] if defined?(Mongoid)
-      Moped.logger         = SemanticLogger[Moped] if defined?(Moped)
-      Mongo::Logger.logger = SemanticLogger[Mongo] if defined?(Mongo::Logger)
+      ::Mongoid.logger       = SemanticLogger[::Mongoid] if defined?(::Mongoid)
+      ::Moped.logger         = SemanticLogger[::Moped] if defined?(::Moped)
+      ::Mongo::Logger.logger = SemanticLogger[::Mongo] if defined?(::Mongo::Logger)
+
+      # Log each command of the MongoDB driver as a structured entry, in place of the driver's text, for
+      # every client that logs through Mongo::Logger.logger, those already created included. With a
+      # driver too old to give it what it logs, the driver's text is left alone.
+      if config.rails_semantic_logger.semantic && defined?(::Mongo::Monitoring::CommandLogSubscriber)
+        RailsSemanticLogger::Mongo::CommandLog.attach
+      end
 
       # Replace the Resque Logger
       Resque.logger = SemanticLogger[Resque] if defined?(Resque) && Resque.respond_to?(:logger=)

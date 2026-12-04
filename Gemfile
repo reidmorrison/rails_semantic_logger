@@ -16,6 +16,8 @@ gem "active_model_serializers"
 gem "amazing_print"
 gem "minitest"
 gem "minitest-rails"
+# The MongoDB Ruby driver, whose command log and metrics are tested without a MongoDB server.
+gem "mongo"
 gem "rake"
 gem "simplecov", require: false
 gem "solargraph", require: false, platform: :ruby

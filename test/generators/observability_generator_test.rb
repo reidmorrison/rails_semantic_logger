@@ -14,7 +14,6 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
   # that record the other, which the menu reads.
   RECORDED_WITH = {
     # Active Record's processes report their connection pools.
-    "db.client.operation.duration"                  => "db.client.connection.count",
     "db.client.connection.limit"                    => "db.client.connection.count",
     "db.client.connection.pending_requests"         => "db.client.connection.count",
     "rails.active_record.strict_loading_violations" => "db.client.connection.count",

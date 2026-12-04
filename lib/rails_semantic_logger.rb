@@ -40,6 +40,12 @@ module RailsSemanticLogger
     autoload :CommandLog, "rails_semantic_logger/mongo/command_log"
   end
 
+  module DelayedJob
+    autoload :JobLogger, "rails_semantic_logger/delayed_job/job_logger"
+    autoload :Plugin, "rails_semantic_logger/delayed_job/plugin"
+    autoload :Worker, "rails_semantic_logger/delayed_job/worker"
+  end
+
   module Rack
     autoload :Logger, "rails_semantic_logger/rack/logger"
     autoload :Metrics, "rails_semantic_logger/rack/metrics"
@@ -171,15 +177,66 @@ module RailsSemanticLogger
   # in `config/puma.rb`:
   #
   #   on_booted { RailsSemanticLogger.add_server_appenders }
+  #
+  # Once a call has added them, it adds nothing while any of the appenders it added is still among
+  # Semantic Logger's appenders, so that a process that is a server in more than one way, such as
+  # `rails server` that also starts a Delayed Job worker, or a Puma master whose `on_booted` hook runs
+  # again on each phased restart, does not write each entry twice. A process forked from one that
+  # added them inherits them, and adds none. Once every one it added has been removed, such as by
+  # `SemanticLogger.clear_appenders!`, it adds them again; one removed while another stays is not
+  # added back. After a call that finished having added none, such as when the application declared
+  # no `add_server` appenders, or Semantic Logger ignored a second stdout appender, it adds nothing
+  # again. A call that raised before it added any is not remembered: the next call tries again, and
+  # raises again.
   def self.add_server_appenders
-    options = Rails.application.config.rails_semantic_logger
-    # The default screen appender, when the application declared no appenders of its own.
-    if !options.appenders? && !SemanticLogger.appenders.console_output?
-      SemanticLogger.add_appender(io: $stdout, formatter: :color)
-    end
+    @server_appenders_mutex.synchronize do
+      return if @server_appenders && server_appenders_present?
 
-    options.appenders.server.each { |args, block| SemanticLogger.add_appender(**args, &block) }
+      added    = []
+      finished = false
+      begin
+        options = Rails.application.config.rails_semantic_logger
+        # The default screen appender, when the application declared no appenders of its own.
+        if !options.appenders? && !SemanticLogger.appenders.console_output?
+          keep_server_appender(added, SemanticLogger.add_appender(io: $stdout, formatter: :color))
+        end
+
+        options.appenders.server.each do |args, block|
+          keep_server_appender(added, SemanticLogger.add_appender(**args, &block))
+        end
+        finished = true
+      ensure
+        # A call that raised partway is remembered only when it added an appender, so that a later
+        # call adds none of them again, but tries again, and raises again, after one that added none.
+        @server_appenders = added if finished || added.any?
+      end
+    end
   end
+  @server_appenders_mutex = Mutex.new
+
+  # Whether the appenders that add_server_appenders added are still there: any of them, or, when it
+  # added none, always.
+  def self.server_appenders_present?
+    @server_appenders.empty? || @server_appenders.any? { |appender| SemanticLogger.appenders.include?(appender) }
+  end
+  private_class_method :server_appenders_present?
+
+  # Semantic Logger returns no appender for one that it ignored, such as a second stdout appender.
+  def self.keep_server_appender(added, appender)
+    added << appender if appender
+  end
+  private_class_method :keep_server_appender
+
+  # Forgets what add_server_appenders added, or puts back what it returned, and returns what it
+  # remembered: for tests, which add and remove the appenders around each test.
+  def self.reset_server_appenders(remembered = nil)
+    @server_appenders_mutex.synchronize do
+      previous          = @server_appenders
+      @server_appenders = remembered
+      previous
+    end
+  end
+  private_class_method :reset_server_appenders
 
   # Console (REPL) counterpart of .add_server_appenders, used by the `rails console`
   # hook. When the application declared its own appenders, its `add_console`

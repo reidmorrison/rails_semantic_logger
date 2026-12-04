@@ -275,10 +275,20 @@ class AppendersTest < Minitest::Test
   describe ".add_server_appenders" do
     before do
       @original_appenders = SemanticLogger.appenders.to_a
+      # The dummy application's boot has called it already.
+      @remembered = RailsSemanticLogger.send(:reset_server_appenders)
     end
 
     after do
       (SemanticLogger.appenders.to_a - @original_appenders).each { |appender| SemanticLogger.remove_appender(appender) }
+      RailsSemanticLogger.send(:reset_server_appenders, @remembered)
+    end
+
+    def declare_server_appender(&block)
+      declared = RailsSemanticLogger::Appenders.new
+      declared.add_server(appender: SemanticLogger::Test::CaptureLogEvents.new)
+      options = Rails.application.config.rails_semantic_logger
+      options.stub(:appenders?, true) { options.stub(:appenders, declared, &block) }
     end
 
     it "adds the default stdout appender when the app declared no appenders" do
@@ -319,6 +329,72 @@ class AppendersTest < Minitest::Test
       RailsSemanticLogger.add_server_appenders
 
       assert_equal count, SemanticLogger.appenders.size
+    end
+
+    # Such as `rails server` that also starts a Delayed Job worker, which would write each entry twice.
+    it "adds the declared add_server appenders once per process" do
+      count = SemanticLogger.appenders.size
+
+      declare_server_appender { 2.times { RailsSemanticLogger.add_server_appenders } }
+
+      assert_equal count + 1, SemanticLogger.appenders.size
+    end
+
+    it "adds them again once they have been removed" do
+      count = SemanticLogger.appenders.size
+
+      declare_server_appender do
+        RailsSemanticLogger.add_server_appenders
+        (SemanticLogger.appenders.to_a - @original_appenders).each do |appender|
+          SemanticLogger.remove_appender(appender)
+        end
+        RailsSemanticLogger.add_server_appenders
+      end
+
+      assert_equal count + 1, SemanticLogger.appenders.size
+    end
+
+    # Semantic Logger returns no appender for one that it ignores, such as a second stdout appender,
+    # and warns each time.
+    it "asks for an appender that Semantic Logger ignored once, rather than on every call" do
+      calls = 0
+
+      declare_server_appender do
+        SemanticLogger.stub(:add_appender, ->(**) { (calls += 1) && nil }) do
+          2.times { RailsSemanticLogger.add_server_appenders }
+        end
+      end
+
+      assert_equal 1, calls
+    end
+
+    it "tries again after a call that raised before it added any" do
+      declared = RailsSemanticLogger::Appenders.new
+      declared.add_server(appender: :unknown)
+      options = Rails.application.config.rails_semantic_logger
+
+      options.stub(:appenders?, true) do
+        options.stub(:appenders, declared) do
+          2.times { assert_raises(StandardError) { RailsSemanticLogger.add_server_appenders } }
+        end
+      end
+    end
+
+    it "adds none of them again after a call that raised partway" do
+      declared = RailsSemanticLogger::Appenders.new
+      declared.add_server(appender: SemanticLogger::Test::CaptureLogEvents.new)
+      declared.add_server(appender: :unknown)
+      count   = SemanticLogger.appenders.size
+      options = Rails.application.config.rails_semantic_logger
+
+      options.stub(:appenders?, true) do
+        options.stub(:appenders, declared) do
+          assert_raises(StandardError) { RailsSemanticLogger.add_server_appenders }
+          RailsSemanticLogger.add_server_appenders
+        end
+      end
+
+      assert_equal count + 1, SemanticLogger.appenders.size
     end
   end
 

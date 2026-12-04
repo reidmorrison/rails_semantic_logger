@@ -14,6 +14,10 @@ gem "puma"
 
 gem "active_model_serializers"
 gem "amazing_print"
+gem "delayed_job"
+# Required by the Delayed Job tests only: it defines its job model, an Active Record model, as it loads,
+# which would load Active Record before the application has initialized.
+gem "delayed_job_active_record", require: false
 gem "minitest"
 gem "minitest-rails"
 # The MongoDB Ruby driver, whose command log and metrics are tested without a MongoDB server.

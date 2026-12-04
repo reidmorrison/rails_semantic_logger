@@ -47,7 +47,8 @@ module RailsSemanticLogger
   #
   #     Unless the application declares its own appenders (see #appenders), Rails Semantic Logger
   #     writes to `log/<environment>.log`, in color unless `config.colorize_logging` is false, and to
-  #     the screen under `rails server`, Sidekiq in server mode, and `rails console`.
+  #     the screen under `rails server`, Sidekiq in server mode, a Delayed Job worker that prints to
+  #     stdout (`rake jobs:work`), and `rails console`.
   #
   #     Note:
   #       When Semantic Logger fails to log to an appender it logs the error, at :warn and above, to
@@ -58,8 +59,9 @@ module RailsSemanticLogger
   #       `internal_logger: false`. Or, from an initializer, send them to stdout:
   #         SemanticLogger.set_internal_logger(io: $stdout)
   #
-  # * Do not record the Rails metrics, such as `http.server.request.duration`, nor the Sidekiq job
-  #   metrics (`sidekiq.queue.duration` and `messaging.process.duration`).
+  # * Do not record the Rails metrics, such as `http.server.request.duration`, nor the Sidekiq and
+  #   Delayed Job job metrics (`sidekiq.queue.duration`, `delayed_job.queue.duration` and
+  #   `messaging.process.duration`).
   #
   #     They are named after the OpenTelemetry semantic conventions where one exists, recorded
   #     whatever is logged, and cost almost nothing until a metric appender is added. Set it in
@@ -83,6 +85,11 @@ module RailsSemanticLogger
   # * Do not replace the Sidekiq logger with a Semantic Logger logger.
   #
   #     config.rails_semantic_logger.replace_sidekiq_logger = false
+  #
+  # * Do not replace the Delayed Job logger, nor log its jobs and its worker as structured entries,
+  #   nor record its job metrics.
+  #
+  #     config.rails_semantic_logger.replace_delayed_job_logger = false
   #
   # * Do not replace the SolidQueue logger / log subscriber.
   #
@@ -136,7 +143,8 @@ module RailsSemanticLogger
     # `:initialize_logger` initializer. Changing them after that (e.g. from
     # `config/initializers/*`, which Rails loads later) has no effect.
     LOGGER_INIT_SETTINGS = %i[
-      semantic metrics replace_sidekiq_logger replace_solid_queue_logger solid_queue_queue_depth
+      semantic metrics replace_sidekiq_logger replace_solid_queue_logger replace_delayed_job_logger
+      solid_queue_queue_depth
     ].freeze
 
     # Settings consumed as Rails finishes initializing (`config.after_initialize`),
@@ -197,6 +205,7 @@ module RailsSemanticLogger
       @action_message_format      = nil
       @replace_sidekiq_logger     = true
       @replace_solid_queue_logger = true
+      @replace_delayed_job_logger = true
       @solid_queue_queue_depth    = false
       @redact_filter_parameters   = true
       @slow_query_duration        = nil
@@ -215,14 +224,16 @@ module RailsSemanticLogger
     # The method names the context in which the appender is created; the destination
     # is an ordinary `SemanticLogger.add_appender` argument. Use `add` for an
     # appender that is always created, `add_server` for one created only when serving
-    # requests (`rails server`, Sidekiq in server mode; defaults to
+    # requests (`rails server`, Sidekiq in server mode, a Delayed Job worker that prints to
+    # stdout; defaults to
     # `$stdout`), and `add_console` for one created only inside a `rails console`
     # session (defaults to `$stderr`). Any appender works in any context, so a
     # context may declare several (e.g. a server-only stdout and file appender).
     #
-    # `add_server` appenders are created automatically under `rails server` and
-    # Sidekiq in server mode. App servers without a first-party hook (bare puma,
-    # rackup, Passenger, Unicorn) are not detected; create them from the server's
+    # `add_server` appenders are created automatically under `rails server`,
+    # Sidekiq in server mode, and a Delayed Job worker that is not quiet. App
+    # servers without a first-party hook (bare puma, rackup, Passenger, Unicorn)
+    # are not detected; create them from the server's
     # own boot hook instead, e.g. in `config/puma.rb`:
     #
     #   on_booted { RailsSemanticLogger.add_server_appenders }

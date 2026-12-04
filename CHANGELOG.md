@@ -64,6 +64,34 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   call `SemanticLogger.set_internal_logger`, such as
   `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer. Semantic Logger v6 removes
   `SemanticLogger.internal_logger=`.
+- Delayed Job: log each job that a worker runs, and what the worker logs, as structured entries, in
+  place of its text with every value in it. A job logs `Start #perform`, then `Completed #perform`
+  with its `duration`, or at `:error` with the `exception` that it raised and its `attempts`, and
+  `Failed permanently` when Delayed Job gives up on it. Every entry logged while the job runs, the
+  job's own included, has the named tags `job_class`, `job_id` and `queue`, so that the Logs
+  dashboard's job and job id filters find them. For a job that Active Job wraps, `job_class` is the
+  Active Job class, `job_id` its Active Job id, which Active Job's own tags repeat, and
+  `provider_job_id` the Delayed Job id. The worker's own messages lose their timestamp and worker
+  name, which is in the payload as `worker`, and the summary of each batch is `Jobs processed`, with
+  `processed` and `failed` in the payload and the batch's `duration`. A worker that is not quiet, as
+  under `rake jobs:work`, adds the server appenders in place of printing to stdout; one made with
+  `quiet: false` that never starts, such as one whose `work_off` a script calls, no longer prints to
+  stdout, so a script that wants its output on the screen adds the server appenders. It is a
+  `Delayed::Plugin`, with a prepend on `Delayed::Worker` for the messages that no callback reaches.
+  `config.rails_semantic_logger.replace_delayed_job_logger = false` leaves Delayed Job's logger, its
+  text and its metrics as they were, as `replace_sidekiq_logger` does for Sidekiq.
+- Delayed Job: record `messaging.process.duration`, how long each job ran, a histogram in seconds,
+  with `messaging.system.name` (`delayed_job`), `messaging.destination.name` (the queue, when the job
+  has one), `messaging.operation.name` (`process`), `delayed_job.job.class` and, when the job fails,
+  `error.type`; and `delayed_job.queue.duration`, how long the job waited from when it was due
+  (its `run_at`) until a worker started it. Both go through `Delayed::Worker.logger`, and are turned
+  off with `config.rails_semantic_logger.metrics = false`. A job that Active Job runs on Delayed Job
+  is recorded under both systems, `active_job` and `delayed_job`.
+- `RailsSemanticLogger.add_server_appenders` adds the `add_server` appenders once per process, so
+  that a process that is a server in more than one way, such as `rails server` that also starts a
+  Delayed Job worker, or a Puma master whose `on_booted` hook runs again on each phased restart, no
+  longer writes each entry twice. A process forked from one that added them inherits them. Once they have
+  all been removed, such as by `SemanticLogger.clear_appenders!`, it adds them again.
 - Remove the support for Sidetiq, which has not been maintained since 2016: its logger is no longer
   replaced.
 - Action Dispatch: log a redirect declared in the routes, such as `get "/old", to: redirect("/new")`,

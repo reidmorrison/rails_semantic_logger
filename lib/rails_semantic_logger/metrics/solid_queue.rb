@@ -4,6 +4,13 @@ module RailsSemanticLogger
     # operation, the event that Solid Queue instruments, such as `claim` or `start_process`. Solid
     # Queue is a system of its own and no OpenTelemetry convention covers its operations, so it is
     # named under `solid_queue`. The jobs it runs are recorded by Active Job's metrics.
+    #
+    # Also counts, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because the
+    # process that had claimed them died or stopped, by the `error.type` it failed them with, such as
+    # SolidQueue::Processes::ProcessPrunedError, or `_OTHER` for an event without one. Active Job never
+    # performed them to the end, so no Active Job metric counts them. Solid Queue names the jobs only
+    # once it has failed them all, so when failing one raises, the jobs failed before it are not
+    # counted.
     class SolidQueue < Subscriber
       # The logger of Solid Queue, whose name is the meter of its metrics.
       def self.logger
@@ -15,6 +22,8 @@ module RailsSemanticLogger
 
       NAME = "solid_queue.operation.duration".freeze
 
+      FAILED_CLAIMED_JOBS = "solid_queue.failed_claimed_jobs".freeze
+
       # The events that Solid Queue instruments, each "<event>.solid_queue".
       EVENTS = %w[
         dispatch_scheduled claim polling release_many_claimed fail_many_claimed release_claimed retry_all
@@ -24,8 +33,19 @@ module RailsSemanticLogger
         fork_boot_timeout finish_batch sweep_stalled_batches batch_progress_error
       ].freeze
 
-      EVENTS.each do |operation|
+      (EVENTS - %w[fail_many_claimed]).each do |operation|
         define_method(operation) { |event| record(operation, event) }
+      end
+
+      def fail_many_claimed(event)
+        record("fail_many_claimed", event)
+
+        size = event.payload[:size] || Array(event.payload[:job_ids]).size
+        return unless size.positive?
+
+        error = event.payload[:error]
+        type  = error.is_a?(Exception) ? error_type(error) : "_OTHER"
+        increment(FAILED_CLAIMED_JOBS, "{job}", {"error.type" => type}, size)
       end
 
       private

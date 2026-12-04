@@ -60,6 +60,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   call `SemanticLogger.set_internal_logger`, such as
   `SemanticLogger.set_internal_logger(io: $stdout)`, from an initializer. Semantic Logger v6 removes
   `SemanticLogger.internal_logger=`.
+- Remove the support for Sidetiq, which has not been maintained since 2016: its logger is no longer
+  replaced.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,

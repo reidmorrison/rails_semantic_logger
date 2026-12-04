@@ -46,6 +46,34 @@ module SolidQueueExtensions
         assert_equal [:subscriber, [:flush, true]], calls
       end
 
+      # In an ensure, its exception would replace the one that shutting down raised, and in a forked
+      # process skip the exit! that follows.
+      it "reports a flush that raises, rather than raising it" do
+        internal = SemanticLogger::Test::CaptureLogEvents.new
+        result   = SemanticLogger.stub(:internal_logger, internal) do
+          SemanticLogger.stub(:flush, ->(**) { raise IOError, "closed" }) do
+            ::SolidQueue.instrument(:shutdown_process, process: forked) { :shut_down }
+          end
+        end
+
+        assert_equal :shut_down, result
+        assert_equal 1, internal.events.size
+        assert_includes internal.events[0].message, "failed to flush"
+        assert_kind_of IOError, internal.events[0].exception
+      end
+
+      it "keeps the exception of shutting down when the flush raises too" do
+        SemanticLogger.stub(:internal_logger, SemanticLogger::Test::CaptureLogEvents.new) do
+          SemanticLogger.stub(:flush, ->(**) { raise IOError, "flush" }) do
+            error = assert_raises(ArgumentError) do
+              ::SolidQueue.instrument(:shutdown_process, process: forked) { raise ArgumentError, "shutdown" }
+            end
+
+            assert_equal "shutdown", error.message
+          end
+        end
+      end
+
       it "flushes once a supervisor that runs on its own has shut down" do
         instrument(:shutdown_process, process: supervisor(standalone: true)) { nil }
 

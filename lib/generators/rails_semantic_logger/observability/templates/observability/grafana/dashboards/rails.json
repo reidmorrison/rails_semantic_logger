@@ -1,7 +1,7 @@
 {
   "uid": "semantic-logger-rails",
   "title": "Rails",
-  "description": "Requests, views, cache and Active Storage, from the Rails metrics that Rails Semantic Logger records.",
+  "description": "Requests, controller events, views, cache, mail and Active Storage, from the Rails metrics that Rails Semantic Logger records.",
   "tags": [
     "semantic_logger",
     "rails"
@@ -38,8 +38,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
-        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "query": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
+        "definition": "SELECT id, name FROM (\n  SELECT 'all' AS id, 'All' AS name, toDateTime('2100-01-01 00:00:00') AS seen\n  UNION ALL\n  SELECT ResourceAttributes['service.instance.id'] AS id, concat(any(concat(ResourceAttributes['host.name'], ':', ResourceAttributes['process.pid'])), ' (', substring(id, 1, 8), ')') AS name, toDateTime(max(TimeUnix)) AS seen\n  FROM otel.otel_metrics_exponential_histogram\n  WHERE MetricName IN ('http.server.request.duration', 'rails.action_controller.process_action.duration', 'rails.action_view.render.duration', 'rails.cache.operation.duration', 'rails.active_storage.operation.duration', 'rack.request.queue.duration', 'rails.action_mailer.process.duration') AND ServiceName = ${service:sqlstring} AND TimeUnix > now() - INTERVAL 3 DAY\n  GROUP BY id\n)\nORDER BY seen DESC",
         "refresh": 2,
         "sort": 0,
         "current": {}
@@ -268,12 +268,233 @@
       "id": 6
     },
     {
+      "type": "timeseries",
+      "title": "Request queue time",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, q[1] AS p50, q[2] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time,\n         quantilesExactWeighted(0.5, 0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rack.request.queue.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p50 and p95 of rack.request.queue.duration: how long requests waited, such as for a free thread, between the proxy in front of the application server and the application, from the time that the proxy sets in X-Request-Start or X-Queue-Start. Empty when no proxy sets one. A wait that grows while the request latency does not means that the servers need more threads or processes.",
+      "id": 15
+    },
+    {
+      "type": "row",
+      "title": "Controller events",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "Rescued exceptions by type",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.action_controller.rescued_exceptions' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, error\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this exception",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Exceptions that a controller's rescue_from handled, per second, from rails.action_controller.rescued_exceptions, by error.type (Rails 8.1 and later). The links to the logs find the entries that Rails Semantic Logger logs as each is handled.",
+      "id": 17
+    },
+    {
+      "type": "timeseries",
+      "title": "Halted callbacks by filter",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 26,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['rails.action_controller.filter'] AS filter, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.action_controller.halted_callbacks' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, filter\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the halted filter chains",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-search=Filter%20chain%20halted"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Requests whose filter chain a callback, such as a before_action that redirects to sign in, halted by rendering or redirecting, per second, from rails.action_controller.halted_callbacks, by the callback.",
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "Redirects by action",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['code.function.name'] = '', 'no action', Attributes['code.function.name']) AS action, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.action_controller.redirects' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, action\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this action",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-action=${__field.labels.action:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Redirects per second, from rails.action_controller.redirects, by the controller action that redirected.",
+      "id": 19
+    },
+    {
+      "type": "timeseries",
+      "title": "Unsafe redirects by kind",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 26,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['rails.action_controller.redirect.kind'] AS kind, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'rails.action_controller.unsafe_redirects' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, kind\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the unsafe redirects",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-search=redirect%20detected"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Redirects to another host (open) or to a path without a leading slash (path_relative) per second, from rails.action_controller.unsafe_redirects. Rails usually reports a path relative redirect as open too, since the URL it makes from it has no valid host. Rails reports them only while config.action_controller.action_on_open_redirect or action_on_path_relative_redirect is :notify, on Rails 8.1 and later.",
+      "id": 20
+    },
+    {
       "type": "row",
       "title": "Views and cache",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 34,
         "w": 24,
         "h": 1
       },
@@ -289,7 +510,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 35,
         "w": 12,
         "h": 8
       },
@@ -324,7 +545,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 18,
+        "y": 35,
         "w": 12,
         "h": 8
       },
@@ -354,11 +575,182 @@
     },
     {
       "type": "row",
+      "title": "Mail",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 21
+    },
+    {
+      "type": "timeseries",
+      "title": "Mail deliveries by mailer",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.action_mailer.mailer'] = '', 'no mailer', Attributes['rails.action_mailer.mailer']) AS mailer, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.action_mailer.delivery.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, mailer\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the mail delivered",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-search=Delivered%20mail"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Mail delivered per second, those that failed included, from rails.action_mailer.delivery.duration, by mailer. Rails Semantic Logger logs each delivery only while Action Mailer's logger logs debug.",
+      "id": 22
+    },
+    {
+      "type": "timeseries",
+      "title": "Mail delivery p95 by mailer",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 44,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, mailer, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.action_mailer.mailer'] = '', 'no mailer', Attributes['rails.action_mailer.mailer']) AS mailer,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_mailer.delivery.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, mailer\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p95 of rails.action_mailer.delivery.duration, by mailer: how long handing each mail to the delivery method, such as an SMTP server, took.",
+      "id": 23
+    },
+    {
+      "type": "timeseries",
+      "title": "Mail build p95 by action",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT time, action, q[1] AS p95\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['code.function.name'] = '', 'no action', Attributes['code.function.name']) AS action,\n         quantilesExactWeighted(0.95)(if(i = 1, 0, pow(2, (PositiveOffset + i - 2 + 0.5) * pow(2, -Scale))), c) AS q\n  FROM otel.otel_metrics_exponential_histogram\n  ARRAY JOIN arrayPushFront(PositiveBucketCounts, ZeroCount) AS c, arrayEnumerate(arrayPushFront(PositiveBucketCounts, ZeroCount)) AS i\n  WHERE MetricName = 'rails.action_mailer.process.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND c > 0\n  GROUP BY time, action\n)\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "p95 of rails.action_mailer.process.duration, by mailer action, such as OrderMailer#receipt: how long building each mail, its templates included, took.",
+      "id": 24
+    },
+    {
+      "type": "timeseries",
+      "title": "Mail delivery errors by type",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 44,
+        "w": 6,
+        "h": 8
+      },
+      "interval": "30s",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, Attributes['error.type'] AS error, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'rails.action_mailer.delivery.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix) AND Attributes['error.type'] != ''\nGROUP BY time, error\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "links": [
+            {
+              "title": "Show the logs of this error",
+              "url": "/d/semantic-logger-logs/logs?${service:queryparam}&${__url_time_range}&${process:queryparam}&var-exception=${__field.labels.error:percentencode}"
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {},
+      "description": "Mail deliveries that raised, per second, from rails.action_mailer.delivery.duration, by error.type. A delivery raises only while config.action_mailer.raise_delivery_errors is on.",
+      "id": 25
+    },
+    {
+      "type": "row",
       "title": "Active Storage",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 52,
         "w": 24,
         "h": 1
       },
@@ -374,7 +766,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 53,
         "w": 8,
         "h": 8
       },
@@ -417,7 +809,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 27,
+        "y": 53,
         "w": 8,
         "h": 8
       },
@@ -453,7 +845,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 27,
+        "y": 53,
         "w": 8,
         "h": 8
       },
@@ -496,7 +888,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 61,
         "w": 24,
         "h": 8
       },

@@ -21,16 +21,23 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   Rails dashboard also shows Active Storage's operations: their rate and p95 by operation and kind of
   service, with a link to the log entries of the `ActiveStorage` logger, those that raised by
   `error.type`, with a link to the entries of each error, and a table of each operation's calls,
-  errors, p50, p95 and mean. It
-  runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp`
-  appender, with Semantic Logger's internal metrics, to the development appenders only, and a
-  `semantic_logger:traffic` task that sends sample data.
+  errors, p50, p95 and mean; the request queue time (p50 and p95 of `rack.request.queue.duration`);
+  the controller events (exceptions that `rescue_from` handled, halted callbacks, redirects and unsafe
+  redirects), each linking to its log entries; and mail: deliveries by mailer, their p95, the p95 of
+  building each mailer action, and failed deliveries by `error.type`. The Jobs dashboard also shows
+  Active Job continuations: the p95 of each step by job and step, and the interrupts and resumes by
+  job. The Logs dashboard's exception filter also finds the entry of an exception that `rescue_from`
+  handled. It runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the
+  `metric: :otlp` appender, with Semantic Logger's internal metrics, to the development appenders
+  only, and a `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
-  Docker Compose with sample traffic, on port 3300, Active Storage on its Disk service included, and
-  is the demo of Semantic Logger's [Observability](https://logger.reidmorrison.com/observability.html)
-  guide. CI runs it end to end: it checks that log entries and metrics of known values arrive in
-  ClickHouse as they were sent, percentiles included, that every dashboard panel returns data, for
-  every process and for one that its process menu lists, and that its links find what they open.
+  Docker Compose with sample traffic, on port 3300, Active Storage on its Disk service included,
+  mail delivered from jobs, controller events, a continuable job, and an `X-Request-Start` header as
+  a proxy sends it, and is the demo of Semantic Logger's
+  [Observability](https://logger.reidmorrison.com/observability.html) guide. CI runs it end to end:
+  it checks that log entries and metrics of known values arrive in ClickHouse as they were sent,
+  percentiles included, that every dashboard panel returns data, for every process and for one that
+  its process menu lists, and that its links find what they open.
 - Requires Semantic Logger v6, 6.0.0.beta1 or later (`~> 6.0.beta1`). The two gems keep their major
   versions in step. See
   [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):

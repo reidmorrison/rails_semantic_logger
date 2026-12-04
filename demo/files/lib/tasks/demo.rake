@@ -6,14 +6,21 @@ require "securerandom"
 class DemoTraffic
   # The endpoints of a steady mix, each with its share of the requests.
   MIX = [
-    [45, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
+    [35, -> { "/orders?status=#{%w[open paid shipped].sample}" }],
     [15, -> { "/orders/#{rand(1..220)}" }],
-    [15, -> { "/reports/#{rand(1..50)}" }],
+    [10, -> { "/reports/#{rand(1..50)}" }],
     [10, -> { "/checkout" }],
     [5, -> { "/invoices" }],
     [5, -> { "/signup" }],
-    [5, -> { "/files" }]
+    [5, -> { "/files" }],
+    [5, -> { "/account" }],
+    [5, -> { "/account/return?to=#{RETURN_TO.sample}" }],
+    [5, -> { "/imports" }]
   ].freeze
+
+  # Where /account/return redirects to: a path of the app, another host, or a path relative URL, the
+  # last two of which Rails reports as unsafe redirects.
+  RETURN_TO = %w[%2Forders https%3A%2F%2Fsign-in.example.com%2F orders%3Fstatus%3Dpaid].freeze
 
   def initialize(url: ENV.fetch("APP_URL", "http://localhost:3300"))
     @uri = URI(url)
@@ -34,13 +41,16 @@ class DemoTraffic
   end
 
   # A burst of failing checkouts, for the errors panels and a log search that finds the cause, of
-  # signups whose email is taken, for the failed queries, and of downloads of files that are not stored,
-  # for the Active Storage errors.
+  # signups whose email is taken, for the failed queries, of downloads of files that are not stored,
+  # for the Active Storage errors, of receipts that the mail server is too busy to take, for the mail
+  # errors, and of locked accounts, for the exceptions that rescue_from handles.
   def errors(count: 40)
     count.times do
       get("/checkout?fail=1")
       get("/signup?taken=1")
       get("/files?missing=1")
+      get("/checkout?mail=busy")
+      get("/account?locked=1")
     end
   end
 
@@ -68,10 +78,13 @@ class DemoTraffic
     end
   end
 
+  # Sends the headers that a proxy in front of the app would: the W3C traceparent, and the time that
+  # the proxy received the request, a few milliseconds before it reached the app, as NGINX writes it.
   def get(path)
     Net::HTTP.start(@uri.host, @uri.port, open_timeout: 5) do |http|
-      http.get(path, "X-Demo-User" => "user-#{rand(1..25)}",
-                     "traceparent" => "00-#{SecureRandom.hex(16)}-#{SecureRandom.hex(8)}-01")
+      http.get(path, "X-Demo-User"     => "user-#{rand(1..25)}",
+                     "traceparent"     => "00-#{SecureRandom.hex(16)}-#{SecureRandom.hex(8)}-01",
+                     "X-Request-Start" => format("t=%.3f", Time.now.to_f - rand(0.001..0.02)))
     end
   rescue SystemCallError, SocketError, IOError, Net::OpenTimeout, Net::ReadTimeout => e
     warn("#{path}: #{e.class}: #{e.message}")
@@ -89,7 +102,7 @@ namespace :demo do
     DemoTraffic.new.spike
   end
 
-  desc "Send a burst of failing checkouts, signups and file downloads to the demo app"
+  desc "Send a burst of failing checkouts, signups, file downloads, mail and accounts to the demo app"
   task :errors do
     DemoTraffic.new.errors
   end

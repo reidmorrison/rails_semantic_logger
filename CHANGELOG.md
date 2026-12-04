@@ -303,7 +303,16 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.
 - Action Controller: the fragment cache entries log the expanded key, as Rails' log does, such as
-  `Read fragment views/pages/home:5f66.../home-orders`, rather than the key's Array.
+  `views/pages/home:5f66.../home-orders`, rather than the key's Array, in the payload's `key` (a
+  cached page's in `path`), rather than in the message, which is fixed text, such as `Read fragment`.
+- Action Controller: the values of its other entries are in the payload, not the message, named as
+  Rails 8.1's structured events name them: the `filter` of `Filter chain halted as a callback rendered
+  or redirected`, the `unpermitted_keys` of `Unpermitted parameters`, and the `exception_class`,
+  `exception_message` and `exception_backtrace` (were `exception` and `backtrace`) of
+  `rescue_from handled exception`. `Sent data` logs the file's name as `filename` (was `file_name`).
+  `Path relative URL redirect detected` logs the URL only in its payload's `url`, and on Rails 8.2 the
+  CSRF warnings are `CSRF request blocked` and `Cross-origin JavaScript request blocked`, with Rails'
+  message, which can name the request's origin, in the payload's `message`.
 - Action Controller: the `Completed` payload no longer includes the action's `exception_object`,
   which a text log printed as the exception's `inspect`. As in Rails' log, the exception is logged on
   its own entry when `ActionDispatch::DebugExceptions` renders it: not when it raises it again

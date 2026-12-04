@@ -126,14 +126,16 @@ class ActionControllerTest < Minitest::Test
         messages = with_cache_id(nil) { semantic_logger_events { subscriber.read_fragment(event) } }
 
         assert_equal 1, messages.count, messages
-        assert_equal "Read fragment views/articles/index:5f66/list", messages[0].message
+        assert_equal "Read fragment", messages[0].message
+        assert_equal({key: "views/articles/index:5f66/list"}, messages[0].payload)
       end
 
       it "logs the key with the cache id that Rails prefixes" do
         event    = cache_event("read_fragment", key: [:views, "articles/index:5f66", "list"])
         messages = with_cache_id("abc") { semantic_logger_events { subscriber.read_fragment(event) } }
 
-        assert_equal "Read fragment abc/views/articles/index:5f66/list", messages[0].message
+        assert_equal "Read fragment", messages[0].message
+        assert_equal "abc/views/articles/index:5f66/list", messages[0].payload[:key]
       end
 
       # expand_cache_key would prefix ENV["RAILS_APP_VERSION"] to a page's path.
@@ -144,7 +146,8 @@ class ActionControllerTest < Minitest::Test
         messages = semantic_logger_events { subscriber.write_page(cache_event("write_page", path: path)) }
 
         assert_equal 1, messages.count, messages
-        assert_equal "Write page #{path}", messages[0].message
+        assert_equal "Write page", messages[0].message
+        assert_equal({path: path}, messages[0].payload)
       ensure
         ENV["RAILS_APP_VERSION"] = app_version
       end
@@ -464,7 +467,7 @@ class ActionControllerTest < Minitest::Test
         assert_semantic_logger_event(
           messages[0],
           level:   :warn,
-          message: 'Path relative URL redirect detected: "foo"',
+          message: "Path relative URL redirect detected",
           payload: {url: "foo"},
           metric:  :nil
         )
@@ -570,7 +573,7 @@ class ActionControllerTest < Minitest::Test
       end
 
       describe "#csrf_request_blocked" do
-        it "logs Rails' message at :warn" do
+        it "logs a fixed message at :warn, with Rails' message in the payload" do
           event = csrf_event(:csrf_request_blocked, message: "Can't verify CSRF token authenticity.")
 
           messages = semantic_logger_events do
@@ -582,15 +585,16 @@ class ActionControllerTest < Minitest::Test
             messages[0],
             level:   :warn,
             name:    "ArticlesController",
-            message: "Can't verify CSRF token authenticity.",
-            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
+            message: "CSRF request blocked",
+            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site",
+                      message: "Can't verify CSRF token authenticity."},
             metric:  :nil
           )
         end
       end
 
       describe "#csrf_javascript_blocked" do
-        it "logs Rails' message at :warn" do
+        it "logs a fixed message at :warn, with Rails' message in the payload" do
           event = csrf_event(:csrf_javascript_blocked, message: "Security warning: an embedded <script> tag")
 
           messages = semantic_logger_events do
@@ -602,8 +606,9 @@ class ActionControllerTest < Minitest::Test
             messages[0],
             level:   :warn,
             name:    "ArticlesController",
-            message: "Security warning: an embedded <script> tag",
-            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site"},
+            message: "Cross-origin JavaScript request blocked",
+            payload: {controller: "ArticlesController", action: "create", sec_fetch_site: "cross-site",
+                      message: "Security warning: an embedded <script> tag"},
             metric:  :nil
           )
         end

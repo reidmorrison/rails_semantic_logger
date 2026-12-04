@@ -265,6 +265,8 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
         assert halted, messages
         assert_equal :info, halted.level
+        assert_equal "Filter chain halted as a callback rendered or redirected", halted.message
+        assert_equal "halt_chain", halted.payload[:filter]
       end
     end
 
@@ -277,7 +279,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         sent = messages.find { |m| m.message == "Sent data" }
 
         assert sent, messages
-        assert_equal "greeting.txt", sent.payload[:file_name]
+        assert_equal "greeting.txt", sent.payload[:filename]
       end
     end
 
@@ -398,7 +400,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           assert_semantic_logger_event(
             unsafe_redirect,
             level:   :warn,
-            message: 'Path relative URL redirect detected: "landing"',
+            message: "Path relative URL redirect detected",
             payload: {url: "landing"}
           )
           refute_empty unsafe_redirect.backtrace.to_a, "expected the redirect's stack trace as the backtrace"
@@ -416,11 +418,13 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           get rescued_articles_url
         end
 
-        rescued = messages.find { |m| m.message&.start_with?("rescue_from handled") }
+        rescued = messages.find { |m| m.message == "rescue_from handled exception" }
 
         assert rescued, messages
-        assert_equal "ArticlesController::Handled", rescued.payload[:exception]
+        assert_equal "ArticlesController::Handled", rescued.payload[:exception_class]
         assert_equal "boom", rescued.payload[:exception_message]
+        assert_kind_of String, rescued.payload[:exception_backtrace]
+        assert_nil rescued.exception
       end
     end
 
@@ -437,7 +441,8 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
           assert unpermitted, messages
           assert_equal :debug, unpermitted.level
-          assert_includes unpermitted.payload[:keys], "bogus"
+          assert_equal "Unpermitted parameters", unpermitted.message
+          assert_equal ["bogus"], unpermitted.payload[:unpermitted_keys]
           assert_equal "ArticlesController", unpermitted.payload[:context][:controller]
           assert_equal "filtered", unpermitted.payload[:context][:action]
           # The request refers back to itself, so a JSON formatter overflows the stack on it.

@@ -84,7 +84,8 @@ module RailsSemanticLogger
             {
               message:   "Error performing #{fmt.job_class} from #{fmt.queue_name}",
               exception: ex,
-              duration:  event.duration
+              duration:  event.duration,
+              payload:   {allocations: event.allocations}
             }
           end
         elsif event.payload[:aborted]
@@ -92,12 +93,17 @@ module RailsSemanticLogger
             {
               message:  "Error performing #{fmt.job_class} from #{fmt.queue_name}: " \
                         "a before_perform callback halted the job execution",
-              duration: event.duration
+              duration: event.duration,
+              payload:  {allocations: event.allocations}
             }
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Performed #{fmt.job_class} from #{fmt.queue_name}", duration: event.duration}
+            {
+              message:  "Performed #{fmt.job_class} from #{fmt.queue_name}",
+              duration: event.duration,
+              payload:  {allocations: event.allocations}
+            }
           end
         end
       end
@@ -182,7 +188,7 @@ module RailsSemanticLogger
         step        = event.payload[:step]
         ex          = event.payload[:exception_object]
         interrupted = event.payload[:interrupted]
-        payload     = {step: step.name, cursor: step.cursor}
+        payload     = {step: step.name, cursor: step.cursor, allocations: event.allocations}
         payload[:interrupted] = true if interrupted
 
         if interrupted

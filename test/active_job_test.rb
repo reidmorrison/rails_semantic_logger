@@ -81,6 +81,15 @@ class ActiveJobTest < Minitest::Test
         )
       end
 
+      it "records the allocations of the perform on the finish entry only" do
+        messages = semantic_logger_events do
+          MyJob.perform_now("hello")
+        end
+
+        refute messages[0].payload.key?(:allocations), messages[0].payload
+        assert_instance_of Integer, messages[1].payload[:allocations]
+      end
+
       it "tags what the job logs with the named tags job_class and job_id, and no positional tags" do
         job      = LoggingJob.new
         messages = semantic_logger_events { job.perform_now }
@@ -588,6 +597,19 @@ class ActiveJobTest < Minitest::Test
           end
         end
 
+        it "logs the allocations of a perform in the payload, and of no other entry" do
+          [
+            entry_of(:perform, "perform"),
+            entry_of(:perform, "perform", exception_object: StandardError.new("boom")),
+            entry_of(:perform, "perform", aborted: true)
+          ].each do |entry|
+            assert_instance_of Integer, entry.payload[:allocations], entry.inspect
+          end
+
+          refute entry_of(:perform_start, "perform_start").payload.key?(:allocations)
+          refute entry_of(:enqueue, "enqueue").payload.key?(:allocations)
+        end
+
         it "logs the description of an interrupt or a resume in the payload" do
           interrupted = entry_of(:interrupt, "interrupt", description: "at 'one', cursor '5'", reason: :stopping)
 
@@ -819,6 +841,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal :error, messages[0].level
             assert_equal "Error during step 'one' for ActiveJobTest::MyJob", messages[0].message
             assert_equal "5", messages[0].payload[:cursor]
+            assert_instance_of Integer, messages[0].payload[:allocations]
             assert_in_delta 5000, messages[0].duration, 100
             assert_instance_of StandardError, messages[0].exception
           end
@@ -847,6 +870,7 @@ class ActiveJobTest < Minitest::Test
             assert_nil messages[0].exception
             assert_equal "5", messages[0].payload[:cursor]
             assert messages[0].payload[:interrupted]
+            assert_instance_of Integer, messages[0].payload[:allocations]
             assert_in_delta 5000, messages[0].duration, 100
           end
         end
@@ -871,6 +895,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal :info, messages[0].level
             assert_equal "Step 'one' completed for ActiveJobTest::MyJob", messages[0].message
             assert_in_delta 5000, messages[0].duration, 100
+            assert_instance_of Integer, messages[0].payload[:allocations]
             refute messages[0].payload.key?(:duration), messages[0].payload
             refute messages[0].payload.key?(:interrupted), messages[0].payload
           end

@@ -606,6 +606,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   statements, until the action returns, so not those of a body streamed after it, and without those
   served from the query cache. A high count for an action points to an N+1 query, across all of its
   requests.
+- Active Job: log `allocations`, the objects that the process allocated while it ran, in the payload of
+  the entries that log a `duration`: `Performed`, `Error performing` and each Continuation step, as
+  Action Controller, Action View and Active Record already do.
 
 ## [5.4.0] - 2026-11-29
 

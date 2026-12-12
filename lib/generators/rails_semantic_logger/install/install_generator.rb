@@ -76,7 +76,7 @@ module RailsSemanticLogger
 
       # Returns the cleaning of config/application.rb, and the plan of each environment.
       def plan(convert:)
-        app_result = @application.clean(convert: convert)
+        app_result = @application.clean(convert: convert, declared: @application.always_declares_appenders?)
         screen     = LoggerSettings.new(app_result.text).adds_screen_appender?
         [app_result, environments.map { |path| plan_environment(path, app_result, screen) }]
       end
@@ -84,9 +84,11 @@ module RailsSemanticLogger
       def plan_environment(path, app_result, screen)
         settings = settings(path)
         declared = @application.declares_appenders? || settings.declares_appenders?
+        loads    = settings.loads_environment?(environment_names - [File.basename(path, ".rb")])
         # An environment that loads another one gets that one's appenders, and keeps its own.
-        inherits = !declared && settings.loads_environment?(environment_names - [File.basename(path, ".rb")])
-        result   = settings.clean(convert: !declared && !inherits)
+        inherits = !declared && loads
+        always   = !loads && (@application.always_declares_appenders? || settings.always_declares_appenders?)
+        result   = settings.clean(convert: !declared && !inherits, declared: always)
         if declared || inherits
           return Plan.new(path: path, text: result.text, result: result, declared: true, inherits: inherits)
         end
@@ -214,7 +216,9 @@ module RailsSemanticLogger
           return
         end
 
-        result.removed.each { |line| say_status :remove, "#{path}: #{line.strip}", :red }
+        result.removed.each do |removed|
+          say_status :remove, "#{path}: #{removed.line.strip}#{" (#{removed.reason})" if removed.reason}", :red
+        end
         create_file(path, text, force: true, verbose: false)
         text
       end

@@ -83,16 +83,6 @@ module RailsSemanticLogger
         text[0...close.begin(0)] + lines + close[0] + after.gsub(/\r?\n/, eol) + text[close.end(0)..]
       end
 
-      # Whether the file declares appenders always: at the top level of its settings, without a
-      # condition. Then more appenders declared in a block of their own add to them, rather than turn
-      # off the default appenders where the condition does not hold.
-      def always_declares_appenders?
-        @lines.each_index.any? do |index|
-          code_lines[index].match?(APPENDERS) && top_level?(index) &&
-            !conditional?(without_comments(@lines[index..statement_end(index)].join))
-        end
-      end
-
       # Whether the file always names the application: `config.semantic_logger.application = ...` at
       # the top level of its settings, with no condition.
       def names_application?

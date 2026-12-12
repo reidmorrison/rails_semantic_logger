@@ -9,17 +9,18 @@
 # destination does not hold up the shutdown until Solid Queue, or Puma, gives up on the process.
 #
 # Only a Solid Queue process that ends its own process: a supervisor that runs on its own, such as one
-# that `bin/jobs` or Puma's plugin starts, or a process forked from its supervisor. The workers,
-# dispatchers and schedulers that a supervisor runs as threads, and the supervisor that Puma's plugin
-# runs in the Puma process, shut down in a process that goes on running, which must not flush as if it
-# were exiting. A supervisor that ends with exit, such as one that `bin/jobs` starts, flushes at exit
-# too, which is harmless.
+# that `bin/jobs` starts, or that Puma's plugin forks (`solid_queue_mode :fork`, its default), or a
+# process forked from its supervisor. The workers, dispatchers and schedulers that a supervisor runs as
+# threads, and the supervisor that Puma's plugin runs in the Puma process (`solid_queue_mode :async`),
+# shut down in a process that goes on running, which must not flush as if it were exiting. A
+# supervisor that ends with exit, such as one that `bin/jobs` starts, flushes at exit too, which is
+# harmless.
 #
-# A flush that fails is reported, never raised: the flush runs in an `ensure`, so its exception would
-# replace the one that shutting the process down raised, and in a forked process it would skip the
-# exit! that follows, which Solid Queue calls rather than let Ruby run the finalizers of the objects
-# still alive, such as SQLite database handles whose lock a killed thread can leave held, deadlocking
-# the exit.
+# A flush that fails, or the check of whether to flush, is reported, never raised: both run in an
+# `ensure`, so an exception would replace the one that shutting the process down raised, and in a
+# forked process it would skip the exit! that follows, which Solid Queue calls rather than let Ruby run
+# the finalizers of the objects still alive, such as SQLite database handles whose lock a killed thread
+# can leave held, deadlocking the exit.
 #
 # Solid Queue ends a process that it terminates at once, such as after its shutdown timeout, or on
 # QUIT, with exit! and no `shutdown_process`, which still loses them.
@@ -31,11 +32,14 @@ module RailsSemanticLogger
       def instrument(channel, **options, &)
         super
       ensure
-        FlushOnShutdown.flush if channel.to_s == "shutdown_process" && FlushOnShutdown.ends_process?(options[:process])
+        FlushOnShutdown.flush_if_ending(channel, options[:process])
       end
 
-      # Flushes as the process exits, and reports a failure rather than raising it.
-      def self.flush
+      # Flushes as the process exits once the Solid Queue process that ends it has shut down, and reports
+      # a failure, of the flush or of the check, rather than raising it.
+      def self.flush_if_ending(channel, process)
+        return unless channel.to_s == "shutdown_process" && ends_process?(process)
+
         SemanticLogger.flush(exiting: true)
       rescue StandardError => e
         report(e)

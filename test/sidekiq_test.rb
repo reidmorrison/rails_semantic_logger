@@ -222,8 +222,8 @@ class SidekiqTest < Minitest::Test
         RailsSemanticLogger::Sidekiq::JobLogger.perform_messages = true
       end
 
-      # Sidekiq 8 passes its config to the job logger, making these options available.
-      if Sidekiq::VERSION.to_i >= 8
+      # Sidekiq 7.3 and later pass their config to the job logger, with skip_default_job_logging.
+      if Gem::Version.new(Sidekiq::VERSION) >= Gem::Version.new("7.3")
         it "does not emit perform messages when skip_default_job_logging is set" do
           config[:skip_default_job_logging] = true
 
@@ -235,7 +235,10 @@ class SidekiqTest < Minitest::Test
         ensure
           config[:skip_default_job_logging] = false
         end
+      end
 
+      # Sidekiq 8 added logged_job_attributes.
+      if Sidekiq::VERSION.to_i >= 8
         it "adds logged_job_attributes from the Sidekiq config to the logging context" do
           config[:logged_job_attributes] = %w[bid tags priority]
           msg_with_priority = Sidekiq.dump_json(
@@ -605,6 +608,31 @@ exception: ArgumentError)
           assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
           refute messages[0].payload[:job].key?("args"), messages[0].payload
           assert_equal "SecretJob", messages[0].payload[:job]["wrapped"]
+        end
+
+        it "never logs the backtrace of a previous failure, a large compressed blob" do
+          retried  = job_hash.merge("error_backtrace" => "eJzLSM3JyVcozy/KSQEAGgQEXQ==", "retry_count" => 1)
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              ArgumentError.new("boom"), {context: "Job raised exception", job: retried}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          refute messages[0].payload[:job].key?("error_backtrace"), messages[0].payload
+          assert_equal 1, messages[0].payload[:job]["retry_count"]
+        end
+
+        # As the job logger names its entries, so that every entry about a job has the same logger name.
+        it "names its logger after the job's class, or the class that Active Job wraps, not its display_class" do
+          wrapped  = job_hash.merge("wrapped" => "WrappedJob", "display_class" => "Display")
+          messages = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              ArgumentError.new("boom"), {context: "Job raised exception", job: wrapped}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal ["WrappedJob"], messages.map(&:name)
         end
 
         it "never logs the raw job that Sidekiq could not parse, which holds its arguments" do

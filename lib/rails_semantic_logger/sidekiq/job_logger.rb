@@ -26,7 +26,8 @@ module RailsSemanticLogger
         end
       end
 
-      # Sidekiq 7 passes its logger, whereas Sidekiq 8 passes its config.
+      # Sidekiq before 7.3 passes its logger, whereas 7.3 and later pass its config, from which it reads
+      # `skip_default_job_logging` (Sidekiq 7.3+) and `logged_job_attributes` (Sidekiq 8+).
       def initialize(arg = nil)
         @config = arg if arg.respond_to?(:[])
       end
@@ -49,7 +50,8 @@ module RailsSemanticLogger
         logger = klass ? SemanticLogger[klass] : ::Sidekiq.logger
 
         SemanticLogger.tagged(queue: queue) do
-          # Nil while no metric appender collects the metrics, so that the job's metrics cost nothing.
+          # Nil unless the metrics are on and a metric appender collects them, so that the job's metrics
+          # then cost nothing.
           dimensions = {"messaging.system.name" => "sidekiq", "messaging.destination.name" => queue} if record_metrics?
           latency    = job_latency_ms(item) if dimensions
           metrics_logger.time(QUEUE_DURATION, duration: latency, dimensions: dimensions) if latency
@@ -99,10 +101,11 @@ module RailsSemanticLogger
       # Sidekiq's logger times the job, and asks for its dimensions once it has ended, with the
       # exception it raised, if any.
       #
-      # A job that Sidekiq skipped did not fail, as Sidekiq::Metrics does not count it as failed, so the
-      # timed block ends normally, as Semantic Logger adds an error.type whenever it raises. The exception
-      # is then raised again, since Sidekiq acknowledges the job when it gets it. A job stopped by
-      # Sidekiq::Shutdown keeps its error.type, as Sidekiq::Metrics counts it as failed.
+      # A job that Sidekiq skipped did not fail (Sidekiq::Metrics does not count it as failed), so the
+      # Skip is rescued inside the timed block, which then ends normally: Semantic Logger would add an
+      # error.type if the block raised. The Skip is raised again after timing, as Sidekiq's processor
+      # needs it to acknowledge the job. A job stopped by Sidekiq::Shutdown keeps its error.type, as
+      # Sidekiq::Metrics counts it as failed.
       def process(logger, klass, dimensions, &block)
         return perform(logger, &block) unless dimensions
 

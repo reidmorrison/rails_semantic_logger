@@ -189,13 +189,13 @@ module RailsSemanticLogger
   # App servers without such a hook (bare
   # puma, rackup, Passenger, Unicorn) cannot be detected reliably, so call this from
   # the server's own definitive boot hook instead of relying on a guess. Example,
-  # in `config/puma.rb`:
+  # in `config/puma.rb` (`on_booted` before Puma 7):
   #
-  #   on_booted { RailsSemanticLogger.add_server_appenders }
+  #   after_booted { RailsSemanticLogger.add_server_appenders }
   #
   # Once a call has added them, it adds nothing while any of the appenders it added is still among
   # Semantic Logger's appenders, so that a process that is a server in more than one way, such as
-  # `rails server` that also starts a Delayed Job worker, or a Puma master whose `on_booted` hook runs
+  # `rails server` that also starts a Delayed Job worker, or a Puma master whose `after_booted` hook runs
   # again on each phased restart, does not write each entry twice. A process forked from one that
   # added them inherits them, and adds none. Once every one it added has been removed, such as by
   # `SemanticLogger.clear_appenders!`, it adds them again; one removed while another stays is not

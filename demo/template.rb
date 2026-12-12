@@ -59,7 +59,8 @@ def add_demo_endpoints
         orders = Rails.cache.fetch(["orders", status], expires_in: 5.seconds) do
           Order.where(status: status).order(:id).limit(20).to_a
         end
-        logger.info("Listed orders", count: orders.size, filter: {status: status, limit: 20})
+        # Not under filter, which Action Controller logs as a String: a key holds one type in every entry.
+        logger.info("Listed orders", count: orders.size, query: {status: status, limit: 20})
         render json: orders
       end
 

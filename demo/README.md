@@ -46,7 +46,7 @@ and dashboards that the generator writes.
 | `GET /orders` | Fast, cached list, with a nested payload |
 | `GET /orders/:id` | A lookup; a 404 for a missing order |
 | `GET /reports/:id` | Slow: a `measure_info` block with the `demo.report.duration` metric, then a `ReportJob` that is sometimes retried and sometimes fails |
-| `GET /checkout` | One in ten raise, giving a 500; every other one mails a receipt from a job, whose delivery fails one time in twenty, or always with `?mail=busy` |
+| `GET /checkout` | One in ten raise, giving a 500; each of the others mails a receipt from a job, whose delivery fails one time in twenty, or always with `?mail=busy` |
 | `GET /invoices` | N+1 queries, each reported as a strict loading violation |
 | `GET /signup` | One in five or more uses an email that is taken, so its query fails, which it logs, giving a 409 |
 | `GET /files` | Uploads a file with Active Storage, downloads it, checks that it exists and deletes it; one in ten first downloads a file that is not stored, which it logs, giving a 404 |
@@ -74,8 +74,8 @@ CI's "Demo end to end" job starts the demo, sends traffic, then runs two checks:
   fields of each entry, its trace, a counter, and the percentiles of two histograms, with the
   dashboards' percentile query.
 * `check_dashboards.rb` runs the query of every dashboard panel through Grafana, and fails when any
-  returns an error or no rows. It also follows the links of each panel, and fails when a link finds
-  nothing for any row.
+  returns an error or no rows. It also follows the links of each panel, trying each with up to 100
+  of the panel's rows, and fails when none of the rows tried finds anything.
 
 To run them locally against a running demo:
 

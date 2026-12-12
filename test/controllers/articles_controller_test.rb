@@ -138,7 +138,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
     end
 
     describe "structured payload" do
-      it "includes gc_time and allocations on completed" do
+      it "includes gc_time, not allocations, on completed" do
         messages = semantic_logger_events do
           post articles_url(params: params)
         end
@@ -146,7 +146,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         completed = messages.find { |m| m.message&.start_with?("Completed") }
 
         assert completed, messages
-        assert completed.payload.key?(:allocations), completed.payload
+        refute completed.payload.key?(:allocations), completed.payload
         assert completed.payload.key?(:gc_time), completed.payload
       end
 

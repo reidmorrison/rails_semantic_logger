@@ -41,7 +41,8 @@ module RailsSemanticLogger
             channel_class:   payload[:channel_class],
             action:          payload[:action],
             **arguments(payload[:data]),
-            exception_class: exception&.first
+            exception_class: exception&.first,
+            gc_time:         event.gc_time.round(2)
           }.compact,
           duration: event.duration
         )

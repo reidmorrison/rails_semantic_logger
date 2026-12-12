@@ -457,10 +457,12 @@ class ActionCableTest < Minitest::Test
             payload: {
               channel_class: "ChatChannel",
               action:        :speak,
-              data:          {"text" => "hello", "password" => "[FILTERED]"}
+              data:          {"text" => "hello", "password" => "[FILTERED]"},
+              gc_time:       events[1].payload[:gc_time]
             }
           )
           assert_kind_of Float, events[1].duration
+          assert_kind_of Float, events[1].payload[:gc_time]
           refute_secret(events)
         end
 
@@ -483,9 +485,11 @@ class ActionCableTest < Minitest::Test
               channel_class:   "ChatChannel",
               action:          :shout,
               data:            {"password" => "[FILTERED]"},
-              exception_class: "ArgumentError"
+              exception_class: "ArgumentError",
+              gc_time:         events[0].payload[:gc_time]
             }
           )
+          assert_kind_of Float, events[0].payload[:gc_time]
           assert_nil events[0].exception
           assert_semantic_logger_event(
             events[1],

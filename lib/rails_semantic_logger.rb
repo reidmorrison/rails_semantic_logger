@@ -66,6 +66,7 @@ module RailsSemanticLogger
   autoload :BacktraceCleaner, "rails_semantic_logger/backtrace_cleaner"
   autoload :LoggedArguments, "rails_semantic_logger/logged_arguments"
   autoload :SilencedBelowLevel, "rails_semantic_logger/silenced_below_level"
+  autoload :Stopwatch, "rails_semantic_logger/stopwatch"
   autoload :Metrics, "rails_semantic_logger/metrics"
   autoload :Appenders, "rails_semantic_logger/appenders"
   autoload :Options, "rails_semantic_logger/options"

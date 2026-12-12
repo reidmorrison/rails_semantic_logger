@@ -113,11 +113,12 @@ class DelayedJobTest < Minitest::Test
           level:      :info,
           name:       "Delayed::Worker",
           message:    "Completed #perform",
-          payload:    :nil,
+          payload:    {gc_time: messages[2].payload[:gc_time]},
           exception:  :nil,
           named_tags: named_tags
         )
         assert_kind_of Float, messages[2].duration
+        assert_kind_of Float, messages[2].payload[:gc_time]
         assert_equal 0, Delayed::Job.count
       end
 
@@ -188,7 +189,7 @@ class DelayedJobTest < Minitest::Test
           level:              :error,
           name:               "Delayed::Worker",
           message:            "Completed #perform",
-          payload:            {attempts: 1},
+          payload:            {attempts: 1, gc_time: messages[1].payload[:gc_time]},
           named_tags:         named_tags,
           exception:          ArgumentError,
           exception_includes: {message: "This is a bad job"}
@@ -227,7 +228,7 @@ class DelayedJobTest < Minitest::Test
           messages[1],
           level:      :error,
           message:    "Completed #perform",
-          payload:    {attempts: 1},
+          payload:    {attempts: 1, gc_time: messages[1].payload[:gc_time]},
           named_tags: named_tags,
           exception:  ArgumentError
         )

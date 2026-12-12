@@ -81,6 +81,14 @@ class ActiveJobTest < Minitest::Test
         )
       end
 
+      it "logs the time that the process spent in garbage collection on the finish entry, and no allocations" do
+        messages = semantic_logger_events { MyJob.perform_now("hello") }
+
+        refute messages[0].payload.key?(:gc_time), messages[0].payload
+        assert_kind_of Float, messages[1].payload[:gc_time]
+        refute messages[1].payload.key?(:allocations), messages[1].payload
+      end
+
       it "tags what the job logs with the named tags job_class and job_id, and no positional tags" do
         job      = LoggingJob.new
         messages = semantic_logger_events { job.perform_now }
@@ -524,6 +532,19 @@ class ActiveJobTest < Minitest::Test
           entry_of(...).message
         end
 
+        it "logs the gc_time of a perform in the payload, and of no entry logged before it ran" do
+          [
+            entry_of(:perform, "perform"),
+            entry_of(:perform, "perform", exception_object: StandardError.new("boom")),
+            entry_of(:perform, "perform", aborted: true)
+          ].each do |entry|
+            assert_kind_of Float, entry.payload[:gc_time], entry.inspect
+          end
+
+          refute entry_of(:perform_start, "perform_start").payload.key?(:gc_time)
+          refute entry_of(:enqueue, "enqueue").payload.key?(:gc_time)
+        end
+
         it "names the queue a job is enqueued to" do
           assert_equal "Enqueued #{job_class} to Inline(my_jobs)", message_of(:enqueue, "enqueue")
         end
@@ -819,6 +840,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal :error, messages[0].level
             assert_equal "Error during step 'one' for ActiveJobTest::MyJob", messages[0].message
             assert_equal "5", messages[0].payload[:cursor]
+            assert_kind_of Float, messages[0].payload[:gc_time]
             assert_in_delta 5000, messages[0].duration, 100
             assert_instance_of StandardError, messages[0].exception
           end
@@ -847,6 +869,7 @@ class ActiveJobTest < Minitest::Test
             assert_nil messages[0].exception
             assert_equal "5", messages[0].payload[:cursor]
             assert messages[0].payload[:interrupted]
+            assert_kind_of Float, messages[0].payload[:gc_time]
             assert_in_delta 5000, messages[0].duration, 100
           end
         end
@@ -871,6 +894,7 @@ class ActiveJobTest < Minitest::Test
             assert_equal :info, messages[0].level
             assert_equal "Step 'one' completed for ActiveJobTest::MyJob", messages[0].message
             assert_in_delta 5000, messages[0].duration, 100
+            assert_kind_of Float, messages[0].payload[:gc_time]
             refute messages[0].payload.key?(:duration), messages[0].payload
             refute messages[0].payload.key?(:interrupted), messages[0].payload
           end

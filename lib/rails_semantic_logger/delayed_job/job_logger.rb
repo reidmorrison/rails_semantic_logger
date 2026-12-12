@@ -9,6 +9,10 @@ module RailsSemanticLogger
     # in garbage collection meanwhile, or at :error with the exception that the job raised,
     # and `Failed permanently` when Delayed Job gives up on the job.
     #
+    # The two entries about a failure name the job's `attempts`: the attempts that Delayed Job has
+    # counted, this one included. A job whose payload could not be loaded, which Delayed Job fails
+    # without counting the attempt, has only those before it: 0 unless an earlier attempt failed.
+    #
     # Every entry logged while the job runs, its own and those that the job logs itself, has the named
     # tags `job_class`, `job_id` and `queue`, the names that Active Job and the Logs dashboard use. For a
     # job that Active Job wraps, `job_class` is the class of the Active Job job and `job_id` its Active

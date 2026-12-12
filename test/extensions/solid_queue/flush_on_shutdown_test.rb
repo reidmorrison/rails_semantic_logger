@@ -74,6 +74,21 @@ module SolidQueueExtensions
         end
       end
 
+      it "reports a check of the process that raises, and keeps the exception of shutting down" do
+        owner    = Object.new.tap { |o| o.define_singleton_method(:pid) { raise IOError, "pid" } }
+        broken   = Supervised.new(owner)
+        internal = SemanticLogger::Test::CaptureLogEvents.new
+        error    = SemanticLogger.stub(:internal_logger, internal) do
+          assert_raises(ArgumentError) do
+            instrument(:shutdown_process, process: broken) { raise ArgumentError, "shutdown" }
+          end
+        end
+
+        assert_equal "shutdown", error.message
+        assert_equal %i[subscriber], calls
+        assert_kind_of IOError, internal.events[0].exception
+      end
+
       it "flushes once a supervisor that runs on its own has shut down" do
         instrument(:shutdown_process, process: supervisor(standalone: true)) { nil }
 

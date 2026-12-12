@@ -32,7 +32,6 @@ jobs:
 
     env:
       BUNDLE_GEMFILE: gemfiles/rails_${{ matrix.rails }}.gemfile
-      DISPLAY: ":99.0"
 
     steps:
       - uses: actions/checkout@v7

@@ -35,6 +35,8 @@ module RailsSemanticLogger
       LOG_PATH     = "it sets config.paths[\"log\"], which its appenders block would read before it is set".freeze
       EMPTY        = "its appenders block would declare no appender, so the engine would create its " \
                      "default appenders instead".freeze
+      UNCLEANED    = "removing the logger settings that Rails Semantic Logger ignores would not leave valid " \
+                     "Ruby: remove them by hand".freeze
 
       # Set by the observability generator, which adds the OTLP appenders that the hint points to.
       class_option :observability_hint, type: :boolean, default: true, hide: true,
@@ -54,7 +56,11 @@ module RailsSemanticLogger
         declared     = @application.declares_appenders? ||
                        environments.any? { |path| settings(path).declares_appenders? }
         app_result, plans = plan(convert: !declared)
-        app_result, plans = plan(convert: false) if !declared && plans.any? { |plan| plan.text.nil? }
+        blocked           = plans.reject(&:text)
+        if !declared && blocked.any?
+          app_result, plans = plan(convert: false)
+          explain_kept_application_settings(plans, blocked)
+        end
 
         write(APPLICATION, app_result.text, app_result)
         plans.each { |plan| apply(plan, app_result) }
@@ -121,10 +127,29 @@ module RailsSemanticLogger
         (environments - seen).select { |other| settings(other).loads_environment?([name]) }
       end
 
+      # The settings of config/application.rb stay in place when an environment cannot take its
+      # appenders block. Each environment that could not gives its own reason, and each other one that
+      # now cannot, since a block would override or repeat those settings, says which ones caused it.
+      def explain_kept_application_settings(plans, blocked)
+        reasons = blocked.to_h { |plan| [plan.path, plan.reason] }
+        causes  = blocked.map(&:path).join(", ")
+        plans.each do |plan|
+          next if plan.text
+
+          plan.reason = reasons.fetch(plan.path) do
+            "config/application.rb keeps its appender settings, since #{causes} could not take an " \
+              "appenders block, and one here would override or repeat them: move them into " \
+              "config.rails_semantic_logger.appenders"
+          end
+        end
+      end
+
       # Returns the plan with the text of the environment's file with its appenders block, or with the
       # reason it cannot take one.
       def plan_block(plan, settings, app_result, screen)
         result = plan.result
+        return plan.tap { plan.reason = UNCLEANED } unless Ripper.sexp(result.text)
+
         reason = unlistable(plan, settings, app_result)
         return plan.tap { plan.reason = reason } if reason
 

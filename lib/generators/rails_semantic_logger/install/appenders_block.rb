@@ -7,7 +7,8 @@ module RailsSemanticLogger
     #
     # Its active lines create exactly the appenders that Rails Semantic Logger creates when an
     # application declares none: the log file, config.paths["log"], with the formatter that
-    # RailsSemanticLogger.default_file_formatter gives, the screen under `rails server` and Sidekiq,
+    # RailsSemanticLogger.default_file_formatter gives, the screen under `rails server`, Sidekiq, a
+    # Delayed Job worker, or a server whose boot hook calls RailsSemanticLogger.add_server_appenders,
     # and the screen under `rails console`. Listing them lets the application see, and change, where
     # its logs go. A deployed environment also lists, commented out, the usual alternatives.
     #
@@ -85,10 +86,11 @@ module RailsSemanticLogger
       end
 
       def file_arguments
-        # The engine's default log file: absolute, under Rails.root, as config/application.rb sets it, and
-        # of the environment that runs, also when another environment's file loads this one, such as a
-        # staging.rb that starts with `require_relative "production"`. Rails Semantic Logger gives its name
-        # as Semantic Logger reads it (see RailsSemanticLogger.default_log_file_name).
+        # The engine's default log file: config.paths["log"] (log/<environment>.log unless
+        # config/application.rb sets another), read when the block runs, so absolute, under Rails.root,
+        # and of the environment that runs, also when another environment's file loads this one, such as
+        # a staging.rb that starts with `require_relative "production"`. Rails Semantic Logger gives its
+        # name as Semantic Logger reads it (see RailsSemanticLogger.default_log_file_name).
         arguments = %(file_name: RailsSemanticLogger.default_log_file_name(config), formatter: #{file_formatter})
         arguments += ", filter: #{@options[:filter]}" if @options[:filter]
         arguments

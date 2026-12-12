@@ -7,6 +7,7 @@
   #                boot hook calls RailsSemanticLogger.add_server_appenders (such as Puma's on_booted)
   #   add_console: only inside `rails console`
   config.rails_semantic_logger.appenders do |appenders|
+    # log/<environment>.log, or config.paths["log"] when the application sets it
     <%= line("appenders.add(#{file_arguments})", active: file?) %>
 <% @appenders.each do |args| -%>
     appenders.add(<%= args %>)

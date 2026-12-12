@@ -1,5 +1,6 @@
 require "ripper"
 require_relative "arguments"
+require_relative "text_lines"
 
 module RailsSemanticLogger
   module Generators
@@ -7,7 +8,9 @@ module RailsSemanticLogger
     #
     # Knows which of them Rails Semantic Logger ignores or refuses, and removes them:
     # - `config.logger = ...`, which Rails Semantic Logger replaces, including the multi-line form
-    #   of Rails 7.2 (`ActiveSupport::Logger.new(STDOUT).tap { ... }.then { ... }`);
+    #   of Rails 7.2 (`ActiveSupport::Logger.new(STDOUT).tap { ... }.then { ... }`), and each call on
+    #   it, such as `config.logger.level = :info`, which would fail, as `config.logger` is nil while
+    #   the settings run;
     # - `config.log_formatter = ...`, which it never reads;
     # - the `if ENV["RAILS_LOG_TO_STDOUT"].present?` block of Rails 6 and 7.0, when it does nothing else;
     # - commented-out examples of another Rails logger, such as Syslog::Logger, and the comments
@@ -34,7 +37,7 @@ module RailsSemanticLogger
       # The options that turn an appender on or off, converted only when set to a literal true or false.
       SWITCHES = %i[add_file_appender console_logger].freeze
 
-      IGNORED = /\A\s*config\.(?:logger|log_formatter)\s*(?:\|\|)?=/
+      IGNORED = /\A\s*config\.(?:(?:logger|log_formatter)\s*(?:\|\|)?=|logger\s*&?\.)/
       DEPRECATED_OPTION =
         /\A\s*config\.rails_semantic_logger\.(#{Options::DEPRECATED_APPENDER_OPTIONS.join('|')})\s*=\s*(.*)\z/m
       ADD_APPENDER     = /\A\s*config\.semantic_logger\.add_appender\b/
@@ -70,8 +73,12 @@ module RailsSemanticLogger
         ^[ \t]*(?:Rails\.application|[\w:]+::Application)\.configure\ do(?:[ \t]*\|\w+\|)?[ \t]*(?:\#.*)?\r?\n
         (?<comment>[ \t]*\#\ Settings\ specified\ here\ will\ take\ precedence.*\r?\n)?
       /x
-      # A line that loads the settings of another environment, such as `require_relative "production"`.
-      LOADS_FILE = %r{\A\s*require(?:_relative)?\b.*["'](?:\./)?(?<name>\w+)(?:\.rb)?["']}
+      # A line that loads a file, such as `require_relative "production"`, or
+      # `load File.expand_path("production.rb", __dir__)`.
+      LOADS_FILE = /\A\s*(?:require|require_relative|load)\b/
+      # The name of the file that each String on such a line names: its last path segment, without
+      # `.rb`, such as "production" for `Rails.root.join("config/environments/production")`.
+      LOADED_NAME = %r{["'](?:[^"'\n]*/)?(?<name>\w+)(?:\.rb)?["']}
       # The start of the settings of config/application.rb.
       APPLICATION_CLASS = /\A\s*class\s+\S+\s*<\s*(?:::)?Rails::Application\b/
       SCREEN           = /\bio:\s*(?:\$stdout|\$stderr|STDOUT|STDERR)\b/
@@ -81,7 +88,8 @@ module RailsSemanticLogger
       # What the RAILS_LOG_TO_STDOUT block of Rails 6 and 7.0 holds. A block that holds anything else,
       # such as `config.rails_semantic_logger.add_file_appender = false`, is left in place.
       LOG_TO_STDOUT_LINE = /
-        \A\s*(?:\#|end\b|config\.(?:logger|log_formatter)\s*=|logger(?:\.formatter)?\s*=|(?:\$stdout|STDOUT)\.sync\s*=)
+        \A\s*(?:\#|end\b|config\.(?:logger|log_formatter)\s*=|config\.logger\.|logger(?:\.formatter)?\s*=|
+          (?:\$stdout|STDOUT)\.sync\s*=)
       /x
 
       # The comment that Rails 8 writes above `config.log_tags` and `config.logger`, which no longer
@@ -140,10 +148,15 @@ module RailsSemanticLogger
 
       # Whether the file loads the settings of one of the environments, such as a staging.rb that
       # starts with `require_relative "production"`, and so gets that environment's appenders too.
+      # Any `require`, `require_relative` or `load` of a file named after the environment counts, in
+      # any directory, as `require_relative "../environments/production"` does: erring toward loading
+      # only leaves the environment's appenders unchanged, and reported.
       def loads_environment?(environments)
-        @lines.any? do |line|
-          name = line.match(LOADS_FILE)&.[](:name)
-          !comment?(line) && name && environments.include?(name)
+        @lines.each_index.any? do |index|
+          line = @lines[index]
+          next false if comment?(line) || text?(index) || !line.match?(LOADS_FILE)
+
+          line.scan(LOADED_NAME).flatten.any? { |name| environments.include?(name) }
         end
       end
 
@@ -197,6 +210,8 @@ module RailsSemanticLogger
       # Handles the setting that starts at the line, if any, and returns the index of its last line.
       def visit(index)
         line = @lines[index]
+        return index if text?(index)
+
         if (match = line.match(LOG_TO_STDOUT))
           log_to_stdout(index, match[1])
         elsif line.match?(IGNORED) || line.match?(DEPRECATED_OPTION) || (@convert && line.match?(ADD_APPENDER))
@@ -283,14 +298,20 @@ module RailsSemanticLogger
       end
 
       # The last line of the statement that starts at the line: the first one at which the lines so far
-      # parse as Ruby, unless the next line continues it with a method call (`.tap`).
+      # parse as Ruby, unless the next line, after any comment lines, continues it with a method call
+      # (`.tap`). Ruby lets comment lines, not blank ones, come between the calls of a chain.
       def statement_end(index)
         (index...@lines.size).each do |last|
           next unless Ripper.sexp(@lines[index..last].join)
-          return last unless @lines[last + 1]&.lstrip&.start_with?(".")
+
+          following = @lines[(last + 1)..].find { |line| !comment?(line) }
+          return last unless following&.lstrip&.start_with?(".")
         end
         index
       end
+
+      # Whether the line is text rather than code (see TextLines), such as the body of a heredoc.
+      def text?(index) = (@text_lines ||= TextLines.new(@lines)).include?(index)
 
       # Whether the statement has a condition of its own, such as `... if ENV["JSON"]`.
       def conditional?(statement)

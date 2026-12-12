@@ -7,6 +7,29 @@ class ActionMailerTest < Minitest::Test
     end
   end
 
+  class DeliveryError < StandardError
+  end
+
+  # A delivery method whose every delivery fails, as when the mail server refuses the mail.
+  class FailingDelivery
+    def initialize(_settings)
+    end
+
+    def deliver!(_mail)
+      raise DeliveryError, "Mail server busy"
+    end
+  end
+
+  class FailingMailer < ActionMailer::Base
+    self.delivery_method       = FailingDelivery
+    self.raise_delivery_errors = true
+
+    def note
+      mail(to: "to@example.com", from: "from@example.com", cc: "cc@example.com", bcc: "bcc@example.com",
+           subject: "Secret plans", body: "Hello")
+    end
+  end
+
   describe "ActionMailer" do
     describe "#deliver" do
       it "sets the ActionMailer logger" do
@@ -121,22 +144,54 @@ class ActionMailerTest < Minitest::Test
           refute events.first.payload.key?(:duration), events.first.payload
         end
 
-        it "logs a failed delivery as an error when the logger level is above debug, without the mail" do
-          logger    = SemanticLogger::Test::CaptureLogEvents.new(level: :error)
-          exception = StandardError.new("boom")
-          event     = deliver_event(message_id: "<abc@mail>", exception_object: exception, mail: "To: a@b.c")
+        # A real delivery, whose delivery method raises, reported through ActiveSupport::Notifications.
+        describe "that failed" do
+          # Delivers FailingMailer's mail while Action Mailer's logger logs at the level, and returns
+          # the entry of its failed delivery.
+          def failed_delivery_at(level)
+            logger = SemanticLogger::Test::CaptureLogEvents.new(level: level)
 
-          ActionMailer::Base.stub(:logger, logger) { subscriber.deliver(event) }
+            ActionMailer::Base.stub(:logger, logger) do
+              assert_raises(DeliveryError) { FailingMailer.note.deliver_now }
+            end
+            entry = logger.events.find { |event| event.message == "Error delivering mail" }
 
-          assert_equal 1, logger.events.count, logger.events
-          assert_semantic_logger_event(
-            logger.events.first,
-            level:            :error,
-            message:          "Error delivering mail",
-            exception:        exception,
-            payload_includes: {message_id: "<abc@mail>"}
-          )
-          refute logger.events.first.payload.key?(:mail), logger.events.first.payload
+            assert entry, "No failed delivery in #{logger.events.map(&:message)}"
+            entry
+          end
+
+          it "names the mail by its message id alone while the logger logs above debug" do
+            entry = failed_delivery_at(:info)
+
+            assert_semantic_logger_event(
+              entry,
+              level:              :error,
+              exception_includes: {message: "Mail server busy"}
+            )
+            assert_kind_of DeliveryError, entry.exception
+            assert_kind_of Float, entry.duration
+            assert_equal %i[event_name mailer message_id perform_deliveries], entry.payload.keys
+            assert_equal "ActionMailerTest::FailingMailer", entry.payload[:mailer]
+            refute_match(/Secret plans|example\.com/, entry.payload.inspect)
+          end
+
+          it "logs the mail's subject, addresses, date and the encoded mail while the logger logs at debug" do
+            entry = failed_delivery_at(:debug)
+
+            assert_semantic_logger_event(
+              entry,
+              level:            :error,
+              payload_includes: {
+                subject: "Secret plans",
+                to:      ["to@example.com"],
+                from:    ["from@example.com"],
+                cc:      ["cc@example.com"],
+                bcc:     ["bcc@example.com"]
+              }
+            )
+            assert_kind_of Time, entry.payload[:date]
+            assert_includes entry.payload[:mail], "Subject: Secret plans"
+          end
         end
 
         it "includes the encoded mail of a failed delivery while the logger logs at debug" do
@@ -245,6 +300,42 @@ class ActionMailerTest < Minitest::Test
             assert_equal("MyMailer", formatter.payload[:mailer])
             assert_equal(:some_email, formatter.payload[:action])
             refute_includes formatter.payload, :duration
+          end
+        end
+
+        describe "without details" do
+          let(:payload) do
+            {
+              mailer:             "MyMailer",
+              message_id:         "<abc@mail>",
+              perform_deliveries: true,
+              subject:            "Secret plans",
+              to:                 ["to@example.com"],
+              from:               ["from@example.com"],
+              cc:                 ["cc@example.com"],
+              bcc:                ["bcc@example.com"],
+              date:               Time.utc(2026, 6, 25, 12, 0, 0),
+              mail:               "To: to@example.com"
+            }
+          end
+
+          it "has only the fields that name the mail and its delivery" do
+            assert_equal(
+              {
+                event_name:         "deliver.action_mailer",
+                mailer:             "MyMailer",
+                message_id:         "<abc@mail>",
+                perform_deliveries: true
+              },
+              formatter.payload(details: false)
+            )
+          end
+
+          it "has the mail's subject, addresses, date and encoded mail with them" do
+            assert_equal(
+              %i[event_name mailer message_id perform_deliveries subject to from bcc cc date mail],
+              formatter.payload.keys
+            )
           end
         end
 

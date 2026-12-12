@@ -25,18 +25,15 @@ module RailsSemanticLogger
       # Rails logs a delivery only while its logger logs at :debug (`subscribe_log_level :deliver,
       # :debug`), a failure included. This subscriber logs a failed delivery as an error whatever the
       # level, while a delivery that succeeded or was skipped is logged, at :info as Rails logs it,
-      # only while the logger logs at :debug. The encoded mail is logged only while the logger logs at
-      # :debug, as Rails logs it.
+      # only while the logger logs at :debug. The mail's subject, addresses and date, and the encoded
+      # mail, are logged only while the logger logs at :debug, as Rails logs them only then, so that
+      # below :debug the error of a failed delivery names the mail by its message id alone, as Rails'
+      # line about a failed delivery does (see EventFormatter#payload).
       def deliver(event)
         ex = event.payload[:exception_object]
         if ex
           log_with_formatter event: event, level: :error do |_fmt|
-            {
-              message:   "Error delivering mail",
-              exception: ex,
-              duration:  event.duration,
-              payload:   logger.debug? ? {mail: event.payload[:mail]}.compact : {}
-            }
+            {message: "Error delivering mail", exception: ex, duration: event.duration}
           end
         elsif logger.debug?
           message =
@@ -47,7 +44,7 @@ module RailsSemanticLogger
             end
 
           log_with_formatter event: event, level: :info do |_fmt|
-            {message: message, duration: event.duration, payload: {mail: event.payload[:mail]}.compact}
+            {message: message, duration: event.duration}
           end
         end
       end
@@ -76,21 +73,20 @@ module RailsSemanticLogger
         # The fields that the event has: the process event names only the mailer and its action, and
         # the deliver event not the action, so a field that the event lacks is left out, rather than
         # logged as nil. The mailer's arguments are never logged, as Rails never logs them.
-        def payload
-          p = event.payload
-          {}.tap do |h|
-            h[:event_name]         = event.name
-            h[:mailer]             = mailer
-            h[:action]             = action
-            h[:message_id]         = p[:message_id]
-            h[:perform_deliveries] = p[:perform_deliveries]
-            h[:subject]            = p[:subject]
-            h[:to]                 = p[:to]
-            h[:from]               = p[:from]
-            h[:bcc]                = p[:bcc]
-            h[:cc]                 = p[:cc]
-            h[:date]               = date
-          end.compact
+        #
+        # With details, the mail's subject, its addresses (to, from, cc, bcc), its date and the encoded
+        # mail too, which Rails logs only at :debug. Without, only the fields that name the mail and its
+        # delivery: the event, the mailer, the message id and whether deliveries are performed.
+        def payload(details: true)
+          fields = {
+            event_name:         event.name,
+            mailer:             mailer,
+            action:             action,
+            message_id:         event.payload[:message_id],
+            perform_deliveries: event.payload[:perform_deliveries]
+          }
+          fields.merge!(mail_details) if details
+          fields.compact
         end
 
         def date
@@ -100,6 +96,11 @@ module RailsSemanticLogger
         private
 
         attr_reader :event
+
+        def mail_details
+          p = event.payload
+          {subject: p[:subject], to: p[:to], from: p[:from], bcc: p[:bcc], cc: p[:cc], date: date, mail: p[:mail]}
+        end
 
         def mailer
           event.payload[:mailer]
@@ -111,15 +112,17 @@ module RailsSemanticLogger
       end
 
       # The block returns the entry's :message, an optional :exception and :duration, and an optional
-      # :payload of fields of its own, merged on top of the event's fields.
+      # :payload of fields of its own, merged on top of the event's fields: with the mail's details only
+      # while the logger logs at :debug, as Rails logs them (see EventFormatter#payload).
       # Builds nothing when the logger would not log the entry.
       def log_with_formatter(event:, level:)
         return unless logger.public_send(:"#{level}?")
 
-        fmt   = EventFormatter.new(event: event)
-        msg   = yield fmt
-        extra = msg.delete(:payload) || {}
-        logger.public_send(level, **msg, payload: fmt.payload.merge(extra), call_site: call_site(event, level))
+        fmt     = EventFormatter.new(event: event)
+        msg     = yield fmt
+        extra   = msg.delete(:payload) || {}
+        payload = fmt.payload(details: logger.debug?).merge(extra)
+        logger.public_send(level, **msg, payload: payload, call_site: call_site(event, level))
       end
 
       # Returns the call site of an entry about the event logged at the level, or nil when it records

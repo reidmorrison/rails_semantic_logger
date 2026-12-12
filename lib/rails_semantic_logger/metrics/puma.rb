@@ -6,7 +6,9 @@ module RailsSemanticLogger
     #
     # * `puma.thread_pool.thread.count`: the threads that Puma has started, by
     #   `puma.thread_pool.thread.state`: `busy` while one handles a request, else `idle`.
-    # * `puma.thread_pool.thread.limit`: the most threads that Puma starts, its `max_threads`.
+    # * `puma.thread_pool.thread.limit`: the most threads that Puma starts, its `max_threads`. Puma 8
+    #   starts up to `max_io_threads` more for requests that the application marks as io-bound, which its
+    #   stats do not give, so the threads can exceed it.
     # * `puma.thread_pool.pending_requests`: the requests that Puma has read, and that wait for a
     #   thread, its `backlog`. Requests that keep waiting mean every thread is busy.
     #
@@ -15,8 +17,11 @@ module RailsSemanticLogger
     # does, so another reader of the stats, such as Puma's control app, sees only the highest since
     # this one's.
     #
-    # Busy threads are those that Puma could not give a request now: `max_threads` less its
-    # `pool_capacity`, as Puma's own `busy_threads` counts the waiting requests too.
+    # Busy threads are those that handle a request: Puma's `busy_threads` less its `backlog`, as
+    # `busy_threads` counts the requests that wait for a thread too, both read at once under the pool's
+    # lock. Before Puma 6.6, whose stats have no `busy_threads`, they are `max_threads` less its
+    # `pool_capacity`, the requests that it could give a thread now. That cannot count more than
+    # `max_threads`, which Puma 8's threads for io-bound requests can exceed, so it is only the fallback.
     #
     # Enabled by Puma's plugin, `plugin :rails_semantic_logger` in config/puma.rb (see
     # lib/puma/plugin/rails_semantic_logger.rb), which attaches it once Puma has booted, in Puma's own
@@ -81,9 +86,10 @@ module RailsSemanticLogger
       def report_pool(metrics, status, dimensions)
         limit   = status[:max_threads]
         running = status[:running]
-        return unless limit && running && status[:pool_capacity]
+        busy    = busy_threads(status, limit)
+        return unless limit && running && busy
 
-        busy = (limit - status[:pool_capacity]).clamp(0, running)
+        busy = busy.clamp(0, running)
         {"busy" => busy, "idle" => running - busy}.each do |state, count|
           metrics.up_down_counter(THREADS, count,
                                   unit:       "{thread}",
@@ -91,6 +97,15 @@ module RailsSemanticLogger
         end
         metrics.up_down_counter(LIMIT, limit, unit: "{thread}", dimensions: dimensions)
         metrics.up_down_counter(PENDING, status[:backlog] || 0, unit: "{request}", dimensions: dimensions)
+      end
+
+      # The threads that handle a request, or nil when the stats cannot tell (see the class comment).
+      def busy_threads(status, limit)
+        if status[:busy_threads]
+          status[:busy_threads] - (status[:backlog] || 0)
+        elsif limit && status[:pool_capacity]
+          limit - status[:pool_capacity]
+        end
       end
     end
   end

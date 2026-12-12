@@ -14,7 +14,8 @@ module Metrics
     end
 
     describe RailsSemanticLogger::Metrics::Puma do
-      # Puma's stats of a single process: 5 threads of 8 started, 4 of them busy, and 2 requests waiting.
+      # Puma's stats of a single process: 5 threads of 8 started, 4 of them busy, and 2 requests waiting,
+      # which Puma's busy_threads counts too.
       let(:status) { {backlog: 2, running: 5, pool_capacity: 4, max_threads: 8, busy_threads: 6} }
 
       def report(stats)
@@ -45,7 +46,7 @@ module Metrics
           workers:       3,
           worker_status: [
             {index: 0, pid: 11, last_status: status},
-            {index: 1, pid: 12, last_status: status.merge(running: 8, pool_capacity: 0, backlog: 9)},
+            {index: 1, pid: 12, last_status: status.merge(running: 8, pool_capacity: 0, backlog: 9, busy_threads: 17)},
             {index: 2, pid: 13, last_status: {}}
           ]
         }
@@ -59,11 +60,45 @@ module Metrics
         assert_equal 8, reported.size
       end
 
-      it "reports no more busy threads than have started" do
-        reported = report(status.merge(running: 1, pool_capacity: 0))
+      describe "with Puma 8's threads for io-bound requests, which can exceed max_threads" do
+        # Puma's stats of a ThreadPool with max_threads 2 and max_io_threads 2, whose 4 threads were
+        # marked as io-bound.
+        let(:io_bound) do
+          {backlog: 0, running: 4, pool_capacity: 0, busy_threads: 4, io_threads: 4, backlog_max: 4, max_threads: 2}
+        end
 
-        assert_equal [1, "{thread}"], reported[key("thread.count", state: "busy")]
-        assert_equal [0, "{thread}"], reported[key("thread.count", state: "idle")]
+        it "reports every thread that handles a request as busy" do
+          reported = report(io_bound)
+
+          assert_equal [4, "{thread}"], reported[key("thread.count", state: "busy")]
+          assert_equal [0, "{thread}"], reported[key("thread.count", state: "idle")]
+          assert_equal [2, "{thread}"], reported[key("thread.limit")]
+        end
+
+        it "reports the threads that wait for a request as idle" do
+          reported = report(io_bound.merge(busy_threads: 3, io_threads: 3, backlog_max: 3))
+
+          assert_equal [3, "{thread}"], reported[key("thread.count", state: "busy")]
+          assert_equal [1, "{thread}"], reported[key("thread.count", state: "idle")]
+        end
+      end
+
+      describe "with Puma before 6.6, whose stats have no busy_threads" do
+        let(:status) { {backlog: 2, running: 5, pool_capacity: 4, max_threads: 8} }
+
+        it "reports as busy the threads that Puma could not give a request" do
+          reported = report(status)
+
+          assert_equal [4, "{thread}"], reported[key("thread.count", state: "busy")]
+          assert_equal [1, "{thread}"], reported[key("thread.count", state: "idle")]
+        end
+
+        it "reports no more busy threads than have started" do
+          reported = report(status.merge(running: 1, pool_capacity: 0))
+
+          assert_equal [1, "{thread}"], reported[key("thread.count", state: "busy")]
+          assert_equal [0, "{thread}"], reported[key("thread.count", state: "idle")]
+        end
       end
 
       it "reports nothing for stats without a thread pool" do

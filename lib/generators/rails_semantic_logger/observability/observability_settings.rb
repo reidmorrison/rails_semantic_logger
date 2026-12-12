@@ -13,6 +13,9 @@ module RailsSemanticLogger
       APPENDERS_DO = /
         ^(?<indent>[ \t]*)config\.rails_semantic_logger\.appenders\ do\ \|(?<name>\w+)\|[ \t]*(?:\#.*)?\r?\n
       /x
+      # The statements that apply only sometimes: a condition, of their own (`... if`) or around them
+      # (`if ... end`, `case`, `cond ? a : b`, `cond && a`).
+      CONDITIONS = %i[if unless if_mod unless_mod case ifop binary].freeze
 
       # Returns [Array<Symbol>] what the file always sends to OTLP, of :logs (an OTLP log appender) and
       # :metrics (an OTLP metric appender): one that `config.semantic_logger.add_appender` adds, or `add`
@@ -25,6 +28,21 @@ module RailsSemanticLogger
       # with a condition. One that the file already has is not added again, which would send twice.
       def mentions_otlp
         otlp_kinds(without_comments(@lines.join))
+      end
+
+      # Returns [Array<Symbol>] what the file sends to OTLP, of :logs and :metrics, in the statements at
+      # the top level of its settings that have no condition of their own (see CONDITIONS), including
+      # through an appender in them that applies only sometimes, such as `add_server(metric: :otlp)`.
+      # For config/application.rb, whose settings apply to every environment: an appender inside a
+      # condition there, such as `if Rails.env.production?`, is taken as another environment's.
+      def mentions_otlp_without_condition
+        @lines.each_index.flat_map do |index|
+          # At the top level itself, not the `class Application` or `.configure do` that holds it.
+          next [] if comment?(@lines[index]) || text?(index) || indentation(@lines[index]) != top_indentation
+
+          statement = without_comments(@lines[index..statement_end(index)].join)
+          CONDITIONS.include?(Ripper.sexp(statement)&.dig(1, 0, 0)) ? [] : otlp_kinds(statement)
+        end.uniq
       end
 
       # Whether an OTLP metric appender that the file always adds (see #sends_to_otlp) sends Semantic
@@ -85,9 +103,6 @@ module RailsSemanticLogger
 
       private
 
-      # What the appenders block that starts at the line always sends to OTLP (see #sends_to_otlp): the
-      # `add` statements of its lines at the block's own top level that start with its parameter, each
-      # with no condition of its own. Nothing when the block's statement has a condition.
       # Returns [Array<String>] the statements, without comments, of each appender that the file always
       # adds: `config.semantic_logger.add_appender`, or `add` in an appenders block, each at the top
       # level of the settings and of its block, with no condition of its own.

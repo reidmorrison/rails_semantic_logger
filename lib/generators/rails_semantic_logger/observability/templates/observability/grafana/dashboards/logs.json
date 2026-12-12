@@ -389,7 +389,7 @@
         "sortOrder": "Descending",
         "enableLogDetails": true
       },
-      "description": "The log entries that match the filters, newest first, with each entry's logger and duration. Open an entry to see its attributes, and click its trace id to show every entry of that trace, whatever the other filters.",
+      "description": "The log entries that match the filters, newest first, with each entry's logger and duration. Open an entry to see its attributes, and click its trace id to show every entry of that trace in the process chosen, whatever the other filters: choose All processes to follow it across them.",
       "id": 4
     }
   ],

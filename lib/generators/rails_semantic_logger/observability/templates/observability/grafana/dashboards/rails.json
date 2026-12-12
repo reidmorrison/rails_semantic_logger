@@ -1069,7 +1069,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Active Storage operations that raised, per second, by error.type, such as ActiveStorage::FileNotFoundError for a file that is not stored. The links to the logs find the exceptions that the application logged.",
+      "description": "Active Storage operations that raised, per second, by error.type, such as ActiveStorage::FileNotFoundError for a file that is not stored. The links to the logs find the entries of each error: Active Storage's own entry about the operation that failed, logged at the operation's level, info or debug, and the application's, when the exception reaches code that logs it.",
       "id": 13
     },
     {

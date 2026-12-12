@@ -50,6 +50,56 @@ class RailsTest < Minitest::Test
       end
     end
 
+    describe ".record_call_sites_in_console" do
+      before do
+        @call_site_level = SemanticLogger.call_site_level
+        @default_level   = SemanticLogger.default_level
+        @starting        = RailsSemanticLogger.instance_variable_get(:@starting_call_site_level)
+        SemanticLogger.default_level = :info
+      end
+
+      after do
+        SemanticLogger.call_site_level = @call_site_level
+        SemanticLogger.default_level   = @default_level
+        RailsSemanticLogger.instance_variable_set(:@starting_call_site_level, @starting)
+      end
+
+      def start_in(env)
+        SemanticLogger.call_site_level = :error
+        RailsSemanticLogger.record_call_sites_in_development(ActiveSupport::EnvironmentInquirer.new(env))
+      end
+
+      it "records the call sites at the default level when the application kept the starting level" do
+        start_in("production")
+        RailsSemanticLogger.record_call_sites_in_console
+
+        assert_equal :info, SemanticLogger.call_site_level
+      end
+
+      it "keeps the call sites turned off by the application" do
+        start_in("production")
+        SemanticLogger.call_site_level = nil
+        RailsSemanticLogger.record_call_sites_in_console
+
+        assert_nil SemanticLogger.call_site_level
+      end
+
+      it "keeps the level that the application chose" do
+        start_in("production")
+        SemanticLogger.call_site_level = :warn
+        RailsSemanticLogger.record_call_sites_in_console
+
+        assert_equal :warn, SemanticLogger.call_site_level
+      end
+
+      it "keeps a starting level that already records them, as in development" do
+        start_in("development")
+        RailsSemanticLogger.record_call_sites_in_console
+
+        assert_equal :trace, SemanticLogger.call_site_level
+      end
+    end
+
     describe "ActiveSupport::Cache::Store.logger" do
       it "logs each cache operation at :trace, so not at :debug" do
         logger = ActiveSupport::Cache::Store.logger

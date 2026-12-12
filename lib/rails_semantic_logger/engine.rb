@@ -3,21 +3,21 @@ require "rails_semantic_logger/options"
 
 module RailsSemanticLogger
   class Engine < ::Rails::Engine
-    # Make the SemanticLogger config available in the Rails application config
+    # Make Semantic Logger, and this gem's options, available in the Rails application's config.
     #
-    # Example: Add the MongoDB logging appender in the Rails environment
-    #          initializer in file config/environments/development.rb
+    # Example: log to MongoDB in development, in config/environments/development.rb:
     #
-    #   Rails::Application.configure do
-    #     # Add the MongoDB logger appender only once Rails is initialized
-    #     config.after_initialize do
-    #       appender = SemanticLogger::Appender::Mongo.new(
-    #         uri: 'mongodb://127.0.0.1:27017/test'
-    #       )
-    #       config.semantic_logger.add_appender(appender: appender)
+    #   Rails.application.configure do
+    #     config.rails_semantic_logger.appenders do |appenders|
+    #       appenders.add(appender: SemanticLogger::Appender::MongoDB.new(uri: "mongodb://127.0.0.1:27017/test"))
     #     end
     #   end
     config.semantic_logger = ::SemanticLogger
+
+    # The one logger that the engine gives Bugsnag, which it assigns twice (see the hooks below).
+    def self.bugsnag_logger
+      @bugsnag_logger ||= SemanticLogger[::Bugsnag]
+    end
 
     config.rails_semantic_logger = RailsSemanticLogger::Options.new
 
@@ -42,10 +42,6 @@ module RailsSemanticLogger
       RailsSemanticLogger.record_call_sites_in_development(::Rails.env)
     end
 
-    # Initialize SemanticLogger. In a Rails environment it will automatically
-    # insert itself above the configured rails logger to add support for its
-    # additional features
-
     # Register this gem's deprecator with the application so that the standard Rails
     # deprecation settings govern it: `config.active_support.report_deprecations`,
     # `config.active_support.deprecation`, and
@@ -59,7 +55,9 @@ module RailsSemanticLogger
       app.deprecators[:rails_semantic_logger] = RailsSemanticLogger.deprecator
     end
 
-    # Replace Rails logger initializer
+    # Replace Rails' :initialize_logger bootstrap initializer with one of the same name, so that Rails'
+    # bootstrap initializers that run after it, and any initializer declared relative to it, still
+    # run after it.
     Rails::Application::Bootstrap.initializers.delete_if { |i| i.name == :initialize_logger }
 
     initializer :initialize_logger, group: :all do
@@ -96,8 +94,8 @@ module RailsSemanticLogger
         RailsSemanticLogger::Metrics::ActionCableServer.attach
       end
 
-      # Existing loggers are ignored because servers like trinidad supply their
-      # own file loggers which would result in duplicate logging to the same log file
+      # A logger that the application assigned to config.logger is ignored: Semantic Logger writes
+      # to the appenders declared, or to the default log file.
       Rails.logger = config.logger = RailsSemanticLogger.create_logger(config)
 
       # Logger and init-time appenders are now built; settings read above no
@@ -117,7 +115,7 @@ module RailsSemanticLogger
       ActiveSupport::Cache::Store.logger ||= SemanticLogger::DebugAsTraceLogger.new("ActiveSupport::Cache::Store")
     end
 
-    # Rails gives Action Controller and Active Job its own logger as each loads, from hooks that its
+    # Rails gives Action Controller and Active Job Rails.logger as each loads, from hooks that its
     # initializers register: Action Controller's `action_controller.set_configs`, and Active Job's
     # `active_job.logger`, whose logger `active_job.set_configs` replaces by one the application
     # configured. Give each a logger of its own name instead, from a hook registered after those, so
@@ -141,14 +139,16 @@ module RailsSemanticLogger
     # Active Storage owns and reads: the one instance through which its entries are logged, whose
     # level silences them, and its metrics recorded. Set after the environment's configuration has
     # been read, which may configure it, and before the application's initializers, which may
-    # configure it too. A logger that the application configures must be a Semantic Logger one (see
-    # "Replaced loggers" in CLAUDE.md). Only when Active Storage's engine is loaded, which loads none
-    # of Active Storage's models or services.
+    # configure it too. A logger that the application configures must be a Semantic Logger one, as
+    # Active Storage's log entries and metrics go through it. Only when Active Storage's engine is
+    # loaded, which loads none of Active Storage's models or services.
     initializer "rails_semantic_logger.active_storage_logger", before: :load_config_initializers do |app|
       app.config.active_storage.logger ||= SemanticLogger["ActiveStorage"] if defined?(::ActiveStorage::Engine)
     end
 
-    # Before any initializers run, but after the gems have been loaded
+    # After Rails' bootstrap initializers, this gem's :initialize_logger included, and the
+    # environment's configuration, and before the initializers of the railties and the application's
+    # config/initializers.
     config.before_initialize do
       if config.respond_to?(:assets) && defined?(Rails::Rack::Logger) && config.rails_semantic_logger.semantic
         config.rails_semantic_logger.quiet_assets = true if config.assets.quiet
@@ -158,7 +158,10 @@ module RailsSemanticLogger
       end
 
       # Replace the Mongo Loggers
-      ::Mongoid.logger       = SemanticLogger[::Mongoid] if defined?(::Mongoid)
+      if defined?(::Mongoid)
+        require "rails_semantic_logger/extensions/mongoid/config"
+        ::Mongoid.logger = SemanticLogger[::Mongoid]
+      end
       ::Moped.logger         = SemanticLogger[::Moped] if defined?(::Moped)
       ::Mongo::Logger.logger = SemanticLogger[::Mongo] if defined?(::Mongo::Logger)
 
@@ -174,12 +177,15 @@ module RailsSemanticLogger
 
       # Replace the Sidekiq logger
       if config.rails_semantic_logger.replace_sidekiq_logger && defined?(::Sidekiq)
+        # One instance, whichever of the blocks below Sidekiq runs.
+        sidekiq_logger = ::SemanticLogger[::Sidekiq]
+
         ::Sidekiq.configure_client do |config|
-          config.logger = ::SemanticLogger[::Sidekiq]
+          config.logger = sidekiq_logger
         end
 
         ::Sidekiq.configure_server do |config|
-          config.logger       = ::SemanticLogger[::Sidekiq]
+          config.logger       = sidekiq_logger
           config[:job_logger] = RailsSemanticLogger::Sidekiq::JobLogger
           RailsSemanticLogger::Sidekiq::JobLogger.metrics = Rails.application.config.rails_semantic_logger.metrics
 
@@ -215,8 +221,11 @@ module RailsSemanticLogger
         ::Delayed::Worker.prepend(RailsSemanticLogger::DelayedJob::Worker)
       end
 
-      # Replace the Bugsnag logger
-      Bugsnag.configure(false) { |config| config.logger = SemanticLogger[Bugsnag] } if defined?(Bugsnag)
+      # Replace the Bugsnag logger now, as Bugsnag logs during boot, such as about its API key from its
+      # own after_initialize hook, and the application's config/initializers may configure it.
+      if defined?(Bugsnag)
+        Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = RailsSemanticLogger::Engine.bugsnag_logger }
+      end
 
       # Set the IOStreams PGP logger
       if defined?(IOStreams)
@@ -294,12 +303,17 @@ module RailsSemanticLogger
       require "rails_semantic_logger/extensions/active_support/log_subscriber"
     end
 
-    # After any initializers run, but after the gems have been loaded
+    # Assign the Bugsnag logger again, the same instance: Bugsnag's railtie assigns Rails.logger from a
+    # before_initialize hook, which may run after ours.
+    config.after_initialize do
+      if defined?(Bugsnag)
+        Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = RailsSemanticLogger::Engine.bugsnag_logger }
+      end
+    end
+
+    # Once every initializer, config/initializers included, has run.
     config.after_initialize do
       config = Rails.application.config
-
-      # Replace the Bugsnag logger
-      Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = SemanticLogger[Bugsnag] } if defined?(Bugsnag)
 
       # Rails Patches
       require("rails_semantic_logger/extensions/action_cable/tagged_logger_proxy") if defined?(::ActionCable)
@@ -408,8 +422,9 @@ module RailsSemanticLogger
         RailsSemanticLogger.add_console_appenders
 
         # Include where each entry was logged, its file, line, and method, on the entries logged in the
-        # console. Unlike a backtrace, this reads only the frames up to the code that logged the entry.
-        SemanticLogger.call_site_level = SemanticLogger.default_level
+        # console, unless the application chose its own call site level. Unlike a backtrace, this reads
+        # only the frames up to the code that logged the entry.
+        RailsSemanticLogger.record_call_sites_in_console
       end
 
       # Initialization is complete; the post-init settings have been consumed, so

@@ -411,8 +411,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   an application whose `config.filter_parameters` holds `:name` or `:type`, which match keys by
   substring, no longer redacts `messaging.destination.name` or `error.type`, merging every series of
   a metric into one.
-- Each counter has a unit: `{redirect}`, `{callback}`, `{exception}`, `{event}`, `{message}`, `{retry}`,
-  `{job}`, `{interrupt}`, and `{resume}`.
+- Each counter and up-down counter has a unit: `{redirect}`, `{callback}`, `{exception}`, `{event}`,
+  `{message}`, `{retry}`, `{job}`, `{interrupt}`, `{resume}`, `{broadcast}`, `{subscription}`,
+  `{violation}`, `{query}`, `{connection}`, `{request}`, `{thread}`, and `{task}`.
 - Without a metric appender the Rails metrics do no work, not even building their dimensions: each
   recorder asks `collecting_metrics?` first. The metric subscribers are then also silenced (they
   answer `silenced?`), so that Active Support builds no event for them, and skips an event whose
@@ -426,7 +427,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Each component's metrics are recorded through its own logger, whose name Semantic Logger 6.0
   sends as the metrics' meter (the OTLP instrumentation scope): `Rack`, `ActionController::Base`,
   `ActionView::Base`, `ActiveRecord::Base`, `ActiveJob::Base`, `ActionMailer::Base`,
-  `ActiveSupport::Cache::Store`, `SolidQueue`, `Sidekiq` and `Mongo`. Controllers and jobs share their
+  `ActiveSupport::Cache::Store`, `ActiveStorage`, `ActionCable`, `Puma`, `SolidQueue`, `Sidekiq`,
+  `Delayed::Worker`, and `Mongo` (or `Mongoid` with Mongoid 8 or 9). Controllers and jobs share their
   component's meter, and their class is a dimension.
 - Each component's metrics are recorded through the component's own logger, the instance that its
   log entries use, such as `ActiveRecord::Base.logger` and `Sidekiq.logger`, rather than another

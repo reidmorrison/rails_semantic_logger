@@ -1,8 +1,10 @@
-  # Where the logs go. Rails Semantic Logger creates exactly the appenders listed here, so change this
-  # block to send them elsewhere. Each line takes the arguments of SemanticLogger.add_appender (see
-  # https://logger.reidmorrison.com/appenders.html), and its method says when the appender is created:
+  # Where the logs go. Rails Semantic Logger creates the appenders listed here in place of its default
+  # ones, so change this block to send them elsewhere. Each line takes the arguments of
+  # SemanticLogger.add_appender (see https://logger.reidmorrison.com/appenders.html), and its method
+  # says when the appender is created:
   #   add:         always
-  #   add_server:  only when serving requests: `rails server`, or Sidekiq in server mode
+  #   add_server:  only when serving: `rails server`, Sidekiq, a Delayed Job worker, or a server whose
+  #                boot hook calls RailsSemanticLogger.add_server_appenders (such as Puma's on_booted)
   #   add_console: only inside `rails console`
   config.rails_semantic_logger.appenders do |appenders|
     <%= line("appenders.add(#{file_arguments})", active: file?) %>

@@ -12,7 +12,7 @@ module RailsSemanticLogger
     # data source and dashboards under observability/) and a `semantic_logger:traffic` task that sends
     # sample data. It runs rails_semantic_logger:install, which lists each environment's appenders, then
     # adds the OTLP appenders to the development ones, sending the application's logs and metrics to the
-    # Collector. It adds nothing to any other environment.
+    # Collector. It adds no OTLP appender to any other environment.
     #
     # The generator knows only the application it runs in and where each file goes. What the stack
     # runs, and the dashboards' queries, belong to the templates.
@@ -48,13 +48,13 @@ module RailsSemanticLogger
         @missing = missing_otlp(settings)
         warn_without_internal_metrics(settings)
         if @missing.empty?
-          @sends_to_otlp = true
           # There are no appenders to add, but the hint to run this generator is out of date.
           unless unhinted == config
             create_file(DEVELOPMENT, unhinted, force: true, verbose: false)
             say_status :update, "#{DEVELOPMENT}: remove the hint to run this generator"
           end
-          say_status :skip, "#{DEVELOPMENT} already sends its logs and metrics to OTLP", :yellow
+          @sends_to_otlp = @sometimes.empty?
+          say_status :skip, "#{DEVELOPMENT} already sends its logs and metrics to OTLP", :yellow if @sends_to_otlp
           return
         end
 
@@ -66,7 +66,8 @@ module RailsSemanticLogger
         text ||= settings.with_block("#{otlp_block}#{name}#{"\n" unless name.empty?}") if declares_appenders?(settings)
 
         if text
-          @sends_to_otlp = true
+          @added         = true
+          @sends_to_otlp = @sometimes.empty?
           create_file(DEVELOPMENT, text, force: true, verbose: false)
           say_status :update, DEVELOPMENT
         elsif options[:pretend]
@@ -83,8 +84,11 @@ module RailsSemanticLogger
         return if behavior == :revoke || options[:pretend]
 
         unless @sends_to_otlp
-          say "\nDevelopment does not send to the stack yet: add the OTLP appenders above, then start it with " \
-              "`docker compose -f compose.observability.yml up -d`."
+          steps = []
+          steps << "add the OTLP appenders above" unless @added || @missing.empty?
+          steps << "always send its #{@sometimes.join(' and ')} to OTLP (see the warning above)" if @sometimes.any?
+          say "\nDevelopment does not #{'always ' if @sometimes.any?}send to the stack yet: #{steps.join(', and ')}, " \
+              "then start it with `docker compose -f compose.observability.yml up -d`."
           return
         end
 
@@ -96,7 +100,8 @@ module RailsSemanticLogger
             bin/rails semantic_logger:traffic
             open http://localhost:3301
 
-          Every log entry and metric of `bin/rails server` in development now goes to the stack as well.
+          Everything the application logs and records in development (the server, the console, jobs and
+          tasks) now goes to the stack as well.
           This is for development only. For what each dashboard shows, and for production, see
           https://logger.reidmorrison.com/rails-observability.html
         TEXT
@@ -104,33 +109,41 @@ module RailsSemanticLogger
 
       private
 
-      # Returns [Array<Symbol>] the OTLP appenders, of :logs and :metrics, that development or
-      # config/application.rb has none of. Says which ones they have only sometimes: another would then
-      # send twice, so those are left as they are.
+      # Returns [Array<Symbol>] the OTLP appenders, of :logs and :metrics, that development has none
+      # of, in its own settings or in config/application.rb. Says which ones it has only sometimes, and
+      # in which file: another would then send twice, so those are left as they are, and remembers them.
+      # An OTLP appender inside a condition of config/application.rb, such as `if Rails.env.production?`,
+      # is taken as another environment's.
       def missing_otlp(settings)
-        always    = settings.sends_to_otlp | application_settings.sends_to_otlp
-        mentioned = settings.mentions_otlp | application_settings.mentions_otlp
-        sometimes = mentioned - always
-        unless sometimes.empty?
-          # Its metric appender may not send Semantic Logger's own metrics, which its dashboard reads.
-          if sometimes.include?(:metrics)
-            internal = " For the Semantic Logger dashboard, its `metric: :otlp` appender must send Semantic " \
-                       "Logger's own metrics: one in the appenders block does unless it says " \
-                       "`internal_metrics: false`, one that SemanticLogger.add_appender adds needs " \
-                       "`internal_metrics: true`."
-          end
-          say_status :warn, "#{DEVELOPMENT} sends its #{sometimes.join(' and ')} to OTLP only sometimes: " \
-                            "left as they are, since another OTLP appender would send them twice.#{internal}",
-                     :yellow
-        end
-        OTLP_KINDS - mentioned
+        always     = settings.sends_to_otlp | application_settings.sends_to_otlp
+        mentions   = {
+          DEVELOPMENT                   => settings.mentions_otlp,
+          InstallGenerator::APPLICATION => application_settings.mentions_otlp_without_condition
+        }
+        @sometimes = mentions.values.flatten.uniq - always
+        mentions.each { |path, kinds| warn_sometimes(path, kinds - always) }
+        OTLP_KINDS - mentions.values.flatten
       end
 
-      # An OTLP metric appender that development always has, in its own settings or in
-      # config/application.rb, is left as it is, so the Semantic Logger dashboard stays empty unless an
-      # OTLP metric appender sends Semantic Logger's own metrics (see
-      # ObservabilitySettings#sends_internal_metrics?). The warning of one that sends only
-      # sometimes says so itself (see #missing_otlp).
+      def warn_sometimes(path, sometimes)
+        return if sometimes.empty?
+
+        # Its metric appender may not send Semantic Logger's own metrics, which its dashboard reads.
+        if sometimes.include?(:metrics)
+          internal = " For the Semantic Logger dashboard, its `metric: :otlp` appender must send Semantic " \
+                     "Logger's own metrics: one in the appenders block does unless it says " \
+                     "`internal_metrics: false`, one that SemanticLogger.add_appender adds needs " \
+                     "`internal_metrics: true`."
+        end
+        say_status :warn, "#{path} sends development's #{sometimes.join(' and ')} to OTLP only sometimes: " \
+                          "left as they are, since another OTLP appender would send them twice.#{internal}",
+                   :yellow
+      end
+
+      # Warns when development always sends its metrics to OTLP but no such appender sends Semantic
+      # Logger's own metrics, which the Semantic Logger dashboard reads. The generator leaves an existing
+      # OTLP metric appender as it is. An appender that sends only sometimes is warned about in
+      # #missing_otlp.
       def warn_without_internal_metrics(settings)
         return unless (settings.sends_to_otlp | application_settings.sends_to_otlp).include?(:metrics)
         return if settings.sends_internal_metrics? || application_settings.sends_internal_metrics?

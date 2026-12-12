@@ -63,6 +63,9 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     write("config/environments/production.rb", DEVELOPMENT)
   end
 
+  # Leaves no application behind in tmp/.
+  teardown { FileUtils.rm_rf(destination_root) }
+
   test "writes the stack and the traffic task" do
     run_generator
 
@@ -196,18 +199,18 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  # The query builder fills in a new logs or traces query only when the data source names the
-  # OpenTelemetry schema of its tables, and otherwise asks for the default logs configuration.
-  test "gives the data source the OpenTelemetry schema of its logs and traces tables" do
+  # The query builder fills in a new logs query only when the data source names the OpenTelemetry
+  # schema of its table, and otherwise asks for the default logs configuration. The Collector writes
+  # no traces, so the data source names no traces table.
+  test "gives the data source the OpenTelemetry schema of its logs table, and no traces table" do
     run_generator
 
     datasource = YAML.load_file(destination_path("observability/grafana/provisioning/datasources/clickhouse.yaml"))
     json_data  = datasource.fetch("datasources").first.fetch("jsonData")
 
-    %w[logs traces].each do |signal|
-      assert json_data.dig(signal, "otelEnabled"), "#{signal}.otelEnabled"
-      assert_equal "latest", json_data.dig(signal, "otelVersion"), signal
-    end
+    assert json_data.dig("logs", "otelEnabled"), "logs.otelEnabled"
+    assert_equal "latest", json_data.dig("logs", "otelVersion")
+    refute json_data.key?("traces"), "the Collector writes no traces"
   end
 
   # The panel shows each displayed field as a column before the message, and its field selector lets a
@@ -702,7 +705,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     output = run_generator
 
-    assert_includes output, "sends its logs and metrics to OTLP only sometimes"
+    assert_includes output, "development.rb sends development's logs and metrics to OTLP only sometimes"
     assert_file "config/environments/development.rb", sometimes
   end
 
@@ -713,7 +716,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     output = run_generator
 
-    assert_includes output, "sends its metrics to OTLP only sometimes"
+    assert_includes output, "development.rb sends development's metrics to OTLP only sometimes"
     assert_file "config/environments/development.rb" do |config|
       assert_includes config, "appenders.add(appender: :otlp)\n"
       assert_equal 1, config.scan("metric: :otlp").size
@@ -728,7 +731,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     output = run_generator
 
-    assert_includes output, "sends its metrics to OTLP only sometimes"
+    assert_includes output, "development.rb sends development's metrics to OTLP only sometimes"
   end
 
   test "counts each add of a one-line block, a semicolon in a string not ending one" do
@@ -754,7 +757,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
       write("config/environments/development.rb",
             "Rails.application.configure do\n  config.rails_semantic_logger.appenders #{block}\nend\n")
 
-      assert_includes run_generator, "sends its metrics to OTLP only sometimes", block
+      assert_includes run_generator, "development.rb sends development's metrics to OTLP only sometimes", block
     end
   end
 
@@ -768,7 +771,7 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     RUBY
     write("config/environments/development.rb", several)
 
-    assert_includes run_generator, "sends its metrics to OTLP only sometimes"
+    assert_includes run_generator, "development.rb sends development's metrics to OTLP only sometimes"
   end
 
   test "adds nothing to an appenders block with a condition on its end" do
@@ -937,6 +940,74 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
 
     refute_includes output, "already sends to OTLP"
     refute_includes output, "now goes to the stack"
+  end
+
+  test "adds both OTLP appenders to development when config/application.rb sends to OTLP only in production" do
+    write("config/application.rb", <<~RUBY)
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+          if Rails.env.production?
+            config.semantic_logger.add_appender(appender: :otlp)
+          end
+          config.semantic_logger.add_appender(metric: :otlp) if Rails.env.production?
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      assert_includes config, "appenders.add(appender: :otlp)\n"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+    assert_includes output, "now goes to the stack as well"
+  end
+
+  test "names config/application.rb when its appender that sends only sometimes applies to development" do
+    write("config/application.rb", <<~RUBY)
+      module Shop
+        class Application < Rails::Application
+          config.rails_semantic_logger.appenders do |appenders|
+            appenders.add(io: $stdout)
+            appenders.add_server(appender: :otlp)
+          end
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_includes output, "config/application.rb sends development's logs to OTLP only sometimes"
+    refute_includes output, "development.rb sends development's"
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "appender: :otlp"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+    assert_includes output, "Development does not always send to the stack yet: always send its logs to OTLP"
+    refute_includes output, "now goes to the stack"
+  end
+
+  test "says neither that development already sends to OTLP nor that it goes to the stack when it does so sometimes" do
+    sometimes = <<~RUBY
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders do |appenders|
+          appenders.add(file_name: "log/development.log")
+          appenders.add(appender: :otlp) if ENV["OTLP"]
+          appenders.add(metric: :otlp) if ENV["OTLP"]
+        end
+      end
+    RUBY
+    write("config/environments/development.rb", sometimes)
+
+    output = run_generator
+
+    assert_includes output, "development.rb sends development's logs and metrics to OTLP only sometimes"
+    refute_includes output, "already sends its logs and metrics to OTLP"
+    refute_includes output, "now goes to the stack"
+    assert_includes output, "Development does not always send to the stack yet: always send its logs and metrics"
+    assert_file "config/environments/development.rb", sometimes
   end
 
   test "prints no next steps when destroyed" do

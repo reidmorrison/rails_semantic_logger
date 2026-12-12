@@ -1,6 +1,7 @@
 # The ClickHouse data source, loaded when Grafana starts. Its OpenTelemetry settings point the
-# plugin's query builder and Logs Explorer at the tables that the Collector writes, with the
-# columns of the latest OpenTelemetry schema, so that a new logs or traces query starts filled in.
+# plugin's query builder and Logs Explorer at the logs table that the Collector writes, with the
+# columns of the latest OpenTelemetry schema, so that a new logs query starts filled in. The
+# Collector writes no traces, as Semantic Logger sends none.
 apiVersion: 1
 
 datasources:
@@ -17,11 +18,6 @@ datasources:
       logs:
         defaultDatabase: otel
         defaultTable: otel_logs
-        otelEnabled: true
-        otelVersion: latest
-      traces:
-        defaultDatabase: otel
-        defaultTable: otel_traces
         otelEnabled: true
         otelVersion: latest
     secureJsonData:

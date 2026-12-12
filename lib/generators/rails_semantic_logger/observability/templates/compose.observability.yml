@@ -5,8 +5,8 @@
 # Grafana:    http://localhost:3301 (no login)
 # ClickHouse: http://localhost:8123/play (user dev, password dev)
 #
-# Development only: nothing here is authenticated, so each port listens on this machine only, and the
-# Collector keeps no disk queue.
+# Development only: Grafana needs no login and ClickHouse has a fixed password, so each port listens
+# on this machine only, and the Collector keeps no disk queue.
 
 services:
   clickhouse:

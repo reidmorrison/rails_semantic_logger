@@ -14,7 +14,8 @@
 # threads, and the supervisor that Puma's plugin runs in the Puma process (`solid_queue_mode :async`),
 # shut down in a process that goes on running, which must not flush as if it were exiting. A
 # supervisor that ends with exit, such as one that `bin/jobs` starts, flushes at exit too, which is
-# harmless.
+# harmless. The supervisor of Solid Queue 1.0 to 1.2 has no `standalone?`: it always runs on its own,
+# and ends with exit, even the one that Puma's plugin forks, so it is left to the flush at exit.
 #
 # A flush that fails, or the check of whether to flush, is reported, never raised: both run in an
 # `ensure`, so an exception would replace the one that shutting the process down raised, and in a
@@ -55,11 +56,11 @@ module RailsSemanticLogger
       private_class_method :report
 
       # Whether the Solid Queue process that has shut down ends the process that it runs in. A supervisor
-      # knows whether it runs on its own; a process that it supervises runs in a process of its own when
-      # it runs in another one than its supervisor, which registers, and so records its pid, before it
-      # forks them.
+      # knows whether it runs on its own, from Solid Queue 1.3 (before, it ends with exit, which flushes
+      # at exit); a process that it supervises runs in a process of its own when it runs in another one
+      # than its supervisor, which registers, and so records its pid, before it forks them.
       def self.ends_process?(process)
-        return process.standalone? if process.is_a?(::SolidQueue::Supervisor)
+        return process.respond_to?(:standalone?) && process.standalone? if process.is_a?(::SolidQueue::Supervisor)
 
         supervisor = process.supervisor if process.respond_to?(:supervisor)
         supervisor.present? && supervisor.pid != ::Process.pid

@@ -101,6 +101,18 @@ module SolidQueueExtensions
         assert_equal %i[subscriber], calls
       end
 
+      # The supervisor of Solid Queue 1.0 to 1.2 always runs on its own, and ends with exit, which flushes.
+      it "neither flushes nor reports anything once a supervisor without standalone? has shut down" do
+        older    = Class.new(::SolidQueue::Supervisor) { undef_method :standalone? }.allocate
+        internal = SemanticLogger::Test::CaptureLogEvents.new
+        SemanticLogger.stub(:internal_logger, internal) do
+          instrument(:shutdown_process, process: older) { nil }
+        end
+
+        assert_equal %i[subscriber], calls
+        assert_empty internal.events
+      end
+
       it "does not flush once a process that runs as a thread of its supervisor's process has shut down" do
         instrument(:shutdown_process, process: Supervised.new(Owner.new(::Process.pid))) { nil }
 

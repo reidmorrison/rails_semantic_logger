@@ -11,9 +11,13 @@ module RailsSemanticLogger
         attr_accessor :started_request_log_level
       end
 
+      # taggers: the log tags, as in `config.log_tags`: a Hash of named tags, or an Array of tags, whose
+      # values are fixed, a Symbol that names a method of the request, or a Proc that is given the
+      # request. Or a block that returns them, called once, as the middleware is built: the engine gives
+      # it one that reads `config.log_tags` then, as Rails reads it for its own Rack logger.
       def initialize(app, taggers = nil)
         @app     = app
-        @taggers = taggers || []
+        @taggers = taggers || (yield if block_given?) || []
       end
 
       # Tags every entry logged while the request is served with the request's tags, from now until its

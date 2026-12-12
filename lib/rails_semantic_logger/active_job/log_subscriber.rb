@@ -17,19 +17,21 @@ require "active_job"
 # The Continuation handlers are defined unconditionally. On Rails < 8.1 those notifications are
 # never emitted, so the extra methods are simply never invoked.
 #
+# The job's `arguments` are logged only on the entries of an enqueue and of a perform_start, as Rails
+# logs them, and only when the job has arguments and its class logs them (`log_arguments`).
+#
 # Each message is fixed text that names only the job's class, its queue, or a step: every value that
 # Rails writes into its message (the job id, the duration, the exception, the attempts, the wait, the
 # cursor, the counts of an enqueue_all) is in the payload instead, named as Rails 8.1's
 # ActiveJob::StructuredEventSubscriber names it, or in the entry's own `duration` or `exception`.
 #
 # When `verbose_enqueue_logs` is on, Rails logs a "↳ source" line, the first frame of the call stack
-# that the backtrace cleaner keeps, after every info and error line of its subscriber. This
-# subscriber records the same entries' call site instead, at any level, as it does at and above
-# SemanticLogger.call_site_level. For an enqueue it is the code that enqueued the job. A job
-# performed by a worker has no application frame on its call stack outside the job itself, so its
-# perform entries get the job's #perform, while its Continuation step entries (Rails 8.1+),
-# instrumented inside the job's own perform, get the job's line. A job performed inline, such as with
-# `perform_now`, gets the code that performed it.
+# that the backtrace cleaner keeps, after each info and error line. This subscriber instead records
+# that source as the entry's call site, whatever `SemanticLogger.call_site_level` is. For an enqueue
+# it is the code that enqueued the job. A job performed by a worker has no application frame on its
+# call stack outside the job itself, so its perform entries get the job's #perform, while its
+# Continuation step entries (Rails 8.1+), instrumented inside the job's own perform, get the job's
+# line. A job performed inline, such as with `perform_now`, gets the code that performed it.
 #
 module RailsSemanticLogger
   module ActiveJob
@@ -48,20 +50,27 @@ module RailsSemanticLogger
       }.flat_map { |level, events| events.map { |event| ["#{event}.active_job", level] } }.to_h.freeze
 
       def enqueue(event)
-        ex = enqueue_error(event)
+        ex = event.payload[:exception_object] || event.payload[:job].enqueue_error
 
         if ex
           log_with_formatter level: :error, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}", exception: ex}
+            {
+              message:   "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}",
+              exception: ex,
+              payload:   fmt.arguments_payload
+            }
           end
         elsif event.payload[:aborted]
           log_with_formatter level: :info, event: event do |fmt|
-            {message: "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}, " \
-                      "a before_enqueue callback halted the enqueuing execution."}
+            {
+              message: "Failed enqueuing #{fmt.job_class} to #{fmt.queue_name}, " \
+                       "a before_enqueue callback halted the enqueuing execution.",
+              payload: fmt.arguments_payload
+            }
           end
         else
           log_with_formatter event: event do |fmt|
-            {message: "Enqueued #{fmt.job_class} to #{fmt.queue_name}"}
+            {message: "Enqueued #{fmt.job_class} to #{fmt.queue_name}", payload: fmt.arguments_payload}
           end
         end
       end
@@ -73,7 +82,7 @@ module RailsSemanticLogger
 
       def perform_start(event)
         log_with_formatter event: event do |fmt|
-          {message: "Performing #{fmt.job_class} from #{fmt.queue_name}"}
+          {message: "Performing #{fmt.job_class} from #{fmt.queue_name}", payload: fmt.arguments_payload}
         end
       end
 
@@ -224,13 +233,16 @@ module RailsSemanticLogger
       # of every job, and `enqueued_classes`, as Rails 8.1 names it, that of each class of the jobs
       # that were enqueued.
       def enqueue_all(event)
+        return unless logger.info?
+
         jobs           = event.payload[:jobs]
         enqueued_count = event.payload[:enqueued_count].to_i
         adapter_name   = ::ActiveJob.adapter_name(event.payload[:adapter])
         failed_count   = jobs.size - enqueued_count
 
-        # As Rails decides it: whether any job was marked as enqueued, though the counts come from the
-        # adapter's enqueued_count, so an adapter that marks no job can log both.
+        # Chooses the message as Rails does, from whether any job is marked `successfully_enqueued?`,
+        # while the counts come from the adapter's `enqueued_count`, so an adapter that enqueues jobs
+        # without marking them gets "Failed enqueuing jobs" with a non-zero `enqueued_count`.
         message =
           if failed_count.zero?
             "Enqueued jobs to #{adapter_name}"
@@ -263,13 +275,6 @@ module RailsSemanticLogger
         jobs.filter_map { |job| job.class.name if jobs.size == enqueued_count || job.successfully_enqueued? }.tally
       end
 
-      # Upstream records an enqueue failure either via the event's exception_object or via
-      # ActiveJob's job.enqueue_error. Prefer the former, fall back to the latter.
-      def enqueue_error(event)
-        event.payload[:exception_object] ||
-          (event.payload[:job].respond_to?(:enqueue_error) ? event.payload[:job].enqueue_error : nil)
-      end
-
       class EventFormatter
         def initialize(event:)
           @event = event
@@ -281,10 +286,9 @@ module RailsSemanticLogger
           job.class.name
         end
 
-        # Standard payload shared by every event. enqueued_at, scheduled_at, aborted, and arguments
-        # are only present when applicable (the job has been enqueued, was scheduled, a callback
-        # halted it, or its class logs its arguments), so that handlers that do not have them never
-        # emit blank keys.
+        # Standard payload shared by every event. enqueued_at, scheduled_at and aborted are only
+        # present when applicable (the job has been enqueued, was scheduled, or a callback halted it),
+        # so that handlers that do not have them never emit blank keys.
         def payload
           {}.tap do |h|
             h[:event_name]      = event.name
@@ -296,8 +300,15 @@ module RailsSemanticLogger
             h[:enqueued_at]     = job.enqueued_at if job.respond_to?(:enqueued_at) && job.enqueued_at.present?
             h[:scheduled_at]    = scheduled_at if job.scheduled_at
             h[:aborted]         = true if event.payload[:aborted]
-            h[:arguments]       = RailsSemanticLogger::LoggedArguments.json(job.arguments) if log_arguments?
           end
+        end
+
+        # The job's `arguments`, for the entries that log them, when the job has arguments and its
+        # class logs them, as Rails' `log_arguments`. Otherwise nothing, rather than a blank key.
+        def arguments_payload
+          return {} unless job.class.log_arguments? && job.arguments.any?
+
+          {arguments: RailsSemanticLogger::LoggedArguments.json(job.arguments)}
         end
 
         def queue_name
@@ -325,11 +336,7 @@ module RailsSemanticLogger
         end
 
         def adapter_name
-          event.payload[:adapter].class.name.demodulize.remove("Adapter")
-        end
-
-        def log_arguments?
-          !defined?(job.class.log_arguments?) || job.class.log_arguments?
+          ::ActiveJob.adapter_name(event.payload[:adapter])
         end
       end
 
@@ -338,7 +345,10 @@ module RailsSemanticLogger
       # field, in milliseconds, and an optional :payload of extra fields. Those extra fields are
       # merged on top of the formatter's standard payload, so handlers can add event-specific keys
       # (executions, wait_seconds, step, ...) without each having to rebuild the common job payload.
+      # Builds nothing when the logger would not log the entry.
       def log_with_formatter(event:, level: :info)
+        return unless logger.public_send(:"#{level}?")
+
         fmt   = EventFormatter.new(event: event)
         msg   = yield fmt
         extra = msg.delete(:payload) || {}
@@ -358,10 +368,9 @@ module RailsSemanticLogger
         RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner) if call_site?(level)
       end
 
-      # Whether an entry logged at the level records a call site. Semantic Logger records a call site
-      # supplied here at any level, so it does while `verbose_enqueue_logs` is on, for the info and
-      # error entries, after which Rails logs its "↳ source" line, and otherwise at and above
-      # SemanticLogger.call_site_level, while the logger logs at the level.
+      # Whether an entry at the level records a call site: for info and error entries while
+      # `ActiveJob.verbose_enqueue_logs` is on (where Rails logs its "↳ source" line) and the logger
+      # logs at the level; otherwise as `RailsSemanticLogger.call_site?` decides.
       def call_site?(level)
         verbose = ::ActiveJob.verbose_enqueue_logs && %i[info error].include?(level) && logger.public_send(:"#{level}?")
         verbose || RailsSemanticLogger.call_site?(logger, level)

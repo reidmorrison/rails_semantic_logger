@@ -1,10 +1,10 @@
-# Patch ActiveJob logger
+# Replaces the positional tags that Active Job gives every entry logged while a job performs with
+# named tags. It leaves Active Job's logger as it is: on Rails 8.2 ActiveJob::Logging holds the logger
+# itself, so defining a logger on it would replace the one that the engine gave Active Job.
 require "active_job/logging"
 
 module ActiveJob
   module Logging
-    include SemanticLogger::Loggable
-
     # Tags every entry logged while the job performs, those that the job logs itself included, with the
     # named tags `job_class` and `job_id`, the names of the payload of Active Job's own entries, where
     # Rails tags them with the positional tags "ActiveJob", the class, and the id.

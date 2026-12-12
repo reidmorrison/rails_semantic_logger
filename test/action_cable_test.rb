@@ -359,6 +359,39 @@ class ActionCableTest < Minitest::Test
         )
       end
 
+      it "records no call site for an error entry, rather than a frame inside this gem" do
+        call_site_level = SemanticLogger.call_site_level
+        SemanticLogger.call_site_level = :error
+        events = execute(connection, command: "subscribe", identifier: {channel: "NoSuchChannel"}.to_json)
+
+        assert_equal "Subscription class not found", events.first.message
+        assert_nil events.first.call_site
+        assert_nil events.first.file_name_and_line
+      ensure
+        SemanticLogger.call_site_level = call_site_level
+      end
+
+      it "records no call site for the entry of a command that raised" do
+        call_site_level = SemanticLogger.call_site_level
+        SemanticLogger.call_site_level = :error
+        events = execute(connection, command: "subscribe", identifier: {channel: "RUBY_VERSION"}.to_json)
+
+        assert_equal "Could not execute command", events.first.message
+        assert_nil events.first.file_name_and_line
+      ensure
+        SemanticLogger.call_site_level = call_site_level
+      end
+
+      # As Action Cable ignores it before it looks for the channel's class.
+      it "ignores a subscription that the connection already has, whatever channel it names" do
+        conn = connection
+        id   = {channel: "NoSuchChannel"}.to_json
+        conn.subscriptions.send(:subscriptions)[id] = Object.new
+        events = execute(conn, command: "subscribe", identifier: id)
+
+        assert_empty events
+      end
+
       it "logs a long channel name that a client sent as text, cut short, with its length" do
         name   = "N" * 1000
         events = execute(connection, command: "subscribe", identifier: {channel: name}.to_json)

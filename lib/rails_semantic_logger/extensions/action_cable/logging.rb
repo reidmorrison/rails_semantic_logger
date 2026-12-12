@@ -18,6 +18,10 @@
 # and changed the methods that Connection, Subscriptions and Streams below copy, so those are applied
 # only to the earlier layout, and Rails 8.2 still logs their lines as text.
 #
+# Each error entry records no call site (`call_site: false`), since it is logged at a level that records
+# one by default, and the frame that Semantic Logger would find is in this file, or in the proxy that
+# forwards to it, never the application's code. An exception's own backtrace names that code.
+#
 # Applied from Action Cable's own load hooks, so that nothing here loads Action Cable.
 module RailsSemanticLogger
   module ActionCable
@@ -32,7 +36,7 @@ module RailsSemanticLogger
       # with entries rather than text, so that the methods that log them are left as they are.
       module Request
         def on_error(message)
-          logger.error(message: "WebSocket error occurred", payload: {error: message})
+          logger.error(message: "WebSocket error occurred", payload: {error: message}, call_site: false)
         end
 
         private
@@ -119,8 +123,9 @@ module RailsSemanticLogger
             handle_channel_command decode(websocket_message)
           else
             logger.error(
-              message: "Ignoring message processed after the WebSocket was closed",
-              payload: ignored_message(websocket_message)
+              message:   "Ignoring message processed after the WebSocket was closed",
+              payload:   ignored_message(websocket_message),
+              call_site: false
             )
           end
         end
@@ -134,7 +139,9 @@ module RailsSemanticLogger
         # through it meanwhile.
         def allow_request_origin?
           allowed = without_logging { super }
-          logger.error(message: "Request origin not allowed", payload: {origin: env["HTTP_ORIGIN"]}) unless allowed
+          unless allowed
+            logger.error(message: "Request origin not allowed", payload: {origin: env["HTTP_ORIGIN"]}, call_site: false)
+          end
           allowed
         end
 
@@ -186,7 +193,8 @@ module RailsSemanticLogger
           logger.error(
             message:   "Could not process internal message",
             payload:   {connection_identifier: connection_identifier},
-            exception: e
+            exception: e,
+            call_site: false
           )
           close
         end
@@ -202,24 +210,37 @@ module RailsSemanticLogger
           when "unsubscribe" then remove data
           when "message"     then perform_action data
           else
-            logger.error(message: "Received unrecognized command", payload: logged_command(data))
+            logger.error(message: "Received unrecognized command", payload: logged_command(data), call_site: false)
           end
         rescue Exception => e # rubocop:disable Lint/RescueException -- as Action Cable does
           @connection.rescue_with_handler(e)
-          logger.error(message: "Could not execute command", payload: logged_command(data), exception: e)
+          logger.error(
+            message:   "Could not execute command",
+            payload:   logged_command(data),
+            exception: e,
+            call_site: false
+          )
         end
 
         # Wraps Action Cable's, so that which channel a client may subscribe to stays Action Cable's own
-        # decision, and logs a channel that is not found rather than having Action Cable log it.
+        # decision, and logs a channel that is not found rather than having Action Cable log it. A
+        # subscription that the connection already has is ignored first, as Action Cable ignores it,
+        # whatever channel it names.
         def add(data)
-          channel_name = ActiveSupport::JSON.decode(data["identifier"]).with_indifferent_access[:channel]
-          channel      = channel_name.safe_constantize
+          id_key = data["identifier"]
+          channel_name = ActiveSupport::JSON.decode(id_key).with_indifferent_access[:channel]
+          return if subscriptions.key?(id_key)
+
+          channel = channel_name.safe_constantize
           # As Action Cable checks it: Module#> raises a TypeError for a constant that is not a module,
           # without calling it, rather than calling `<` on whatever object a client names.
           return super if channel && ::ActionCable::Channel::Base > channel # rubocop:disable Style/YodaCondition
 
-          logger.error(message: "Subscription class not found",
-                       payload: LoggedData.name_payload(:channel_class, channel_name))
+          logger.error(
+            message:   "Subscription class not found",
+            payload:   LoggedData.name_payload(:channel_class, channel_name),
+            call_site: false
+          )
         end
 
         # Copied.
@@ -255,12 +276,13 @@ module RailsSemanticLogger
 
           arguments = data.except("action")
           logger.error(
-            message: "Unable to process action",
-            payload: {
+            message:   "Unable to process action",
+            payload:   {
               channel_class: self.class.name,
               **LoggedData.name_payload(:action, action),
               **(arguments.empty? ? {} : LoggedData.payload(:data, arguments, parameter_filter))
-            }.compact
+            }.compact,
+            call_site: false
           )
         end
 
@@ -387,7 +409,8 @@ module RailsSemanticLogger
             logger.error(
               message:   "Error performing work",
               payload:   {receiver: receiver.class.name, method: method},
-              exception: e
+              exception: e,
+              call_site: false
             )
 
             receiver.handle_exception if receiver.respond_to?(:handle_exception)

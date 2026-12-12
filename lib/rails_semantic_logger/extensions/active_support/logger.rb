@@ -1,7 +1,9 @@
 require "active_support/logger"
 
 module ActiveSupport
-  # More hacks to try and stop Rails from being its own worst enemy.
+  # Keeps Rails from building loggers beside Semantic Logger's: `ActiveSupport::Logger.new` without a
+  # destination returns a Semantic Logger logger, and `logger_outputs_to?` reports that the logger
+  # already writes to the console, so that Rails never broadcasts Rails.logger to another logger.
   class Logger
     class << self
       # Keep a handle on the genuine constructor so that callers which supply a

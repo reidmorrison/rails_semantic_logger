@@ -8,15 +8,19 @@ module RailsSemanticLogger
   #   end
   #
   # When at least one appender is declared this way, Rails Semantic Logger stops
-  # building its own default file appender and default screen appenders, and instead
-  # creates exactly the appenders declared here.
+  # building its own default file appender and default screen appenders, and creates
+  # the appenders declared here instead (beside any that the application adds itself,
+  # such as with `config.semantic_logger.add_appender`).
   #
   # The methods name the *context* in which the appender is created; the
   # destination and formatting are ordinary `SemanticLogger.add_appender` arguments:
   #
   #   #add         - always created, during Rails initialization.
-  #   #add_server  - created only when serving requests (`rails server`, Sidekiq
-  #                  in server mode). Defaults to `$stdout`.
+  #   #add_server  - created only when serving: by `rails server` when Rails itself
+  #                  would log to stdout (in development unless daemonized, or with
+  #                  `--log-to-stdout`), by Sidekiq in server mode, by a Delayed Job
+  #                  worker that is not quiet, or by the application's own call to
+  #                  RailsSemanticLogger.add_server_appenders. Defaults to `$stdout`.
   #   #add_console - created only inside a `rails console` session. Defaults to
   #                  `$stderr` so log output does not tangle with command results.
   #
@@ -59,8 +63,10 @@ module RailsSemanticLogger
       self
     end
 
-    # Declare an appender that is only created when the application is serving
-    # requests: `rails server`, Sidekiq in server mode, or when the app calls
+    # Declare an appender that is only created when the application is serving:
+    # by `rails server` when Rails itself would log to stdout (in development unless
+    # daemonized, or with `--log-to-stdout`), by Sidekiq in server mode, by a Delayed
+    # Job worker that is not quiet, or when the app calls
     # RailsSemanticLogger.add_server_appenders from its own server's boot hook.
     # It is never created during a non-serving boot (rake tasks, runners,
     # generators), so it only appears where it is useful.

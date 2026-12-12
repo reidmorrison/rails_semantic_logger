@@ -4,7 +4,9 @@ module Mongoid
   module Config
     private
 
-    # Remove log overrides
+    # Mongoid's load_configuration sets the level of Mongo::Logger.logger (and outside Rails that of
+    # Mongoid.logger) to Mongoid's, which would give a Semantic Logger logger a level of its own.
+    # Keep the levels that the application gives them.
     def set_log_levels
     end
   end

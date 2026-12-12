@@ -126,6 +126,18 @@ module RailsSemanticLogger
   # the call sites of their entries whatever the level, even nil.
   def self.record_call_sites_in_development(env)
     SemanticLogger.call_site_level = :trace if env.development?
+    @starting_call_site_level      = SemanticLogger.call_site_level
+  end
+
+  # Inside `rails console`, record where each entry was logged, its file, line, and method, at the
+  # default level and above, unless the application chose its own call site level, such as nil, or
+  # one that already records them. The engine calls this from its console hook. A level that the
+  # application set to the one it started with cannot be told apart from none, so it is lowered too.
+  def self.record_call_sites_in_console
+    return unless SemanticLogger.call_site_level == @starting_call_site_level
+    return if SemanticLogger.call_site?(SemanticLogger.default_level)
+
+    SemanticLogger.call_site_level = SemanticLogger.default_level
   end
 
   # Redact the application's filter parameters (`config.filter_parameters`) from every log entry,
@@ -168,11 +180,13 @@ module RailsSemanticLogger
   end
 
   # Create the appenders declared via `config.rails_semantic_logger.appenders` with
-  # `add_server` (or the default console appender when the application declared no
+  # `add_server` (or the default stdout appender when the application declared no
   # appenders of its own).
   #
-  # Called automatically for the server contexts that have a first-party hook
-  # (`rails server`, Sidekiq in server mode). App servers without such a hook (bare
+  # Called automatically for the server contexts that have a first-party hook: `rails server`
+  # when Rails itself would log to stdout (in development unless daemonized, or with
+  # `--log-to-stdout`), Sidekiq in server mode, and a Delayed Job worker that is not quiet.
+  # App servers without such a hook (bare
   # puma, rackup, Passenger, Unicorn) cannot be detected reliably, so call this from
   # the server's own definitive boot hook instead of relying on a guess. Example,
   # in `config/puma.rb`:
@@ -311,7 +325,8 @@ module RailsSemanticLogger
 
     message =
       if path
-        "Rails Error: Unable to access log file. Please ensure that #{path} exists and is chmod 0666."
+        "Rails Error: Unable to access log file. Please ensure that #{path} exists and is writable " \
+          "(i.e. make it writable for user and group: chmod 0664 #{path})."
       else
         "Rails Error: Unable to create the configured appenders."
       end
@@ -370,13 +385,15 @@ module RailsSemanticLogger
     ActiveSupport.on_load(load_hook) { self.logger = logger if self.logger.equal?(::Rails.logger) }
   end
 
-  # Swap an existing subscriber with a new one
-  def self.swap_subscriber(old_class, new_class, notifier)
+  # Detaches Rails' log subscribers of old_class from ActiveSupport::Notifications, and on Rails 8.2
+  # from ActiveSupport.event_reporter, then attaches new_class to the namespace, such as
+  # :active_record.
+  def self.swap_subscriber(old_class, new_class, namespace)
     subscribers = ActiveSupport::LogSubscriber.subscribers.grep(old_class)
     subscribers.each { |subscriber| unattach(subscriber) }
     unsubscribe_event_reporter(old_class)
 
-    new_class.attach_to(notifier)
+    new_class.attach_to(namespace)
   end
 
   # Rails 8.2 moved its text log subscribers onto ActiveSupport.event_reporter,
@@ -411,7 +428,6 @@ module RailsSemanticLogger
   private_class_method :listeners_for, :subscriber_patterns, :unattach, :unsubscribe_event_reporter
 end
 
-require("rails_semantic_logger/extensions/mongoid/config") if defined?(Mongoid)
 require("rails_semantic_logger/extensions/active_support/logger") if defined?(ActiveSupport::Logger)
 require("rails_semantic_logger/extensions/action_view/structured_event_start")
 require("rails_semantic_logger/extensions/solid_queue/flush_on_shutdown")

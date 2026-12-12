@@ -21,7 +21,7 @@
         "semantic_logger"
       ],
       "asDropdown": false,
-      "includeVars": false,
+      "includeVars": true,
       "keepTime": true
     }
   ],

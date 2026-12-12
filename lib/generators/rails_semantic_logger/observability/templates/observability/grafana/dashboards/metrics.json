@@ -21,7 +21,7 @@
         "semantic_logger"
       ],
       "asDropdown": false,
-      "includeVars": false,
+      "includeVars": true,
       "keepTime": true
     }
   ],
@@ -278,10 +278,10 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT time, series, if(any(kind) = 'gauge', avg(latest), sum(latest)) AS value\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(empty(Attributes), 'no dimensions', arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(Attributes), mapValues(Attributes))), ', ')) AS series, 'up-down counter' AS kind,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum WHERE MetricName = ${metric:sqlstring} AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND NOT IsMonotonic\n  GROUP BY time, series, instance\n  UNION ALL\n  SELECT $__timeInterval(TimeUnix) AS time, if(empty(Attributes), 'no dimensions', arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(Attributes), mapValues(Attributes))), ', ')) AS series, 'gauge' AS kind,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge WHERE MetricName = ${metric:sqlstring} AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  GROUP BY time, series, instance\n)\nGROUP BY time, series\nORDER BY time"
+          "rawSql": "SELECT time, series, if(any(kind) = 'gauge', max(latest), sum(latest)) AS value\nFROM (\n  SELECT $__timeInterval(TimeUnix) AS time, if(empty(Attributes), 'no dimensions', arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(Attributes), mapValues(Attributes))), ', ')) AS series, 'up-down counter' AS kind,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_sum WHERE MetricName = ${metric:sqlstring} AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND NOT IsMonotonic\n  GROUP BY time, series, instance\n  UNION ALL\n  SELECT $__timeInterval(TimeUnix) AS time, if(empty(Attributes), 'no dimensions', arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(Attributes), mapValues(Attributes))), ', ')) AS series, 'gauge' AS kind,\n         ResourceAttributes['service.instance.id'] AS instance, argMax(Value, TimeUnix) AS latest\n  FROM otel.otel_metrics_gauge WHERE MetricName = ${metric:sqlstring} AND ServiceName = ${service:sqlstring} AND $__timeFilter(TimeUnix) AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring})\n  GROUP BY time, series, instance\n)\nGROUP BY time, series\nORDER BY time"
         }
       ],
-      "description": "Of an up-down counter, the total of the processes' latest readings in each interval; of a gauge, their average. By the dimensions of each series. Nothing for a counter or a histogram.",
+      "description": "Of an up-down counter, the total of the processes' latest readings in each interval; of a gauge, their highest, as the processes that report a gauge usually read the same thing, such as a queue's depth. By the dimensions of each series. Nothing for a counter or a histogram.",
       "interval": "30s",
       "id": 5
     }

@@ -197,6 +197,7 @@
         "overrides": []
       },
       "options": {},
+      "description": "p95 of messaging.process.duration for Active Job, how long each job takes to perform, failed ones included, by job class.",
       "id": 4
     },
     {
@@ -259,7 +260,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['rails.active_job.job.class'] = '', 'no class', Attributes['rails.active_job.job.class']) AS job, sum(Value) / $__interval_s AS rate\nFROM otel.otel_metrics_sum\nWHERE MetricName = 'messaging.client.sent.messages' AND Attributes['messaging.system.name'] = 'active_job' AND Attributes['error.type'] = '' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, job\nORDER BY time"
         }
       ],
       "fieldConfig": {

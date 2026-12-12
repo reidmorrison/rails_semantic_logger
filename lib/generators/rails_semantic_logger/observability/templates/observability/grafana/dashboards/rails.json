@@ -96,7 +96,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, concat(substring(Attributes['http.response.status_code'], 1, 1), 'xx') AS status, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, status\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, if(Attributes['http.response.status_code'] = '', 'exception', concat(substring(Attributes['http.response.status_code'], 1, 1), 'xx')) AS status, sum(Count) / $__interval_s AS rate\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time, status\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -106,7 +106,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Requests per second, from http.server.request.duration, by status class.",
+      "description": "Requests per second, from http.server.request.duration, by status class: exception for a request whose exception escaped, which has no status.",
       "id": 2
     },
     {
@@ -168,7 +168,7 @@
           "editorType": "sql",
           "queryType": "timeseries",
           "format": 0,
-          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time,\n       sumIf(Count, Attributes['error.type'] != '') / sum(Count) AS error_ratio\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time\nORDER BY time"
+          "rawSql": "SELECT $__timeInterval(TimeUnix) AS time,\n       sumIf(Count, Attributes['error.type'] != '') / sum(Count) AS error_ratio\nFROM otel.otel_metrics_exponential_histogram\nWHERE MetricName = 'http.server.request.duration' AND ServiceName = ${service:sqlstring} AND (${process:sqlstring} = 'all' OR ResourceAttributes['service.instance.id'] = ${process:sqlstring}) AND $__timeFilter(TimeUnix)\nGROUP BY time\nHAVING sum(Count) > 0\nORDER BY time"
         }
       ],
       "fieldConfig": {
@@ -485,7 +485,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "The most requests that Puma had read and that waited for a thread (its backlog), from puma.thread_pool.pending_requests, by process, and in cluster mode by worker. Each is read once per metric interval, so a short wait can be missed: the request queue time shows every wait. Any that stay above 0 need more threads or processes. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
+      "description": "The most requests that Puma had read and that waited for a thread (its backlog), from puma.thread_pool.pending_requests, by process, and in cluster mode by worker. Each is read once per metric interval, so a short wait can be missed: when a proxy sets X-Request-Start, the request queue time shows every wait. Any that stay above 0 need more threads or processes. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
       "id": 28
     },
     {
@@ -584,7 +584,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Requests whose filter chain a callback, such as a before_action that redirects to sign in, halted by rendering or redirecting, per second, from rails.action_controller.halted_callbacks, by the callback.",
+      "description": "Requests per second whose callback chain was halted because a callback rendered or redirected, such as a before_action that redirects to sign in, from rails.action_controller.halted_callbacks, by the callback.",
       "id": 18
     },
     {
@@ -719,6 +719,7 @@
         "overrides": []
       },
       "options": {},
+      "description": "p95 of rails.action_view.render.duration, how long Action View takes to render, by rails.action_view.render.kind: a template, a layout, a partial, or a collection of partials.",
       "id": 8
     },
     {

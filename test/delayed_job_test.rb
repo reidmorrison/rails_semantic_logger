@@ -24,6 +24,20 @@ class DelayedHopelessJob
   end
 end
 
+class DelayedFailureHookJob
+  def perform
+    raise ArgumentError, "This job never works"
+  end
+
+  def max_attempts
+    1
+  end
+
+  def failure(_job)
+    raise "The failure hook failed"
+  end
+end
+
 class DelayedMailer
   def self.deliver_welcome
     SemanticLogger["DelayedMailer"].info("Delivering")
@@ -244,6 +258,26 @@ class DelayedJobTest < Minitest::Test
         assert_equal 0, Delayed::Job.count
       end
 
+      it "logs the exception of a failure hook that raises as one entry, and still fails the job" do
+        job      = Delayed::Job.enqueue(DelayedFailureHookJob.new)
+        messages = work_off
+
+        assert_equal ["Start #perform", "Error when running failure callback", "Completed #perform",
+                      "Failed permanently"],
+                     messages.map(&:message), -> { messages.collect(&:to_h).ai }
+        assert_semantic_logger_event(
+          messages[1],
+          level:              :error,
+          name:               "Delayed::Worker",
+          message:            "Error when running failure callback",
+          payload:            {worker: worker.name},
+          named_tags:         {job_class: "DelayedFailureHookJob", job_id: job.id},
+          exception:          RuntimeError,
+          exception_includes: {message: "The failure hook failed"}
+        )
+        assert_equal 0, Delayed::Job.count
+      end
+
       it "logs a job whose payload cannot be loaded, with the class that its handler names" do
         job      = Delayed::Job.create!(handler: "--- !ruby/object:DelayedMissingJob {}\n")
         messages = work_off
@@ -363,6 +397,37 @@ class DelayedJobTest < Minitest::Test
         Delayed::Worker.exit_on_complete = nil
         trap("TERM", term)
         trap("INT", int)
+      end
+
+      it "logs the exception of a reservation that fails as one entry, at the worker's default log level" do
+        error    = IOError.new("lost connection")
+        messages = semantic_logger_events do
+          Delayed::Job.stub(:reserve, ->(*) { raise error }) do
+            assert_equal [0, 0], worker.work_off
+          end
+        end
+        messages = messages.select { |event| names.include?(event.name) }
+
+        assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+        assert_semantic_logger_event(
+          messages[0],
+          level:     :info,
+          name:      "Delayed::Worker",
+          message:   "Error while reserving job",
+          payload:   {worker: worker.name},
+          exception: error
+        )
+      end
+
+      it "stops the worker once ten reservations in a row have failed, as Delayed Job does" do
+        semantic_logger_events do
+          Delayed::Job.stub(:reserve, ->(*) { raise IOError, "lost connection" }) do
+            9.times { assert_nil worker.send(:reserve_job) }
+            assert_raises(Delayed::FatalBackendError) { worker.send(:reserve_job) }
+          end
+        end
+
+        assert Delayed::Worker.protected_method_defined?(:reserve_job)
       end
 
       it "logs other text about a job through say" do

@@ -9,8 +9,11 @@ module RailsSemanticLogger
     #   messages is fixed ("Starting job worker", "Exiting...", "No more jobs available. Exiting"),
     #   except for the summary after each batch of jobs, "<n> jobs processed at <rate> j/s, <m> failed",
     #   which is logged as `Jobs processed`, with the counts in the payload and the batch's duration
-    #   (see #work_off). Its errors that come with no exception, while reserving a job or running a
-    #   job's failure hook, keep their text, since only it holds the error.
+    #   (see #work_off).
+    # - `failed` and `reserve_job`, copies of Delayed Job's, log the exception that a job's failure hook
+    #   raised, or that reserving a job raised, as one entry with a fixed message and the exception,
+    #   rather than through `say`, with the exception's message in the text, and for a failure hook, its
+    #   backtrace as another entry.
     # - `job_say` writes nothing about a job's run that JobLogger logs: the worker's "RUNNING",
     #   "COMPLETED after ..." and "FAILED ..." messages. Any other text, or one about a job that no
     #   JobLogger logs, such as when the application replaced Delayed::Worker.plugins, is logged by
@@ -62,6 +65,51 @@ module RailsSemanticLogger
         else
           logger.public_send(level, message: text, payload: {worker: name}, call_site: false)
         end
+      end
+
+      # A copy of Delayed::Worker#failed (Delayed Job 4.1 and 4.2), which logs the exception of a job's
+      # failure hook as one entry, at :error, with the exception, rather than its message, then its
+      # backtrace, as two entries of text. Compare it with upstream when Delayed Job changes it:
+      #
+      #   https://github.com/collectiveidea/delayed_job/blob/master/lib/delayed/worker.rb
+      def failed(job)
+        self.class.lifecycle.run_callbacks(:failure, self, job) do
+          job.hook(:failure)
+        rescue StandardError => e
+          logger.error(
+            message:   "Error when running failure callback",
+            payload:   {worker: name},
+            exception: e,
+            call_site: false
+          )
+        ensure
+          job.destroy_failed_jobs? ? job.destroy : job.fail!
+        end
+      end
+
+      protected
+
+      # A copy of Delayed::Worker#reserve_job (Delayed Job 4.1 and 4.2), which logs the exception that
+      # reserving a job raised as one entry, at the worker's default log level, as Delayed Job logs it,
+      # with the exception, rather than its message as text. Compare it with upstream when Delayed Job
+      # changes it (see #failed).
+      def reserve_job
+        job = ::Delayed::Job.reserve(self)
+        @failed_reserve_count = 0
+        job
+      rescue Exception => e # rubocop:disable Lint/RescueException -- as Delayed Job does
+        logger.public_send(
+          SemanticLogger.normalize_level(default_log_level),
+          message:   "Error while reserving job",
+          payload:   {worker: name},
+          exception: e,
+          call_site: false
+        )
+        ::Delayed::Job.recover_from(e)
+        @failed_reserve_count += 1
+        raise ::Delayed::FatalBackendError if @failed_reserve_count >= 10
+
+        nil
       end
     end
   end

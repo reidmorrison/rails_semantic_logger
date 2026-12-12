@@ -115,6 +115,19 @@ class TaggedLoggerProxyTest < Minitest::Test
     )
   end
 
+  # Ruby warns, under `ruby -w`, of a method that is defined again, as reopening the proxy's class to
+  # define its methods did.
+  def test_prepends_its_methods_rather_than_redefining_the_proxy_s
+    proxy_class = RailsSemanticLogger::ActionCable::TaggedLoggerProxy
+
+    %i[tag debug info warn error fatal unknown].each do |name|
+      method = proxy_class.instance_method(name)
+
+      assert_equal RailsSemanticLogger::Extensions::ActionCable::TaggedLoggerProxy, method.owner, name
+      assert_equal proxy_class, method.super_method.owner, name
+    end
+  end
+
   private
 
   def tagged_logger_proxy(logger = nil)

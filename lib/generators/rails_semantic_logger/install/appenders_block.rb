@@ -8,7 +8,7 @@ module RailsSemanticLogger
     # Its active lines create exactly the appenders that Rails Semantic Logger creates when an
     # application declares none: the log file, config.paths["log"], with the formatter that
     # RailsSemanticLogger.default_file_formatter gives, the screen under `rails server`, Sidekiq, a
-    # Delayed Job worker, or a server whose boot hook calls RailsSemanticLogger.add_server_appenders,
+    # Delayed Job worker, or a server whose config.ru calls RailsSemanticLogger.add_server_appenders,
     # and the screen under `rails console`. Listing them lets the application see, and change, where
     # its logs go. A deployed environment also lists, commented out, the usual alternatives.
     #

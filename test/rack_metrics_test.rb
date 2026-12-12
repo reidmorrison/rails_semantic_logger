@@ -148,11 +148,54 @@ class RackMetricsTest < Minitest::Test
 
     describe "a hijacked connection" do
       let(:app) { ->(_env) { [-1, {}, []] } }
+      let(:server_io) { StringIO.new }
 
-      it "records nothing" do
-        metrics = semantic_logger_metrics { middleware.call(::Rack::MockRequest.env_for("http://example.com/cable")) }
+      # A request to a server that offers both hijacks, as Puma does.
+      def hijackable_env
+        env                 = ::Rack::MockRequest.env_for("http://example.com/message-bus/poll")
+        io                  = server_io
+        env["rack.hijack?"] = true
+        env["rack.hijack"]  = -> { env["rack.hijack_io"] = io }
+        env
+      end
 
-        assert_empty metrics
+      # Calls the middleware and closes the body, as Puma still does after a full hijack.
+      def served(env = hijackable_env)
+        semantic_logger_metrics do
+          _status, _headers, body = middleware.call(env)
+          body.close if body.respond_to?(:close)
+        end
+      end
+
+      it "records nothing for an async response" do
+        assert_empty served(::Rack::MockRequest.env_for("http://example.com/cable"))
+      end
+
+      [200, 418].each do |returned|
+        describe "a full hijack that returned #{returned}" do
+          let(:app) do
+            expected = server_io
+            lambda do |env|
+              raise "not the server's IO" unless env["rack.hijack"].call.equal?(expected)
+
+              [returned, {}, ["ignored by the server"]]
+            end
+          end
+
+          it "records nothing, as the server ignores the response" do
+            assert_empty served
+          end
+        end
+      end
+
+      describe "a partial hijack" do
+        let(:app) { ->(_env) { [200, {"rack.hijack" => lambda(&:close)}, []] } }
+
+        it "records the status that the server sent" do
+          metric = assert_metric(served, name: "http.server.request.duration")
+
+          assert_equal 200, metric.dimensions["http.response.status_code"]
+        end
       end
     end
 

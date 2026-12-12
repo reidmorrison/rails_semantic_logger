@@ -8,15 +8,21 @@ module RailsSemanticLogger
     # It times the whole request as the server sees it: from when the request reaches it until the
     # response body is closed, so that streamed bodies are included. The engine places it first in
     # the middleware stack, so it sees every request, the status of the error pages that
-    # ActionDispatch::ShowExceptions renders, and the class of any exception that escapes. A
-    # hijacked connection, such as a WebSocket, is not an HTTP response, so it is not recorded.
+    # ActionDispatch::ShowExceptions renders, and the class of any exception that escapes.
+    #
+    # A connection that the application took over with a full hijack, such as a WebSocket or a long
+    # poll, has no HTTP response, whatever status the application returned, which the server ignores,
+    # so it is not recorded, nor an async response (status -1). A partial hijack is recorded, with the
+    # status and headers that the server sent before it gave the application the response's stream,
+    # until the server closes the body.
     #
     # As each request arrives, including one whose connection is then hijacked, it also records
     # `rack.request.queue.duration`: how long the request waited since the proxy's time, in seconds,
     # without dimensions. It records none when the proxy gives no valid time. No convention covers it.
     #
     # Knows: OpenTelemetry's attribute rules for HTTP server requests.
-    # Asks:  RequestQueue how long the request waited, and the Rack logger to record the metrics.
+    # Asks:  RequestQueue how long the request waited, FullHijack whether the application took the
+    #        connection over, and the Rack logger to record the metrics.
     class Metrics
       NAME = "http.server.request.duration".freeze
 
@@ -85,9 +91,11 @@ module RailsSemanticLogger
         record_queue(env)
         start                 = ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
         arrival               = Arrival.new(env, self)
+        hijack                = FullHijack.new(env)
         status, headers, body = @app.call(env)
-        # A hijacked connection, such as a WebSocket, has no HTTP response to time.
-        return [status, headers, body] if status.to_i < 100
+        # No HTTP response to time: the server ignores the response to a full hijack, though it still
+        # closes its body, and sends none for an async response.
+        return [status, headers, body] if hijack.taken? || status.to_i < 100
 
         route = !cascaded?(headers)
         body  = ::Rack::BodyProxy.new(body) { record(env, start, status, nil, arrival: arrival, route: route) }
@@ -160,6 +168,29 @@ module RailsSemanticLogger
         return exception.class.name || "_OTHER" if exception
 
         status.to_s if status.to_i >= 500
+      end
+
+      # Whether the application took the request's connection over with Rack's full hijack, after which
+      # the server ignores the response that the application returns, whatever its status, such as the
+      # 418 of message_bus's long polls. It wraps the server's `rack.hijack`, which works under any
+      # server that offers it.
+      class FullHijack
+        KEY = "rack.hijack".freeze
+
+        def initialize(env)
+          hijack = env[KEY]
+          return unless hijack.respond_to?(:call)
+
+          env[KEY] = proc do |*args|
+            io     = hijack.call(*args)
+            @taken = true
+            io
+          end
+        end
+
+        def taken?
+          @taken == true
+        end
       end
 
       # The request as it reached the middleware: the application's root (SCRIPT_NAME) and routes, so

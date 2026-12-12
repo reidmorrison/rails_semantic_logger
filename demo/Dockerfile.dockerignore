@@ -1,5 +1,6 @@
 .git
-tmp
+.claude
+**/tmp
 gemfiles
 test
 pkg

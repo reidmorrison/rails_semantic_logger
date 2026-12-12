@@ -475,7 +475,7 @@ class CallSiteTest < ActiveSupport::TestCase
         end
       end
 
-      partial = messages.find { |message| message.payload&.dig(:partial)&.include?("_title") }
+      partial = messages.find { |m| m.message == "Rendered" && m.payload&.dig(:identifier)&.include?("_title") }
 
       assert_equal [Rails.root.join("app/views/articles/with_partial.html.erb").to_s, 1], call_site(partial)
       assert_nil partial.call_site.label

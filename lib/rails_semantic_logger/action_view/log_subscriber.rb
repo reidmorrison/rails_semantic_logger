@@ -5,12 +5,19 @@ require "active_support/log_subscriber"
 # subscriber, those changes must be brought across here. Compare against the upstream source for
 # each supported Rails version:
 #
+#   Rails 8.2: https://github.com/rails/rails/blob/main/actionview/lib/action_view/log_subscriber.rb
 #   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/actionview/lib/action_view/log_subscriber.rb
 #   Rails 8.0: https://github.com/rails/rails/blob/8-0-stable/actionview/lib/action_view/log_subscriber.rb
 #   Rails 7.2: https://github.com/rails/rails/blob/7-2-stable/actionview/lib/action_view/log_subscriber.rb
 #
 # As of these versions the upstream subscriber is identical across 7.2, 8.0, and 8.1, so no
-# version-specific behavior is required here.
+# version-specific behavior is required here. On 8.2 Rails' text subscriber is fed by the event
+# reporter, and its "Rendering" line comes from its `render_start` handler, which the structured
+# subscriber's Start reports only in the event reporter's debug mode.
+#
+# Rails 8.1 also names the fields of its events in:
+#
+#   https://github.com/rails/rails/blob/8-1-stable/actionview/lib/action_view/structured_event_subscriber.rb
 #
 module RailsSemanticLogger
   module ActionView
@@ -34,11 +41,18 @@ module RailsSemanticLogger
           @rendered_log_level = SemanticLogger.normalize_level(level)
         end
 
-        # Looked up on first use rather than when this file loads: referencing ActionView::Base
-        # loads it, and Rails 8.2+ reports that when it happens before the application has
-        # initialized.
+        # Looked up on each event, as the other subscribers look up theirs, rather than when this file
+        # loads: referencing ActionView::Base loads it, and Rails 8.2+ reports that when it happens
+        # before the application has initialized.
         def logger
-          @logger ||= ::ActionView::Base.logger
+          ::ActionView::Base.logger
+        end
+
+        # Returns the template's path relative to app/views, or else to Rails.root, as Rails logs it.
+        def from_rails_root(string)
+          string = string.sub(rails_root, "")
+          string.sub!(VIEWS_PATTERN, "")
+          string
         end
 
         # Returns the call site of a render entry that the logger logs at the level, or nil when it
@@ -51,20 +65,19 @@ module RailsSemanticLogger
 
           RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner).call_site || false
         end
-      end
 
-      def initialize
-        @rails_root = nil
-        super
+        private
+
+        def rails_root
+          @rails_root ||= "#{Rails.root}/"
+        end
       end
 
       def render_template(event)
         return unless should_log?
 
-        payload = {
-          template: from_rails_root(event.payload[:identifier])
-        }
-        payload[:within] = from_rails_root(event.payload[:layout]) if event.payload[:layout]
+        payload           = {identifier: from_rails_root(event.payload[:identifier])}
+        payload[:layout]  = from_rails_root(event.payload[:layout]) if event.payload[:layout]
         payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
@@ -79,12 +92,10 @@ module RailsSemanticLogger
       def render_partial(event)
         return unless should_log?
 
-        payload = {
-          partial: from_rails_root(event.payload[:identifier])
-        }
-        payload[:within]      = from_rails_root(event.payload[:layout]) if event.payload[:layout]
-        payload[:cache]       = event.payload[:cache_hit] unless event.payload[:cache_hit].nil?
-        payload[:gc_time] = event.gc_time.round(2)
+        payload             = {identifier: from_rails_root(event.payload[:identifier])}
+        payload[:layout]    = from_rails_root(event.payload[:layout]) if event.payload[:layout]
+        payload[:cache_hit] = event.payload[:cache_hit] unless event.payload[:cache_hit].nil?
+        payload[:gc_time]   = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -99,9 +110,9 @@ module RailsSemanticLogger
         return unless should_log?
 
         payload = {
-          template: from_rails_root(event.payload[:identifier])
+          identifier: from_rails_root(event.payload[:identifier]),
+          gc_time:    event.gc_time.round(2)
         }
-        payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -117,12 +128,11 @@ module RailsSemanticLogger
 
         identifier = event.payload[:identifier] || "templates"
 
-        payload = {
-          template: from_rails_root(identifier),
-          count:    event.payload[:count]
-        }
+        payload              = {identifier: from_rails_root(identifier)}
+        payload[:layout]     = from_rails_root(event.payload[:layout]) if event.payload[:layout]
+        payload[:count]      = event.payload[:count]
         payload[:cache_hits] = event.payload[:cache_hits] if event.payload[:cache_hits]
-        payload[:gc_time] = event.gc_time.round(2)
+        payload[:gc_time]    = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -146,8 +156,8 @@ module RailsSemanticLogger
           return unless %w[render_template.action_view render_layout.action_view].include?(name)
 
           qualifier      = " layout" if name == "render_layout.action_view"
-          entry          = {template: from_rails_root(payload[:identifier])}
-          entry[:within] = from_rails_root(payload[:layout]) if payload[:layout]
+          entry          = {identifier: LogSubscriber.from_rails_root(payload[:identifier])}
+          entry[:layout] = LogSubscriber.from_rails_root(payload[:layout]) if payload[:layout]
           level          = log_level_of(name)
 
           logger.public_send(level, message: "Rendering#{qualifier}", payload: entry, call_site: call_site(level))
@@ -163,18 +173,8 @@ module RailsSemanticLogger
           LogSubscriber.rendered_log_level
         end
 
-        def from_rails_root(string)
-          string = string.sub(rails_root, "")
-          string.sub!(VIEWS_PATTERN, "")
-          string
-        end
-
-        def rails_root
-          @rails_root ||= "#{Rails.root}/"
-        end
-
         def logger
-          @logger ||= ::ActionView::Base.logger
+          LogSubscriber.logger
         end
 
         def call_site(level)
@@ -196,7 +196,7 @@ module RailsSemanticLogger
       # structured event subscriber, and any the application or another gem attached.
       def self.detach_start_listeners(name)
         ActiveSupport::Notifications.notifier.all_listeners_for(name).each do |listener|
-          next unless start_listener?(listener.instance_variable_get(:@delegate))
+          next unless start_listener?(listener.delegate)
 
           ActiveSupport::Notifications.unsubscribe(listener)
         end
@@ -209,8 +209,6 @@ module RailsSemanticLogger
 
       private_class_method :detach_start_listeners, :start_listener?
 
-      EMPTY = "".freeze
-
       @rendered_log_level = :debug
 
       private
@@ -220,13 +218,7 @@ module RailsSemanticLogger
       end
 
       def from_rails_root(string)
-        string = string.sub(rails_root, EMPTY)
-        string.sub!(VIEWS_PATTERN, EMPTY)
-        string
-      end
-
-      def rails_root
-        @rails_root ||= "#{Rails.root}/"
+        self.class.from_rails_root(string)
       end
 
       def logger

@@ -3,14 +3,23 @@
 # subscriber, those changes must be brought across here. Compare against the upstream source for
 # each supported Rails version:
 #
+#   Rails 8.2: https://github.com/rails/rails/blob/main/actionpack/lib/action_controller/log_subscriber.rb
 #   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/actionpack/lib/action_controller/log_subscriber.rb
 #   Rails 8.0: https://github.com/rails/rails/blob/8-0-stable/actionpack/lib/action_controller/log_subscriber.rb
 #   Rails 7.2: https://github.com/rails/rails/blob/7-2-stable/actionpack/lib/action_controller/log_subscriber.rb
 #
+# Rails 8.1 also names the fields of its events in:
+#
+#   https://github.com/rails/rails/blob/8-1-stable/actionpack/lib/action_controller/structured_event_subscriber.rb
+#
+require_relative "logged_params"
+
 module RailsSemanticLogger
   module ActionController
     class LogSubscriber < ActiveSupport::LogSubscriber
-      INTERNAL_PARAMS = %w[controller action format _method only_path].freeze
+      # The key, in ActiveSupport::IsolatedExecutionState, of the class of the controller processing an
+      # action in this thread or fiber (see #enter_controller).
+      CONTROLLER_KEY = :rails_semantic_logger_action_controller
 
       # The application's, as Rails 8.1+ gives its own Action Controller log subscriber, on every
       # supported Rails version: the backtraces logged here are relative to Rails.root and follow the
@@ -25,7 +34,11 @@ module RailsSemanticLogger
       # to :info when `config.rails_semantic_logger.processing` is true.
       @processing_log_level = :debug
 
+      # Also remembers the controller that processes the action until it completes, so that the
+      # events that name no controller, such as a halted callback or sent data, log through its
+      # logger, as the request's other entries do.
       def start_processing(event)
+        enter_controller(controller_class(event.payload))
         logger = controller_logger(event)
         level  = self.class.processing_log_level
         logger&.send(level, call_site: call_site(event, logger, level, from_stack: false)) do
@@ -34,72 +47,9 @@ module RailsSemanticLogger
       end
 
       def process_action(event)
-        logger = controller_logger(event)
-        logger&.info(call_site: call_site(event, logger, :info, from_stack: false)) do
-          # `event.payload` is shared with every other subscriber on this notification, so we work on
-          # a copy. A shallow `dup` is sufficient: only mutate `payload` via top-level key reassignment
-          # (e.g. `payload[:format] = ...`) or by writing into a freshly-created hash (e.g. the `.except`
-          # result below). Never mutate a nested object that still belongs to the original payload
-          # (e.g. `payload[:foo][:bar] = ...` on an unduped key), or the change will leak back into the
-          # shared payload and corrupt what other subscribers see.
-          payload = event.payload.dup
-
-          # Unused, but needed for Devise 401 status code monkey patch to still work.
-          ::ActionController::Base.log_process_action(payload)
-
-          params = payload[:params]
-
-          if params.is_a?(Hash) || params.is_a?(::ActionController::Parameters)
-            # According to PR https://github.com/reidmorrison/rails_semantic_logger/pull/37/files
-            # params is not always a Hash.
-            payload[:params] = params.to_unsafe_h unless params.is_a?(Hash)
-            payload[:params] = params.except(*INTERNAL_PARAMS)
-
-            if payload[:params].empty?
-              payload.delete(:params)
-            elsif params["file"]
-              # When logging to JSON the entire tempfile is logged, so convert it to a string.
-              payload[:params]["file"] = params["file"].inspect
-            end
-          end
-
-          format           = payload[:format]
-          payload[:format] = format.to_s.upcase if format.is_a?(Symbol)
-
-          payload[:path]   = extract_path(payload[:path]) if payload.key?(:path)
-
-          exception = payload.delete(:exception)
-          # Rails' Completed line does not name the exception either. ActionDispatch::DebugExceptions logs
-          # it on its own entry when it renders it, so not when it raises it again (`show_exceptions` is
-          # :none, or :rescuable for an exception that is not), nor for a rescued response with
-          # `config.action_dispatch.log_rescued_responses = false`.
-          payload.delete(:exception_object)
-          if payload[:status].nil? && exception.present?
-            exception_class_name = exception.first
-            payload[:status]     = ::ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
-          end
-
-          # Rounds off the runtimes. For example, :view_runtime, :mongo_runtime, etc.
-          payload.keys.each do |key|
-            payload[key] = payload[key].to_f.round(2) if key.to_s =~ /(.*)_runtime/
-          end
-
-          payload[:cpu_time]  = event.cpu_time.round(2)
-          payload[:idle_time] = event.idle_time.round(2)
-          payload[:gc_time]   = event.gc_time.round(2)
-
-          payload[:status_message] = ::Rack::Utils::HTTP_STATUS_CODES[payload[:status]] if payload[:status].present?
-
-          payload.delete(:headers)
-          payload.delete(:request)
-          payload.delete(:response)
-
-          {
-            message:  action_message("Completed", event.payload),
-            duration: event.duration,
-            payload:  payload
-          }
-        end
+        log_completed(event)
+      ensure
+        leave_controller
       end
 
       def halted_callback(event)
@@ -245,6 +195,67 @@ module RailsSemanticLogger
 
       private
 
+      # Logs the Completed entry of the action.
+      def log_completed(event)
+        logger = controller_logger(event)
+        logger&.info(call_site: call_site(event, logger, :info, from_stack: false)) do
+          # `event.payload` is shared with every other subscriber on this notification, so we work on
+          # a copy. A shallow `dup` is sufficient: only mutate `payload` via top-level key reassignment
+          # (e.g. `payload[:format] = ...`) or by writing into a freshly-created hash (e.g. the `.except`
+          # result below). Never mutate a nested object that still belongs to the original payload
+          # (e.g. `payload[:foo][:bar] = ...` on an unduped key), or the change will leak back into the
+          # shared payload and corrupt what other subscribers see.
+          payload = event.payload.dup
+
+          # Unused, but needed for Devise 401 status code monkey patch to still work.
+          ::ActionController::Base.log_process_action(payload)
+
+          if payload.key?(:params)
+            params = LoggedParams.call(payload[:params])
+            params.nil? ? payload.delete(:params) : payload[:params] = params
+          end
+
+          format           = payload[:format]
+          payload[:format] = format.to_s.upcase if format.is_a?(Symbol)
+
+          payload[:path]   = extract_path(payload[:path]) if payload.key?(:path)
+
+          exception = payload.delete(:exception)
+          # Leave the exception out of Completed, as Rails' own Completed line does.
+          # ActionDispatch::DebugExceptions logs it, in an entry of its own, when it renders the
+          # exception; it logs nothing when it raises the exception again (`show_exceptions` is :none,
+          # or :rescuable for an exception that is not rescuable), or for a rescued response while
+          # `config.action_dispatch.log_rescued_responses` is false. Its class still sets the status
+          # when the action set none.
+          payload.delete(:exception_object)
+          if payload[:status].nil? && exception.present?
+            exception_class_name = exception.first
+            payload[:status]     = ::ActionDispatch::ExceptionWrapper.status_code_for_exception(exception_class_name)
+          end
+
+          # Rounds off the runtimes. For example, :view_runtime, :mongo_runtime, etc.
+          payload.keys.each do |key|
+            payload[key] = payload[key].to_f.round(2) if key.to_s =~ /(.*)_runtime/
+          end
+
+          payload[:cpu_time]  = event.cpu_time.round(2)
+          payload[:idle_time] = event.idle_time.round(2)
+          payload[:gc_time]   = event.gc_time.round(2)
+
+          payload[:status_message] = ::Rack::Utils::HTTP_STATUS_CODES[payload[:status]] if payload[:status].present?
+
+          payload.delete(:headers)
+          payload.delete(:request)
+          payload.delete(:response)
+
+          {
+            message:  action_message("Completed", event.payload),
+            duration: event.duration,
+            payload:  payload
+          }
+        end
+      end
+
       # Returns the call site of an entry about the event logged at the level, or nil when the entry
       # records none (see RailsSemanticLogger.call_site?).
       #
@@ -265,8 +276,9 @@ module RailsSemanticLogger
       end
 
       # Returns [SemanticLogger::CallSite|nil] where the controller handling the event defines its
-      # action. Most events carry the request, which knows its controller; the unpermitted parameters
-      # and CSRF events name the controller and action instead.
+      # action. The processing and redirect events carry the request, which knows its controller; the
+      # unpermitted parameters and CSRF events name the controller and action instead. The others,
+      # such as a halted callback or sent data, name neither, and have none.
       def action_call_site(payload)
         controller = payload[:request]&.controller_instance
         return RailsSemanticLogger.method_call_site(controller.class, controller.action_name) if controller
@@ -276,15 +288,18 @@ module RailsSemanticLogger
         RailsSemanticLogger.method_call_site(controller, names[:action]) if controller && names[:action]
       end
 
-      # Returns the logger of the controller that emitted the event, or ActionController::Base.logger
-      # when the event names no controller or it cannot be found. Like Rails, which skips logging
-      # when there is no logger, callers must allow for nil.
+      # Returns the logger of the controller that emitted the event, or else of the controller
+      # processing an action in this thread or fiber, or ActionController::Base.logger when there is
+      # neither. Like Rails, which skips logging when there is no logger, callers must allow for nil.
       def controller_logger(event)
-        controller_class(event.payload)&.logger || ::ActionController::Base.logger
+        (controller_class(event.payload) || current_controller)&.logger || ::ActionController::Base.logger
       end
 
-      # Most events name their controller. The redirect events carry only the request, which knows
-      # the controller handling it.
+      # The class of the controller that the event names, or nil when it names none. The processing,
+      # unpermitted parameters and CSRF events name it; the redirect events carry only the request,
+      # which knows the controller handling it. The fragment cache events name the controller's
+      # `controller_name`, such as "articles", which is not a class. The others, such as a halted
+      # callback, sent data or a `rescue_from`, name no controller.
       def controller_class(payload)
         if payload[:controller]
           payload[:controller].constantize
@@ -293,6 +308,24 @@ module RailsSemanticLogger
         end
       rescue NameError
         nil
+      end
+
+      # Remembers the class of the controller (or nil, when the event names none) as the one
+      # processing an action in this thread or fiber, until #leave_controller. A single value rather
+      # than a stack, so that an action whose Completed event never came, as when another subscriber
+      # of its Processing event raised, is forgotten at the next one.
+      def enter_controller(controller)
+        ActiveSupport::IsolatedExecutionState[CONTROLLER_KEY] = controller
+      end
+
+      # Forgets the controller, as its action has completed.
+      def leave_controller
+        ActiveSupport::IsolatedExecutionState.delete(CONTROLLER_KEY)
+      end
+
+      # The class of the controller processing an action in this thread or fiber, or nil.
+      def current_controller
+        ActiveSupport::IsolatedExecutionState[CONTROLLER_KEY]
       end
 
       # Removes framework and gem frames, leaving the application code that caused the event.

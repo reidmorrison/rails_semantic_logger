@@ -1,8 +1,9 @@
 require_relative "test_helper"
 
 # Verifies RailsSemanticLogger::ActionView::LogSubscriber emits structured payloads for
-# template, partial, collection, and layout rendering. The upstream ActionView log subscriber
-# is identical across Rails 7.2 / 8.0 / 8.1, so no version-specific behavior is expected here.
+# template, partial, collection, and layout rendering, with the field names of Rails 8.1's
+# ActionView::StructuredEventSubscriber. The upstream ActionView log subscriber is identical across
+# Rails 7.2 / 8.0 / 8.1, so no version-specific behavior is expected here.
 class ActionViewTest < ActionDispatch::IntegrationTest
   describe RailsSemanticLogger::ActionView::LogSubscriber do
     # Drives the real subscriber by emitting the ActiveSupport notification it listens to, then
@@ -31,7 +32,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_equal "Rendered", rendered.message
         assert_equal :debug, rendered.level
         assert_nil rendered.metric
-        assert_equal "articles/_form.html.erb", rendered.payload[:partial]
+        assert_equal "articles/_form.html.erb", rendered.payload[:identifier]
         refute rendered.payload.key?(:allocations), rendered.payload
         assert_kind_of Float, rendered.payload[:gc_time]
       end
@@ -41,7 +42,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
                             identifier: view_path("articles/_form.html.erb"),
                             cache_hit:  :hit)
 
-        assert_equal :hit, events.first.payload[:cache]
+        assert_equal :hit, events.first.payload[:cache_hit]
       end
 
       it "records a cache miss" do
@@ -49,13 +50,13 @@ class ActionViewTest < ActionDispatch::IntegrationTest
                             identifier: view_path("articles/_form.html.erb"),
                             cache_hit:  :miss)
 
-        assert_equal :miss, events.first.payload[:cache]
+        assert_equal :miss, events.first.payload[:cache_hit]
       end
 
-      it "omits cache when there is no cache_hit" do
+      it "omits cache_hit when there is no cache_hit" do
         events = instrument("render_partial", identifier: view_path("articles/_form.html.erb"))
 
-        refute events.first.payload.key?(:cache), events.first.payload
+        refute events.first.payload.key?(:cache_hit), events.first.payload
       end
 
       it "includes the layout it renders within" do
@@ -63,13 +64,13 @@ class ActionViewTest < ActionDispatch::IntegrationTest
                             identifier: view_path("articles/_form.html.erb"),
                             layout:     view_path("layouts/application.html.erb"))
 
-        assert_equal "layouts/application.html.erb", events.first.payload[:within]
+        assert_equal "layouts/application.html.erb", events.first.payload[:layout]
       end
 
-      it "omits within when there is no layout" do
+      it "omits layout when there is none" do
         events = instrument("render_partial", identifier: view_path("articles/_form.html.erb"))
 
-        refute events.first.payload.key?(:within), events.first.payload
+        refute events.first.payload.key?(:layout), events.first.payload
       end
     end
 
@@ -87,7 +88,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_equal "Rendered", rendered.message
         assert_equal :debug, rendered.level
         assert_nil rendered.metric
-        assert_equal "articles/_article.html.erb", rendered.payload[:template]
+        assert_equal "articles/_article.html.erb", rendered.payload[:identifier]
         assert_equal 3, rendered.payload[:count]
         assert_equal 2, rendered.payload[:cache_hits]
         refute rendered.payload.key?(:allocations), rendered.payload
@@ -102,10 +103,25 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         refute events.first.payload.key?(:cache_hits), events.first.payload
       end
 
+      it "includes the layout it renders within, as Rails logs it" do
+        events = instrument("render_collection",
+                            identifier: view_path("articles/_article.html.erb"),
+                            layout:     view_path("layouts/application.html.erb"),
+                            count:      3)
+
+        assert_equal "layouts/application.html.erb", events.first.payload[:layout]
+      end
+
+      it "omits layout when there is none" do
+        events = instrument("render_collection", identifier: view_path("articles/_article.html.erb"), count: 3)
+
+        refute events.first.payload.key?(:layout), events.first.payload
+      end
+
       it "falls back to 'templates' when the identifier is nil" do
         events = instrument("render_collection", identifier: nil, count: 0)
 
-        assert_equal "templates", events.first.payload[:template]
+        assert_equal "templates", events.first.payload[:identifier]
       end
     end
 
@@ -121,15 +137,15 @@ class ActionViewTest < ActionDispatch::IntegrationTest
 
         assert rendered, events
         assert_nil rendered.metric
-        assert_equal "welcome/index.html.erb", rendered.payload[:template]
-        assert_equal "layouts/application.html.erb", rendered.payload[:within]
+        assert_equal "welcome/index.html.erb", rendered.payload[:identifier]
+        assert_equal "layouts/application.html.erb", rendered.payload[:layout]
         refute rendered.payload.key?(:allocations), rendered.payload
         assert_kind_of Float, rendered.payload[:gc_time]
       end
     end
 
     describe "#render_layout" do
-      it "emits the rails.view.render.layout metric" do
+      it "logs the rendered layout without a metric" do
         # render_layout.action_view also drives the Start subscriber, which emits a "Rendering layout"
         # event before the "Rendered layout" completion handled here.
         events = instrument("render_layout", identifier: view_path("layouts/application.html.erb"))
@@ -138,7 +154,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
 
         assert rendered, events
         assert_nil rendered.metric
-        assert_equal "layouts/application.html.erb", rendered.payload[:template]
+        assert_equal "layouts/application.html.erb", rendered.payload[:identifier]
       end
     end
 
@@ -165,7 +181,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         messages  = semantic_logger_events { get "/welcome/index" }
         rendering = action_view_events(messages).find { |m| m.message == "Rendering" }
 
-        assert_equal "layouts/application", rendering&.payload&.dig(:within)
+        assert_equal "layouts/application", rendering&.payload&.dig(:layout)
       end
 
       it "logs the layout and template render" do
@@ -178,23 +194,23 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         rendering_layout = av.find { |m| m.message == "Rendering layout" }
 
         assert rendering_layout, av
-        assert_equal "layouts/application.html.erb", rendering_layout.payload[:template]
+        assert_equal "layouts/application.html.erb", rendering_layout.payload[:identifier]
 
         rendering = av.find { |m| m.message == "Rendering" }
 
         assert rendering, av
-        assert_equal "welcome/index.html.erb", rendering.payload[:template]
+        assert_equal "welcome/index.html.erb", rendering.payload[:identifier]
 
         rendered = av.find { |m| m.message == "Rendered" }
 
         assert rendered, av
-        assert_equal "welcome/index.html.erb", rendered.payload[:template]
-        assert_equal "layouts/application", rendered.payload[:within]
+        assert_equal "welcome/index.html.erb", rendered.payload[:identifier]
+        assert_equal "layouts/application", rendered.payload[:layout]
 
         rendered_layout = av.find { |m| m.message == "Rendered layout" }
 
         assert rendered_layout, av
-        assert_equal "layouts/application.html.erb", rendered_layout.payload[:template]
+        assert_equal "layouts/application.html.erb", rendered_layout.payload[:identifier]
       end
 
       it "includes gc_time, not allocations, on completed renders" do

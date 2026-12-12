@@ -225,6 +225,43 @@ class ActiveRecordTest < Minitest::Test
           end
         end
 
+        # ParameterFilter returns a copy of an Array, or of any value while a Proc filters, even when
+        # it filters nothing, which must be logged as it is, not as a String.
+        it "keeps an unfiltered Array bind as an Array" do
+          filter_params_setting %i[password] do
+            messages = instrument_sql(binds: [column.new("tags")], type_casted_binds: [%w[a b]])
+
+            assert_equal({tags: %w[a b]}, messages[0].payload[:binds])
+          end
+        end
+
+        it "keeps an unfiltered bind as it is while a Proc filters" do
+          time = Time.utc(2026, 1, 2)
+          filter_params_setting [->(_key, _value) {}] do
+            messages = instrument_sql(binds: [column.new("created_at")], type_casted_binds: [time])
+
+            assert_equal({created_at: time}, messages[0].payload[:binds])
+          end
+        end
+
+        it "logs a value that a Proc filter masks" do
+          filter_params_setting [->(key, value) { value.replace("[MASKED]") if key == "password" }] do
+            messages = instrument_sql(binds: [column.new("password")], type_casted_binds: [+"s3cret"])
+
+            assert_equal({password: "[MASKED]"}, messages[0].payload[:binds])
+          end
+        end
+
+        it "logs the mask of a filtered Array bind as a plain String" do
+          filter_params_setting %i[tags] do
+            messages = instrument_sql(binds: [column.new("tags")], type_casted_binds: [%w[a b]])
+            value    = messages[0].payload[:binds][:tags]
+
+            assert_equal "[FILTERED]", value
+            assert_instance_of String, value
+          end
+        end
+
         it "keys a Symbol bind by its position" do
           messages = instrument_sql(binds: [:active], type_casted_binds: ["active"])
 
@@ -347,7 +384,7 @@ class ActiveRecordTest < Minitest::Test
           messages[0],
           level:            :warn,
           name:             "ActiveRecord::Base",
-          payload_includes: {owner: "Article", association: :comments, class: "Comment"}
+          payload_includes: {owner: "Article", name: :comments, class: "Comment"}
         )
         assert_includes messages[0].message, "strict_loading"
       end
@@ -368,7 +405,8 @@ class ActiveRecordTest < Minitest::Test
         assert_equal 1, messages.count, messages
 
         assert_equal "Article", messages[0].payload[:owner]
-        assert_equal :commentable, messages[0].payload[:association]
+        assert_equal :commentable, messages[0].payload[:name]
+        refute messages[0].payload.key?(:association)
         refute messages[0].payload.key?(:class)
       end
 

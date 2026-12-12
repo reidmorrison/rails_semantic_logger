@@ -12,14 +12,15 @@ module RailsSemanticLogger
     # In config/application.rb and each environment's file in config/environments it removes the logger
     # settings that Rails Semantic Logger ignores or refuses (see LoggerSettings), then writes into each
     # environment an explicit `config.rails_semantic_logger.appenders` block (see AppendersBlock) that
-    # creates the same appenders as before, so that where the logs go is plain to see, and to change.
+    # creates the same appenders as before, or standard output where the environment's config.logger
+    # wrote there, so that where the logs go is plain to see, and to change.
     # A file of config/environments that neither holds an environment's settings nor loads them, such
     # as a module that the environments require, is left alone.
     #
     # It leaves alone the appenders of an environment that already declares them. When
     # config/application.rb declares them, it writes no environment block at all, since the
     # declarations of every file add up. It writes each file once, and only when the result is valid
-    # Ruby, and reports each setting it removed, and each one it left for the application to move.
+    # Ruby, and reports each setting it removed, and each one it left in place, with what to do about it.
     #
     # The generator knows the application's files. What to remove belongs to LoggerSettings, and what
     # to write to AppendersBlock.
@@ -178,6 +179,7 @@ module RailsSemanticLogger
           options:       app_result.options.merge(result.options),
           appenders:     app_result.appenders + result.appenders,
           colorize:      colorize_logging?(settings),
+          stdout:        result.stdout,
           screen:        screen || LoggerSettings.new(result.text).adds_screen_appender?,
           observability: options[:observability_hint]
         )

@@ -12,6 +12,10 @@ module RailsSemanticLogger
     # and the screen under `rails console`. Listing them lets the application see, and change, where
     # its logs go. A deployed environment also lists, commented out, the usual alternatives.
     #
+    # Except where the environment's `config.logger` wrote to standard output, as Rails 7.1 and later
+    # write in production, for a platform such as Kamal or Docker to read: standard output then takes
+    # the place of the log file, and of the screen lines, which would print each entry twice.
+    #
     # It carries the deprecated appender options that the application set, as the engine applies them:
     # `format` and `ap_options` become the log file's formatter, `filter` its filter,
     # `add_file_appender = false` comments out the log file, and `console_logger = false` the screen.
@@ -39,15 +43,19 @@ module RailsSemanticLogger
       # options:     [Hash] the value of each deprecated appender option, by name, as Ruby source (see LoggerSettings).
       # appenders:   [Array<String>] the arguments of each appender the application added itself.
       # colorize:    [true|false] whether colorized logging is on, as `config.colorize_logging` says.
+      # stdout:      [true|false] whether the environment's `config.logger`, which Rails Semantic Logger
+      #              replaces, wrote to standard output.
       # screen:      [true|false] whether an appender that stays outside the block, such as one that
       #              config/application.rb adds, already writes to the screen.
       # observability: [true|false] whether development's block points to the observability generator,
       #              which it does not when that generator is the one that runs.
-      def initialize(environment:, options: {}, appenders: [], colorize: true, screen: false, observability: true)
+      def initialize(environment:, options: {}, appenders: [], colorize: true, stdout: false, screen: false,
+                     observability: true)
         @environment   = environment
         @options       = options
         @appenders     = appenders
         @colorize      = colorize
+        @stdout        = stdout
         @screen        = screen
         @observability = observability
       end
@@ -61,7 +69,7 @@ module RailsSemanticLogger
       # Whether every line of the block would be commented out. A block that declares no appender
       # declares nothing, so the engine would create its default appenders instead.
       def empty?
-        !file? && !screen? && @appenders.empty?
+        !file? && !stdout? && !screen? && @appenders.empty?
       end
 
       private
@@ -77,12 +85,29 @@ module RailsSemanticLogger
       # Any environment other than development and test is deployed, such as production or staging.
       def deployed? = !development? && !test?
 
-      def file? = @options[:add_file_appender] != "false"
+      def file? = @options[:add_file_appender] != "false" && !stdout?
+
+      # Whether it always logs to standard output, as the environment's `config.logger` did, unless
+      # another appender already writes to the screen.
+      def stdout? = @stdout && !screen_appender?
 
       def screen?
-        return false if @screen || @options[:console_logger] == "false"
+        return false if stdout? || @options[:console_logger] == "false"
 
-        @appenders.none? { |args| LoggerSettings.screen_appender?(args) }
+        !screen_appender?
+      end
+
+      # Whether an appender that the application added writes to the screen, outside the block or in it.
+      def screen_appender?
+        @screen || @appenders.any? { |args| LoggerSettings.screen_appender?(args) }
+      end
+
+      # The standard output that takes the place of the log file, with its format and filter, if any.
+      def stdout_arguments
+        format    = @options[:format]
+        arguments = "io: $stdout, formatter: #{format && format != ':default' ? format : ':default'}"
+        arguments += ", filter: #{@options[:filter]}" if @options[:filter]
+        arguments
       end
 
       def file_arguments

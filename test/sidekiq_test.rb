@@ -126,6 +126,25 @@ class SidekiqTest < Minitest::Test
         end
       end
 
+      it "reads enqueued_at in seconds or milliseconds by its size, whatever its type" do
+        enqueued = Time.now.to_f - 60
+        {
+          "an Integer in seconds"      => enqueued.to_i,
+          "a Float in seconds"         => enqueued,
+          "an Integer in milliseconds" => (enqueued * 1000).to_i,
+          "a Float in milliseconds"    => enqueued * 1000
+        }.each do |label, enqueued_at|
+          msg          = Sidekiq.dump_json({"class" => job.to_s, "args" => args, "enqueued_at" => enqueued_at})
+          unit_of_work = Sidekiq::BasicFetch::UnitOfWork.new("queue:default", msg)
+
+          metrics = semantic_logger_metrics { processor.send(:process, unit_of_work) }
+
+          latency = assert_metric(metrics, name: "sidekiq.queue.duration", kind: :histogram, unit: "s")
+
+          assert_in_delta 60, latency.value, 5, label
+        end
+      end
+
       it "records no queue latency for a job with no enqueued_at" do
         msg          = Sidekiq.dump_json({"class" => job.to_s, "args" => args})
         unit_of_work = Sidekiq::BasicFetch::UnitOfWork.new("queue:default", msg)
@@ -133,6 +152,18 @@ class SidekiqTest < Minitest::Test
         metrics = semantic_logger_metrics { processor.send(:process, unit_of_work) }
 
         assert_empty(metrics.select { |metric| metric.name == "sidekiq.queue.duration" })
+      end
+
+      it "records no queue latency, and runs the job, when its enqueued_at is not a number" do
+        msg          = Sidekiq.dump_json({"class" => job.to_s, "args" => args, "enqueued_at" => "2026-12-12T00:00:00Z"})
+        unit_of_work = Sidekiq::BasicFetch::UnitOfWork.new("queue:default", msg)
+
+        metrics = semantic_logger_metrics { processor.send(:process, unit_of_work) }
+
+        assert_empty(metrics.select { |metric| metric.name == "sidekiq.queue.duration" })
+        process = assert_metric(metrics, name: "messaging.process.duration")
+
+        refute process.dimensions.key?("error.type"), process.dimensions
       end
 
       it "records the job metrics through Sidekiq's logger, the meter of every job's metrics" do

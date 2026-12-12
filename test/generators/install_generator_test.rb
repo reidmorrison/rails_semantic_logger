@@ -235,6 +235,18 @@ class InstallGeneratorTest < Rails::Generators::TestCase
                 /appenders\.add\(file_name: RailsSemanticLogger\.default_log_file_name\(config\), formatter: :default\)/
   end
 
+  test "writes the log file in color when an environment turns colorized logging back on" do
+    write("config/application.rb", APPLICATION.sub("config.load_defaults 8.1",
+                                                   "config.load_defaults 8.1\n    config.colorize_logging = false"))
+    write("config/environments/development.rb", ENVIRONMENT.sub("config.enable_reloading = true",
+                                                                "config.colorize_logging = true"))
+
+    run_generator
+
+    assert_file "config/environments/development.rb", /formatter: \{color: \{ap: \{multiline: false\}\}\}/
+    assert_file "config/environments/test.rb", /default_log_file_name\(config\), formatter: :default\)/
+  end
+
   test "leaves alone an environment that declares its own appenders" do
     declared = ENVIRONMENT.sub("config.enable_reloading = true",
                                "config.rails_semantic_logger.appenders { |appenders| appenders.add(io: $stdout) }")

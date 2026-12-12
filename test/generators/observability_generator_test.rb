@@ -124,23 +124,26 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  # The metrics are sent every 10 seconds, so a shorter interval would divide 10 seconds of them by less,
-  # and would leave out of some intervals the reading of a process, whose latest readings a panel of an
-  # up-down counter or a gauge takes (argMax) to add or compare them across processes.
-  test "gives every rate, and every panel of readings, an interval longer than the one between the metrics" do
+  # The metrics are sent every 10 seconds, so a panel that aggregates them per interval needs an interval
+  # that holds whole exports. A shorter one would divide 10 seconds of them by less, would leave out of
+  # some intervals the reading of a process, whose latest or highest readings a panel of an up-down counter
+  # or a gauge takes (argMax, argMaxIf, max or maxIf) to add or compare them across processes, and would
+  # hold an export in one interval and none in the next, so that a percentile or a share would come from a
+  # varying part of the data. A table that aggregates the whole time range has no interval.
+  test "gives every panel that aggregates the metrics per interval an interval longer than the one between them" do
     run_generator
 
-    queries  = ->(panel) { panel.fetch("targets", []).map { |target| target["rawSql"] } }
-    rates    = dashboard_panels.select { |panel| queries.call(panel).any? { |sql| sql.include?("$__interval_s") } }
-    readings = dashboard_panels.select do |panel|
-      queries.call(panel).any? do |sql|
-        sql.match?(/otel_metrics_(?:sum|gauge)\b/) && sql.include?("argMax(Value, TimeUnix)")
-      end
+    queries = ->(panel) { panel.fetch("targets", []).map { |target| target["rawSql"] } }
+    panels  = dashboard_panels.select do |panel|
+      queries.call(panel).any? { |sql| sql.include?("FROM otel.otel_metrics_") && sql.include?("$__timeInterval") }
     end
+    # A rate, the readings of an up-down counter or a gauge, a percentile, and a share.
+    forms = ["$__interval_s", "argMax(Value, TimeUnix)", "argMaxIf(Value, TimeUnix,", "max(Value)", "maxIf(Value,",
+             "quantilesExactWeighted(", ") / sum(Count)"]
+    found = forms.select { |form| panels.any? { |panel| queries.call(panel).any? { |sql| sql.include?(form) } } }
 
-    refute_empty rates
-    refute_empty readings
-    (rates | readings).each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
+    assert_equal forms, found
+    panels.each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
   end
 
   # Grafana shows every entry for a filter that the dashboard it opens does not have, or that its queries

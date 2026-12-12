@@ -361,14 +361,26 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  test "changes nothing in a file without a configure block, and reports the options it could not carry" do
+  test "changes nothing in a file without a configure block, and says that it is not taken as an environment" do
     unusual = "config = Rails.application.config\nconfig.rails_semantic_logger.format = :json\n"
     write("config/environments/production.rb", unusual)
 
     output = run_generator
 
     assert_file "config/environments/production.rb", unusual
-    assert_includes output, "carry these into its appenders: rails_semantic_logger.format"
+    assert_includes output, "skip  config/environments/production.rb: it has no `.configure do` block and loads no " \
+                            "environment, so it is not taken as one"
+  end
+
+  test "reports the options that an environment which cannot take its block must carry into its appenders" do
+    settings = %(config.paths["log"] = "/var/log/shop.log"\n  config.rails_semantic_logger.format = :json)
+    blocked  = ENVIRONMENT.sub("config.enable_reloading = true", settings)
+    write("config/environments/production.rb", blocked)
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb", blocked
+    assert_includes output, "production.rb: carry these into its appenders: rails_semantic_logger.format"
   end
 
   test "leaves the rest of the file alone, its heredocs and commented-out settings included" do
@@ -401,7 +413,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   test "keeps the appenders of config/application.rb when an environment cannot take its block" do
     write("config/application.rb", APPLICATION.sub("config.load_defaults 8.1",
                                                    "config.semantic_logger.add_appender(appender: :syslog)"))
-    unusual = "config = Rails.application.config\nconfig.eager_load = true\n"
+    unusual = ENVIRONMENT.sub("config.enable_reloading = true", 'config.paths["log"] = "/var/log/staging.log"')
     write("config/environments/staging.rb", unusual)
 
     output = run_generator
@@ -805,7 +817,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   test "keeps the options of config/application.rb when an environment cannot take its block" do
     application = APPLICATION.sub("config.load_defaults 8.1", "config.rails_semantic_logger.format = :json")
     write("config/application.rb", application)
-    write("config/environments/staging.rb", "config = Rails.application.config\nconfig.eager_load = true\n")
+    write("config/environments/staging.rb",
+          ENVIRONMENT.sub("config.enable_reloading = true", 'config.paths["log"] = "/var/log/staging.log"'))
 
     run_generator
 
@@ -1004,6 +1017,103 @@ class InstallGeneratorTest < Rails::Generators::TestCase
       assert_includes config, "  config.logger = Logger.new(STDERR)\n"
       assert_includes config, "=begin\n  config.logger = Logger.new(nil)\n=end\n"
     end
+  end
+
+  test "takes as an environment only a file with a configure block, or one that loads an environment" do
+    write("config/environments/shared.rb", "module SharedSettings\n  HOSTS = %w[example.com].freeze\nend\n")
+    write("config/environments/production.rb", %(require_relative "shared"\n\n#{PRODUCTION}))
+
+    output = run_generator
+
+    assert_file "config/environments/shared.rb", "module SharedSettings\n  HOSTS = %w[example.com].freeze\nend\n"
+    assert_includes output, "skip  config/environments/shared.rb: it has no `.configure do` block"
+    assert_file "config/environments/production.rb", /config\.rails_semantic_logger\.appenders do/
+  end
+
+  test "takes a file that loads a gem's file or names an environment in a condition as loading no environment" do
+    loads = [
+      'require "newrelic_rpm" if ENV["APP_ENV"] == "production"',
+      'require "my_gem/production"',
+      'require_relative "../../lib/production"'
+    ]
+    loads.each do |load_line|
+      write("config/environments/staging.rb", "#{load_line}\n\nRails.application.configure do\n  config.x = 1\nend\n")
+
+      output = run_generator
+
+      refute_includes output, "staging.rb: it loads another environment's settings", load_line
+      assert_file "config/environments/staging.rb" do |config|
+        assert_includes config, "config.rails_semantic_logger.appenders do", load_line
+      end
+    end
+  end
+
+  test "takes an environment that evaluates another environment's file as loading it" do
+    evals = [
+      'eval File.read(File.expand_path("production.rb", __dir__))',
+      'instance_eval File.read(Rails.root.join("config/environments/production.rb"))'
+    ]
+    evals.each do |eval_line|
+      staging = "#{eval_line}\n\nRails.application.configure do\n  config.log_level = :debug\nend\n"
+      write("config/environments/staging.rb", staging)
+
+      output = run_generator
+
+      assert_includes output, "staging.rb: it loads another environment's settings", eval_line
+      assert_file "config/environments/staging.rb", staging
+    end
+  end
+
+  test "takes no setting from the text of a heredoc, an =begin comment, a word list, or after __END__" do
+    text = <<~RUBY
+      Rails.application.configure do
+        config.x.readme = <<~TEXT
+          To list the appenders, use config.rails_semantic_logger.appenders.
+          config.colorize_logging = false
+          config.semantic_logger.add_appender(io: $stdout)
+        TEXT
+      =begin
+        config.rails_semantic_logger.format = :json
+      =end
+        config.x.words = %w[
+          config.logger.level
+        ]
+      end
+      __END__
+        config.logger = Logger.new(STDOUT)
+    RUBY
+    write("config/environments/production.rb", text)
+
+    output = run_generator
+
+    refute_includes output, "left in place"
+    refute_includes output, "remove "
+    assert_file "config/environments/production.rb" do |config|
+      assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
+      assert_includes config, "formatter: {color: {ap: {multiline: false}}})\n"
+      assert_includes config, "    appenders.add_server(io: $stdout, formatter: :color)\n"
+      assert_includes config, "__END__\n  config.logger = Logger.new(STDOUT)\n"
+    end
+  end
+
+  test "removes a config.logger chain whose calls start with &., and leaves a comparison with it" do
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.logger = ActiveSupport::Logger.new(STDOUT)
+          &.tap { |logger| logger.level = :info }
+        config.x.quiet = config.logger == nil
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      refute_includes config, "&.tap"
+      assert_includes config, "config.x.quiet = config.logger == nil"
+      assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
+      assert_valid_ruby config
+    end
+    refute_includes output, "left unchanged"
   end
 
   # The block's screen lines declare exactly the appenders that the engine adds by default, so that a

@@ -27,7 +27,7 @@ module RailsSemanticLogger
       # through an appender that applies only sometimes, such as `add_server(metric: :otlp)` or one
       # with a condition. One that the file already has is not added again, which would send twice.
       def mentions_otlp
-        otlp_kinds(without_comments(@lines.join))
+        otlp_kinds(code_lines.join)
       end
 
       # Returns [Array<Symbol>] what the file sends to OTLP, of :logs and :metrics, in the statements at
@@ -38,10 +38,11 @@ module RailsSemanticLogger
       def mentions_otlp_without_condition
         @lines.each_index.flat_map do |index|
           # At the top level itself, not the `class Application` or `.configure do` that holds it.
-          next [] if comment?(@lines[index]) || text?(index) || indentation(@lines[index]) != top_indentation
+          next [] if blank?(code_lines[index]) || indentation(@lines[index]) != top_indentation
 
-          statement = without_comments(@lines[index..statement_end(index)].join)
-          CONDITIONS.include?(Ripper.sexp(statement)&.dig(1, 0, 0)) ? [] : otlp_kinds(statement)
+          last      = statement_end(index)
+          statement = without_comments(@lines[index..last].join)
+          CONDITIONS.include?(Ripper.sexp(statement)&.dig(1, 0, 0)) ? [] : otlp_kinds(code_lines[index..last].join)
         end.uniq
       end
 
@@ -68,7 +69,8 @@ module RailsSemanticLogger
         text  = @lines.join
         start = text.to_enum(:scan, APPENDERS_DO).map { Regexp.last_match }.find do |match|
           index = text[0...match.begin(0)].count("\n")
-          top_level?(index) && !conditional?(without_comments(@lines[index..statement_end(index)].join))
+          !text?(index) && top_level?(index) &&
+            !conditional?(without_comments(@lines[index..statement_end(index)].join))
         end
         return unless start
 
@@ -86,8 +88,7 @@ module RailsSemanticLogger
       # off the default appenders where the condition does not hold.
       def always_declares_appenders?
         @lines.each_index.any? do |index|
-          line = @lines[index]
-          !comment?(line) && line.match?(APPENDERS) && top_level?(index) &&
+          code_lines[index].match?(APPENDERS) && top_level?(index) &&
             !conditional?(without_comments(@lines[index..statement_end(index)].join))
         end
       end
@@ -96,7 +97,7 @@ module RailsSemanticLogger
       # the top level of its settings, with no condition.
       def names_application?
         @lines.each_index.any? do |index|
-          @lines[index].match?(/\A\s*config\.semantic_logger\.application\s*=/) && top_level?(index) &&
+          code_lines[index].match?(/\A\s*config\.semantic_logger\.application\s*=/) && top_level?(index) &&
             !conditional?(without_comments(@lines[index..statement_end(index)].join))
         end
       end
@@ -108,8 +109,8 @@ module RailsSemanticLogger
       # level of the settings and of its block, with no condition of its own.
       def always_added
         @always_added ||= @lines.each_index.flat_map do |index|
-          line = @lines[index]
-          next [] if comment?(line) || !top_level?(index)
+          line = code_lines[index]
+          next [] if blank?(line) || !top_level?(index)
 
           if line.match?(ADD_APPENDER)
             statement = without_comments(@lines[index..statement_end(index)].join)
@@ -127,15 +128,15 @@ module RailsSemanticLogger
       def block_adds(index)
         last = statement_end(index)
         return [] if conditional?(without_comments(@lines[index..last].join))
-        return one_line_block_adds(without_comments(@lines[index])) if last == index
+        return one_line_block_adds(code_lines[index].strip) if last == index
 
-        name  = @lines[index][/\|\s*(\w+)\s*\|/, 1]
-        inner = ((index + 1)...last).reject { |i| blank?(@lines[i]) || comment?(@lines[i]) }
+        name  = code_lines[index][/\|\s*(\w+)\s*\|/, 1]
+        inner = ((index + 1)...last).reject { |i| blank?(code_lines[i]) }
         return [] unless name && inner.any?
 
         depth = indentation(@lines[inner.first])
         inner.flat_map do |i|
-          next [] unless indentation(@lines[i]) == depth && @lines[i].match?(/\A\s*#{name}\./)
+          next [] unless indentation(@lines[i]) == depth && code_lines[i].match?(/\A\s*#{name}\./)
 
           unconditional_adds(statements(without_comments(@lines[i..statement_end(i)].join)), name)
         end

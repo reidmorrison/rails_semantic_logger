@@ -387,6 +387,10 @@ module RailsSemanticLogger
             RailsSemanticLogger::ActionController::LogSubscriber,
             :action_controller
           )
+
+          # As each unit of work, such as a request, completes, forget the controllers of its actions, in
+          # case one of them never completed.
+          Rails.application.executor.to_complete { subscriber.forget_controllers }
         end
 
         # Action Mailer

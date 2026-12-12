@@ -18,8 +18,9 @@ module RailsSemanticLogger
   module ActionController
     class LogSubscriber < ActiveSupport::LogSubscriber
       # The key, in ActiveSupport::IsolatedExecutionState, of the class of the controller processing an
-      # action in this thread or fiber (see #enter_controller).
+      # action in this thread or fiber, with those it replaced (see #enter_controller).
       CONTROLLER_KEY = :rails_semantic_logger_action_controller
+      private_constant :CONTROLLER_KEY
 
       # The application's, as Rails 8.1+ gives its own Action Controller log subscriber, on every
       # supported Rails version: the backtraces logged here are relative to Rails.root and follow the
@@ -28,6 +29,14 @@ module RailsSemanticLogger
 
       class << self
         attr_accessor :action_message_format, :processing_log_level
+
+        # Forgets the controllers of the actions processed in this thread or fiber. Called as each unit
+        # of work, such as a request, completes, so that the controller of an action whose Completed
+        # event never came, as when another subscriber of its Processing event raised, does not name
+        # the entries of the next one.
+        def forget_controllers
+          ActiveSupport::IsolatedExecutionState.delete(CONTROLLER_KEY)
+        end
       end
 
       # Defaults to :debug so the Processing message is hidden in production. The engine raises it
@@ -283,9 +292,9 @@ module RailsSemanticLogger
         controller = payload[:request]&.controller_instance
         return RailsSemanticLogger.method_call_site(controller.class, controller.action_name) if controller
 
-        names      = payload[:context] || payload
-        controller = names[:controller].is_a?(String) ? names[:controller].safe_constantize : nil
-        RailsSemanticLogger.method_call_site(controller, names[:action]) if controller && names[:action]
+        controller = controller_class(payload)
+        action     = (payload[:context] || payload)[:action]
+        RailsSemanticLogger.method_call_site(controller, action) if controller && action
       end
 
       # Returns the logger of the controller that emitted the event, or else of the controller
@@ -295,37 +304,37 @@ module RailsSemanticLogger
         (controller_class(event.payload) || current_controller)&.logger || ::ActionController::Base.logger
       end
 
-      # The class of the controller that the event names, or nil when it names none. The processing,
-      # unpermitted parameters and CSRF events name it; the redirect events carry only the request,
-      # which knows the controller handling it. The fragment cache events name the controller's
-      # `controller_name`, such as "articles", which is not a class. The others, such as a halted
-      # callback, sent data or a `rescue_from`, name no controller.
+      # The class of the controller that the event names, or nil when it names none. The processing and
+      # CSRF events name it, and the unpermitted parameters event in its context; the redirect events
+      # carry only the request, which knows the controller handling it. The fragment cache events name
+      # the controller's `controller_name`, such as "articles", which is not a class. The others, such
+      # as a halted callback, sent data or a `rescue_from`, name no controller.
       def controller_class(payload)
-        if payload[:controller]
-          payload[:controller].constantize
-        else
-          payload[:request]&.controller_instance&.class
-        end
-      rescue NameError
-        nil
+        name = (payload[:context] || payload)[:controller]
+        return name.safe_constantize if name.is_a?(String)
+
+        payload[:request]&.controller_instance&.class
       end
 
       # Remembers the class of the controller (or nil, when the event names none) as the one
-      # processing an action in this thread or fiber, until #leave_controller. A single value rather
-      # than a stack, so that an action whose Completed event never came, as when another subscriber
-      # of its Processing event raised, is forgotten at the next one.
+      # processing an action in this thread or fiber, until #leave_controller, together with the one it
+      # replaces: that of the action that dispatched this one in the same thread, if any. A frozen pair
+      # that is never changed, as ActionController::Live gives the thread of its action a shallow copy
+      # of this state.
       def enter_controller(controller)
-        ActiveSupport::IsolatedExecutionState[CONTROLLER_KEY] = controller
+        state                 = ActiveSupport::IsolatedExecutionState
+        state[CONTROLLER_KEY] = [controller, state[CONTROLLER_KEY]].freeze
       end
 
-      # Forgets the controller, as its action has completed.
+      # Forgets the controller, as its action has completed, and remembers again the one it replaced.
       def leave_controller
-        ActiveSupport::IsolatedExecutionState.delete(CONTROLLER_KEY)
+        state                 = ActiveSupport::IsolatedExecutionState
+        state[CONTROLLER_KEY] = state[CONTROLLER_KEY]&.last
       end
 
       # The class of the controller processing an action in this thread or fiber, or nil.
       def current_controller
-        ActiveSupport::IsolatedExecutionState[CONTROLLER_KEY]
+        ActiveSupport::IsolatedExecutionState[CONTROLLER_KEY]&.first
       end
 
       # Removes framework and gem frames, leaving the application code that caused the event.

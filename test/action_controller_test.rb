@@ -563,7 +563,7 @@ class ActionControllerTest < Minitest::Test
         # Restore the default so the option does not leak into other tests.
         RailsSemanticLogger::ActionController::LogSubscriber.processing_log_level = :debug
         # Forget the controller that start_processing remembers, as no process_action follows it here.
-        ActiveSupport::IsolatedExecutionState.delete(RailsSemanticLogger::ActionController::LogSubscriber::CONTROLLER_KEY)
+        RailsSemanticLogger::ActionController::LogSubscriber.forget_controllers
       end
 
       it "logs the Processing message at :debug by default" do

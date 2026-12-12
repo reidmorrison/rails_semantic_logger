@@ -1,6 +1,42 @@
 require_relative "../test_helper"
 
 class ArticlesControllerTest < ActionDispatch::IntegrationTest
+  # Dispatches another controller's action within its own, in the same thread, as an action that calls
+  # a Rack application does.
+  class OuterController < ActionController::Base
+    def index
+      InnerController.action(:index).call(request.env.dup)
+      send_data "outer", filename: "outer.txt"
+    end
+  end
+
+  class InnerController < ActionController::Base
+    def index
+      send_data "inner", filename: "inner.txt"
+    end
+  end
+
+  class LiveController < ActionController::Base
+    include ActionController::Live
+
+    class << self
+      # The thread that processed the last action.
+      attr_accessor :thread
+    end
+
+    def index
+      send_data "live", filename: "live.txt"
+    end
+
+    private
+
+    # Processes the action in a thread of its own, as ActionController::Live does outside tests: Action
+    # Controller's test case makes it process the action in the request's thread.
+    def new_controller_thread(&)
+      self.class.thread = Thread.new(&)
+    end
+  end
+
   describe ArticlesController do
     let(:params) { {article: {text: "Text1", title: "Title1"}} }
 
@@ -286,6 +322,52 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
         assert_equal %w[ArticlesController ActionController::Base], halted.map(&:name), messages
       end
+
+      it "logs an unpermitted parameters event through the controller that its context names" do
+        context  = {controller: "ArticlesController", action: "filtered"}
+        messages = semantic_logger_events do
+          subscriber.unpermitted_parameters(event("unpermitted_parameters", keys: ["bogus"], context: context))
+        end
+
+        assert_equal ["ArticlesController"], messages.map(&:name), messages
+      end
+
+      def sent_data(messages, filename)
+        messages.find { |m| m.message == "Sent data" && m.payload[:filename] == filename }
+      end
+
+      it "logs through the dispatching controller again once the action that it dispatched completes" do
+        messages = semantic_logger_events { Rack::MockRequest.new(OuterController.action(:index)).get("/") }
+
+        assert_equal "ArticlesControllerTest::InnerController", sent_data(messages, "inner.txt")&.name, messages
+        assert_equal "ArticlesControllerTest::OuterController", sent_data(messages, "outer.txt")&.name, messages
+      end
+
+      it "logs an event in the thread of an ActionController::Live action through its controller" do
+        messages = semantic_logger_events do
+          Rack::MockRequest.new(LiveController.action(:index)).get("/")
+          LiveController.thread.join
+        end
+
+        assert_equal "ArticlesControllerTest::LiveController", sent_data(messages, "live.txt")&.name, messages
+      end
+
+      # Here another subscriber of the Processing event raises, so that the action's Completed event
+      # never comes.
+      it "forgets the controller of an action that never completed once the request completes" do
+        interrupt = ActiveSupport::Notifications.subscribe("start_processing.action_controller") { raise "interrupted" }
+        begin
+          assert_raises(RuntimeError) { get filtered_articles_url }
+        ensure
+          ActiveSupport::Notifications.unsubscribe(interrupt)
+        end
+
+        messages = semantic_logger_events do
+          ActiveSupport::Notifications.instrument("halted_callback.action_controller", filter: :halt_chain)
+        end
+
+        assert_equal ["ActionController::Base"], messages.map(&:name), messages
+      end
     end
 
     describe "#halted" do
@@ -490,6 +572,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           unpermitted = messages.find { |m| m.message&.start_with?("Unpermitted parameter") }
 
           assert unpermitted, messages
+          assert_equal "ArticlesController", unpermitted.name
           assert_equal :debug, unpermitted.level
           assert_equal "Unpermitted parameters", unpermitted.message
           assert_equal ["bogus"], unpermitted.payload[:unpermitted_keys]

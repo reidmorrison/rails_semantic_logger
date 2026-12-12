@@ -82,7 +82,13 @@ module RailsSemanticLogger
         time("messaging.process.duration", event, dimensions)
       end
 
+      # A retry of a job that raised: enqueued by retry_on, or retry_job(error:). Active Job also enqueues
+      # a continuation again through retry_job, without an error, when it was interrupted, or raised
+      # once it had advanced: that is not a retry. Its interrupts and resumes are counted, and the step
+      # that raised has an error.type.
       def enqueue_retry(event)
+        return unless event.payload[:error]
+
         increment("rails.active_job.retries", "{retry}", failure_dimensions(event.payload))
       end
 

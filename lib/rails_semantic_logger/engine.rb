@@ -67,8 +67,12 @@ module RailsSemanticLogger
       # Set the default log level based on the Rails config
       SemanticLogger.default_level = config.log_level
 
+      # This gem's Rack logger in the place of Rails'. Rails reads `config.log_tags` for its own as it
+      # builds the middleware stack, once config/initializers have run, so this one reads them then too,
+      # from the block. The swap is recorded now, as before, so that config/initializers can still insert
+      # a middleware next to RailsSemanticLogger::Rack::Logger.
       if defined?(Rails::Rack::Logger) && config.rails_semantic_logger.semantic
-        config.middleware.swap(Rails::Rack::Logger, RailsSemanticLogger::Rack::Logger, config.log_tags)
+        config.middleware.swap(Rails::Rack::Logger, RailsSemanticLogger::Rack::Logger) { config.log_tags }
       end
 
       # Time every request for http.server.request.duration. First in the stack, so that it sees every

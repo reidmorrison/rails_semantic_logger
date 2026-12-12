@@ -140,5 +140,28 @@ class RackLoggerTest < Minitest::Test
         )
       end
     end
+
+    describe "in the application's middleware stack" do
+      let(:stack) { Rails.application.middleware }
+
+      it "takes the place of Rails' own" do
+        assert_includes stack, RailsSemanticLogger::Rack::Logger
+        refute_includes stack, Rails::Rack::Logger
+      end
+
+      # Rails reads config.log_tags for its own Rack logger as it builds the middleware stack, once
+      # config/initializers have run, where an application may set them.
+      it "takes the log tags that config.log_tags has when the stack is built" do
+        config          = Rails.application.config
+        original        = config.log_tags
+        config.log_tags = {tenant: ->(_request) { "acme" }}
+        built           = stack.find { |middleware| middleware.klass == RailsSemanticLogger::Rack::Logger }.build(app)
+        events          = semantic_logger_events { serve(built) }
+
+        assert_equal({tenant: "acme"}, entry(events, "Iterating the body").named_tags)
+      ensure
+        config.log_tags = original
+      end
+    end
   end
 end

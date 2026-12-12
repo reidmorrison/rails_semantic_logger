@@ -27,9 +27,11 @@ module RailsSemanticLogger
 
       # A channel performed an action that a client asked for. Its arguments are logged, filtered, as
       # Action Cable logs them, without the name of the action, which is in the payload. An action that
-      # raised is logged as failed, with the class of its exception: the exception itself is logged
-      # once, by the error entry about the command that failed (or by the application's handler), which
-      # on Rails 8.2 is Rails' own text line about the message.
+      # raised is logged as "Failed to perform" with only its `exception_class`. The exception itself
+      # is logged once, with its backtrace, unless the channel's `rescue_from` handled it: up to Rails
+      # 8.1 by the "Could not execute command" entry (Subscriptions patch), and on Rails 8.2 by Rails'
+      # own "Could not handle incoming message" text line, unless the connection's `rescue_from`
+      # handled it.
       def perform_action(event)
         return unless logger.debug?
 

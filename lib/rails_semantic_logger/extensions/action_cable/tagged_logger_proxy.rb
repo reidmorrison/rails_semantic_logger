@@ -1,8 +1,12 @@
-# Upstream source (identical across supported versions, only the namespace differs):
-#   https://github.com/rails/rails/blob/v7.2.2/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
-#   https://github.com/rails/rails/blob/v8.0.2/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
-#   https://github.com/rails/rails/blob/v8.1.3/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
-#   https://github.com/rails/rails/blob/main/actioncable/lib/action_cable/server/tagged_logger_proxy.rb
+# Upstream source for each supported Rails version:
+#   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
+#   Rails 8.0: https://github.com/rails/rails/blob/8-0-stable/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
+#   Rails 7.2: https://github.com/rails/rails/blob/7-2-stable/actioncable/lib/action_cable/connection/tagged_logger_proxy.rb
+#   Rails 8.2: https://github.com/rails/rails/blob/main/actioncable/lib/action_cable/server/tagged_logger_proxy.rb
+#
+# Rails 8.2 moved the proxy to ActionCable::Server, and its #tag reads the tags already applied
+# through a private `current_tags_for`, which guards the formatter with `respond_to?(:current_tags)`.
+# Up to Rails 8.1 #tag reads `logger.formatter.current_tags` itself.
 module RailsSemanticLogger
   module ActionCable
     # Rails 8.2 moved the proxy from ActionCable::Connection to ActionCable::Server, as part of

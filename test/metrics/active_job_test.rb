@@ -11,6 +11,31 @@ module Metrics
       end
     end
 
+    class RetriedJob < ::ActiveJob::Base
+      self.queue_adapter = :test
+      queue_as :reports
+      retry_on ArgumentError, attempts: 2, wait: 0
+
+      def perform
+        raise ArgumentError, "boom"
+      end
+    end
+
+    # Active Job interrupts it before its isolated step, and enqueues it again, to resume there.
+    if defined?(::ActiveJob::Continuable)
+      class ImportJob < ::ActiveJob::Base
+        include ::ActiveJob::Continuable
+
+        self.queue_adapter = :test
+        queue_as :reports
+
+        def perform
+          step(:read) { nil }
+          step(:store, isolated: true) { nil }
+        end
+      end
+    end
+
     describe RailsSemanticLogger::Metrics::ActiveJob do
       it "records through the logger of Active Job, whose name is the meter" do
         assert_equal "ActiveJob::Base", RailsSemanticLogger::Metrics::ActiveJob.logger.name
@@ -327,6 +352,30 @@ discard: "rails.active_job.discards"}.each do |event, name|
 
           assert_metric(metrics, name: name, kind: :counter, value: 1, dimensions: expected)
         end
+      end
+
+      it "counts no retry for a job enqueued again without an error, as a continuation is" do
+        event = ActiveSupport::Notifications::Event.new("enqueue_retry.active_job", Time.now, Time.now, "1",
+                                                        {job: ReportJob.new, wait: 5})
+
+        assert_empty(semantic_logger_metrics { RailsSemanticLogger::Metrics::ActiveJob.new.enqueue_retry(event) })
+      end
+
+      it "counts the retry that retry_on enqueued, with its error.type" do
+        metrics  = semantic_logger_metrics { RetriedJob.perform_now }
+        expected = job_dimensions.merge("rails.active_job.job.class" => "Metrics::ActiveJobTest::RetriedJob",
+                                        "error.type"                 => "ArgumentError")
+
+        assert_metric(metrics, name: "rails.active_job.retries", kind: :counter, value: 1, dimensions: expected)
+      end
+
+      it "counts no retry when Active Job enqueues an interrupted continuation again" do
+        skip "ActiveJob::Continuable is from Rails 8.1" unless defined?(ImportJob)
+
+        metrics = semantic_logger_metrics { ImportJob.perform_now }
+
+        assert_metric(metrics, name: "rails.active_job.interrupts", kind: :counter, value: 1)
+        assert_empty(metrics.select { |metric| metric.name == "rails.active_job.retries" })
       end
     end
   end

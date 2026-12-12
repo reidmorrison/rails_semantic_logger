@@ -3,7 +3,8 @@ module RailsSemanticLogger
   # keeps, on the stack that led to the entry (.on_stack) or in an exception's backtrace (.in_backtrace).
   # It is the entry's call site (#call_site) only when Rails did not take over from the application
   # before reaching it: application code further out, such as an around_action, the application's Rack
-  # middleware, or a worker's middleware, did not cause what Rails then logged.
+  # middleware, a worker's middleware, or an Action Cable connection's around_command, did not cause what
+  # Rails then logged.
   class ApplicationFrame
     # This gem's own code, which is never the application code behind an entry: lib/rails_semantic_logger/
     # and lib/rails_semantic_logger.rb, as Ruby loaded them.
@@ -21,6 +22,11 @@ module RailsSemanticLogger
     # Where Active Job performs a job from its serialized form (Base.execute), as a worker does with a job
     # that it took from its queue, and as the inline and test adapters do.
     JOB_EXECUTION_PATH = "/active_job/execution.rb".freeze
+
+    # Where an Action Cable connection dispatches a command that a client sent (#handle_channel_command),
+    # such as to subscribe to a channel or to perform one of its actions, inside the connection's command
+    # callbacks, such as an around_command.
+    CABLE_COMMAND_PATH = "/action_cable/connection/base.rb".freeze
 
     # The name Rails gives the method of a compiled template, such as
     # "_app_views_orders_show_html_erb__1935574751676049736_7680", with numbers that change on every boot,
@@ -51,12 +57,14 @@ module RailsSemanticLogger
 
     # Whether Rails, at this frame, takes over from the application's code to run code of its own: it
     # dispatches a request to its route, dispatches an action and renders its template once the action
-    # has returned, or performs a job from its serialized form.
+    # has returned, performs a job from its serialized form, or dispatches a command that an Action Cable
+    # client sent.
     def self.rails_took_over?(location)
       path = location.path.to_s
       path.end_with?(*ACTION_DISPATCH_PATHS) ||
         (path.end_with?(ROUTER_PATH) && base_label(location) == "serve") ||
-        (path.end_with?(JOB_EXECUTION_PATH) && base_label(location) == "execute")
+        (path.end_with?(JOB_EXECUTION_PATH) && base_label(location) == "execute") ||
+        (path.end_with?(CABLE_COMMAND_PATH) && base_label(location) == "handle_channel_command")
     end
     private_class_method :rails_took_over?
 

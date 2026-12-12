@@ -243,6 +243,26 @@ class CallSiteTest < ActiveSupport::TestCase
 
         assert_equal ["/app/models/order.rb", 12], site.file_name_and_line
       end
+
+      # As for the confirmation of a subscription, which Action Cable transmits once the channel's code
+      # has returned, inside the connection's around_command.
+      it "stops where an Action Cable connection dispatched a client's command" do
+        path      = "/gems/actioncable/lib/action_cable/connection/base.rb"
+        dispatch  = BacktraceFrame.new(path, 111, "handle_channel_command")
+        around    = BacktraceFrame.new("/app/channels/application_cable/connection.rb", 8, "set_current_account")
+        exception = exception_with(dispatch, around)
+
+        assert_nil RailsSemanticLogger::ApplicationFrame.in_backtrace(exception, app_cleaner).call_site
+      end
+
+      it "goes on past another method of an Action Cable connection" do
+        connection = BacktraceFrame.new("/gems/actioncable/lib/action_cable/connection/base.rb", 86, "process")
+        app        = BacktraceFrame.new("/app/models/order.rb", 12, "submit")
+        exception  = exception_with(connection, app)
+        site       = RailsSemanticLogger::ApplicationFrame.in_backtrace(exception, app_cleaner).call_site
+
+        assert_equal ["/app/models/order.rb", 12], site.file_name_and_line
+      end
     end
   end
 

@@ -18,9 +18,14 @@
 # and changed the methods that Connection, Subscriptions and Streams below copy, so those are applied
 # only to the earlier layout, and Rails 8.2 still logs their lines as text.
 #
-# Each error entry records no call site (`call_site: false`), since it is logged at a level that records
-# one by default, and the frame that Semantic Logger would find is in this file, or in the proxy that
-# forwards to it, never the application's code. An exception's own backtrace names that code.
+# Each entry gives its own call site, rather than leave Semantic Logger to find one: Semantic Logger
+# skips this gem's frames, so it would record the Action Cable frame that called the code that logs,
+# such as where the connection dispatches a command, never the application's code. An entry about what
+# the application's code did, such as starting or stopping a stream, records that code, as it is on the
+# stack (.application_call_site); an entry about an exception records where the application raised it
+# (.exception_call_site); and an entry about what a client sent, or about what Action Cable does on its
+# own, such as a request that it handles or a connection that it registers, records none
+# (`call_site: false`).
 #
 # Applied from Action Cable's own load hooks, so that nothing here loads Action Cable.
 module RailsSemanticLogger
@@ -31,9 +36,33 @@ module RailsSemanticLogger
         !defined?(::ActionCable::Server::Socket)
       end
 
+      # Returns the call site of an entry logged at the level about what the application's code did, or
+      # nil when the entry records none (see RailsSemanticLogger.call_site?): the application code on the
+      # stack (see RailsSemanticLogger::ApplicationFrame.on_stack), else false, so that the entry records
+      # no call site rather than Action Cable's frame, as when Action Cable stops the streams of a
+      # subscription that a client ended.
+      #
+      # The level is asked of Action Cable's logger, which each connection's proxy forwards to, as the
+      # proxy answers no level.
+      def self.application_call_site(level)
+        return unless RailsSemanticLogger.call_site?(::ActionCable::Server::Base.logger, level)
+
+        RailsSemanticLogger::ApplicationFrame.on_stack(::Rails.backtrace_cleaner).call_site || false
+      end
+
+      # Returns the call site of an error entry about the exception, or nil when the entry records none:
+      # where the application raised the exception, else false (see
+      # RailsSemanticLogger.exception_call_site), with the level asked of Action Cable's logger, as above.
+      def self.exception_call_site(exception)
+        logger = ::ActionCable::Server::Base.logger
+        RailsSemanticLogger.exception_call_site(exception, ::Rails.backtrace_cleaner, logger, :error)
+      end
+
       # The connection's request: ActionCable::Connection::Base up to Rails 8.1, and
       # ActionCable::Server::Socket from Rails 8.2. Answers the messages that Action Cable logs about it
-      # with entries rather than text, so that the methods that log them are left as they are.
+      # with entries rather than text, so that the methods that log them are left as they are. Action
+      # Cable handles the request, with none of the application's code behind it, so no entry records a
+      # call site.
       module Request
         def on_error(message)
           logger.error(message: "WebSocket error occurred", payload: {error: message}, call_site: false)
@@ -43,13 +72,14 @@ module RailsSemanticLogger
 
         def started_request_message
           {
-            message: "Started",
-            payload: {
+            message:   "Started",
+            payload:   {
               method:    request.request_method,
               path:      request.filtered_path,
               websocket: !websocket.possible?.nil?,
               ip:        request.ip
-            }
+            },
+            call_site: false
           }
         end
 
@@ -57,13 +87,14 @@ module RailsSemanticLogger
         # and Socket below), when it is known.
         def finished_request_message
           entry = {
-            message: "Finished",
-            payload: {
+            message:   "Finished",
+            payload:   {
               method:    request.request_method,
               path:      request.filtered_path,
               websocket: !websocket.possible?.nil?,
               ip:        request.ip
-            }
+            },
+            call_site: false
           }
           started_at       = request_started_at
           entry[:duration] = (Time.now - started_at) * 1000 if started_at
@@ -71,11 +102,11 @@ module RailsSemanticLogger
         end
 
         def successful_request_message
-          {message: "Successfully upgraded to WebSocket", payload: upgrade_headers}
+          {message: "Successfully upgraded to WebSocket", payload: upgrade_headers, call_site: false}
         end
 
         def invalid_request_message
-          {message: "Failed to upgrade to WebSocket", payload: upgrade_headers}
+          {message: "Failed to upgrade to WebSocket", payload: upgrade_headers, call_site: false}
         end
 
         # The headers that the upgrade to a WebSocket depends on, leaving out those that the request
@@ -153,7 +184,7 @@ module RailsSemanticLogger
           @logger = connection_logger
         end
 
-        # Copied.
+        # Copied. Action Cable registers the connection once the application's #connect has returned.
         def subscribe_to_internal_channel
           return unless connection_identifier.present?
 
@@ -162,7 +193,11 @@ module RailsSemanticLogger
           @_internal_subscriptions << [internal_channel, callback]
 
           server.event_loop.post { pubsub.subscribe(internal_channel, callback) }
-          logger.info(message: "Registered connection", payload: {connection_identifier: connection_identifier})
+          logger.info(
+            message:   "Registered connection",
+            payload:   {connection_identifier: connection_identifier},
+            call_site: false
+          )
         end
 
         # When the connection was created (see StartedAt).
@@ -182,10 +217,16 @@ module RailsSemanticLogger
         private
 
         # Copied. An exception is logged as one entry, rather than its message and its backtrace as two.
+        # A connection is removed when the pubsub delivers a disconnect message, broadcast through
+        # ActionCable::RemoteConnections, with none of the application's code on the stack.
         def process_internal_message(message)
           case message["type"]
           when "disconnect"
-            logger.info(message: "Removing connection", payload: {connection_identifier: connection_identifier})
+            logger.info(
+              message:   "Removing connection",
+              payload:   {connection_identifier: connection_identifier},
+              call_site: false
+            )
             close(reason:    ::ActionCable::INTERNAL[:disconnect_reasons][:remote],
                   reconnect: message.fetch("reconnect", true))
           end
@@ -194,7 +235,7 @@ module RailsSemanticLogger
             message:   "Could not process internal message",
             payload:   {connection_identifier: connection_identifier},
             exception: e,
-            call_site: false
+            call_site: Logging.exception_call_site(e)
           )
           close
         end
@@ -218,7 +259,7 @@ module RailsSemanticLogger
             message:   "Could not execute command",
             payload:   logged_command(data),
             exception: e,
-            call_site: false
+            call_site: Logging.exception_call_site(e)
           )
         end
 
@@ -246,8 +287,9 @@ module RailsSemanticLogger
         # Copied.
         def remove(data)
           logger.info(
-            message: "Unsubscribing from channel",
-            payload: LoggedData.identifier_payload(data["identifier"], LoggedData.filter(connection.config))
+            message:   "Unsubscribing from channel",
+            payload:   LoggedData.identifier_payload(data["identifier"], LoggedData.filter(connection.config)),
+            call_site: false
           )
           remove_subscription find(data)
         end
@@ -286,11 +328,12 @@ module RailsSemanticLogger
           )
         end
 
-        # Copied.
+        # Copied. Called by the application's code, or by Action Cable as a subscription ends.
         def stop_all_streams
+          call_site = Logging.application_call_site(:info)
           streams.each do |broadcasting, callback|
             pubsub.unsubscribe broadcasting, callback
-            log_stopped_streaming(broadcasting)
+            log_stopped_streaming(broadcasting, call_site)
           end.clear
         end
 
@@ -354,17 +397,21 @@ module RailsSemanticLogger
           logger.tag(::ActionCable::Server::Base.logger, &)
         end
 
-        def log_stopped_streaming(broadcasting)
+        # The call site is that of the application code that stopped streaming (see
+        # Logging.application_call_site).
+        def log_stopped_streaming(broadcasting, call_site)
           logger.info(
-            message: "#{self.class.name} stopped streaming",
-            payload: {channel_class: self.class.name, broadcasting: broadcasting}
+            message:   "#{self.class.name} stopped streaming",
+            payload:   {channel_class: self.class.name, broadcasting: broadcasting},
+            call_site: call_site
           )
         end
       end
 
       # ActionCable::Channel::Streams, through ActionCable::Channel::Base, up to Rails 8.1.
       module Streams
-        # Copied.
+        # Copied. The entry is logged once the pubsub has subscribed to the broadcasting, in another
+        # thread, so the application code that streams from it is found as it calls this method.
         def stream_from(broadcasting, callback = nil, coder: nil, &block)
           return if unsubscribed?
 
@@ -377,13 +424,15 @@ module RailsSemanticLogger
           # or defaulting to a JSON-decoding retransmitter.
           handler                = worker_pool_stream_handler(broadcasting, callback || block, coder: coder)
           streams[broadcasting]  = handler
+          call_site              = Logging.application_call_site(:info)
 
           connection.server.event_loop.post do
             pubsub.subscribe(broadcasting, handler, lambda do
               ensure_confirmation_sent
               logger.info(
-                message: "#{self.class.name} is streaming",
-                payload: {channel_class: self.class.name, broadcasting: broadcasting}
+                message:   "#{self.class.name} is streaming",
+                payload:   {channel_class: self.class.name, broadcasting: broadcasting},
+                call_site: call_site
               )
             end)
           end
@@ -395,7 +444,7 @@ module RailsSemanticLogger
           return unless callback
 
           pubsub.unsubscribe(broadcasting, callback)
-          log_stopped_streaming(broadcasting)
+          log_stopped_streaming(broadcasting, Logging.application_call_site(:info))
         end
       end
 
@@ -410,7 +459,7 @@ module RailsSemanticLogger
               message:   "Error performing work",
               payload:   {receiver: receiver.class.name, method: method},
               exception: e,
-              call_site: false
+              call_site: Logging.exception_call_site(e)
             )
 
             receiver.handle_exception if receiver.respond_to?(:handle_exception)

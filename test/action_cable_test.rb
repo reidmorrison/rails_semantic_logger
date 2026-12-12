@@ -30,6 +30,18 @@ class ActionCableTest < Minitest::Test
     identified_by :current_user
   end
 
+  # A connection whose around_command, standing for the application's code, is on the stack while each
+  # command is dispatched.
+  class AroundCommandConnection < ApplicationCable::Connection
+    around_command :around_each_command
+
+    private
+
+    def around_each_command
+      yield
+    end
+  end
+
   describe "Action Cable" do
     let(:pubsub) { InlinePubSub.new }
 
@@ -78,6 +90,52 @@ class ActionCableTest < Minitest::Test
 
     def refute_secret(events)
       events.each { |event| refute_match(/secret/, "#{event.message} #{event.payload.inspect}") }
+    end
+
+    # Records call sites at the level and above while the block runs, at every level by default, as in
+    # development, with the cleaner as the application's backtrace cleaner, which the patches read, and
+    # as the log subscriber's. Returns the block's value.
+    def with_call_sites(level = :trace, cleaner: app_cleaner, &block)
+      subscriber                     = RailsSemanticLogger::ActionCable::LogSubscriber
+      call_site_level                = SemanticLogger.call_site_level
+      subscriber_cleaner             = subscriber.backtrace_cleaner
+      SemanticLogger.call_site_level = level
+      subscriber.backtrace_cleaner   = cleaner
+      Rails.stub(:backtrace_cleaner, cleaner, &block)
+    ensure
+      SemanticLogger.call_site_level = call_site_level
+      subscriber.backtrace_cleaner   = subscriber_cleaner
+    end
+
+    # A cleaner that keeps only the dummy app's frames, such as its ChatChannel's, as Rails' cleaner
+    # keeps an application's code, and leaves out this file and the gems.
+    def app_cleaner
+      ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
+        cleaner.remove_silencers!
+        cleaner.add_silencer { |line| !line.start_with?("#{Rails.root}/") }
+      end
+    end
+
+    # A cleaner that keeps only the frames of this file, as the application's code.
+    def this_file_cleaner
+      ActiveSupport::BacktraceCleaner.new.tap do |cleaner|
+        cleaner.remove_silencers!
+        cleaner.add_silencer { |line| !line.include?(__FILE__) }
+      end
+    end
+
+    # Returns [path, line] of the entry's call site, or nil when it has none.
+    def call_site(event)
+      event.call_site&.file_name_and_line
+    end
+
+    def chat_channel_file
+      ChatChannel.instance_method(:speak).source_location.first
+    end
+
+    # The number of the line of the dummy app's ChatChannel that holds the text.
+    def chat_channel_line(text)
+      File.readlines(chat_channel_file).index { |line| line.include?(text) } + 1
     end
 
     describe "a request" do
@@ -147,8 +205,9 @@ class ActionCableTest < Minitest::Test
 
         assert_equal(
           {
-            message: "Successfully upgraded to WebSocket",
-            payload: {method: "GET", http_connection: "Upgrade", http_upgrade: "websocket"}
+            message:   "Successfully upgraded to WebSocket",
+            payload:   {method: "GET", http_connection: "Upgrade", http_upgrade: "websocket"},
+            call_site: false
           },
           handler.send(:successful_request_message)
         )
@@ -180,6 +239,14 @@ class ActionCableTest < Minitest::Test
 
           assert_equal %w[Cable 10.0.0.1], events.first.tags
         end
+      end
+
+      it "records no call site for its entries, as Action Cable handles the request" do
+        handler = request_handler
+        events  = with_call_sites { cable_events { handler.process } }
+
+        assert_equal ["Started", "Failed to upgrade to WebSocket", "Finished"], events.map(&:message)
+        events.each { |event| assert_nil event.call_site, event.message }
       end
     end
 
@@ -281,6 +348,22 @@ class ActionCableTest < Minitest::Test
         )
         assert_kind_of NoMethodError, events.first.exception
       end
+
+      it "records no call site for a connection that Action Cable registers or removes" do
+        conn              = connection(IdentifiedConnection)
+        conn.current_user = "alice"
+        events            = with_call_sites do
+          cable_events do
+            inline_server do
+              conn.send(:subscribe_to_internal_channel)
+              conn.send(:process_internal_message, "type" => "disconnect")
+            end
+          end
+        end
+
+        assert_equal ["Registered connection", "Removing connection"], events.map(&:message)
+        events.each { |event| assert_nil event.call_site, event.message }
+      end
     end
 
     describe "a command" do
@@ -359,27 +442,37 @@ class ActionCableTest < Minitest::Test
         )
       end
 
-      it "records no call site for an error entry, rather than a frame inside this gem" do
-        call_site_level = SemanticLogger.call_site_level
-        SemanticLogger.call_site_level = :error
-        events = execute(connection, command: "subscribe", identifier: {channel: "NoSuchChannel"}.to_json)
+      # Semantic Logger would otherwise record the frame that called this gem's code, which is Action
+      # Cable's, as Semantic Logger skips this gem's frames.
+      it "records no call site for an error entry about what a client sent, rather than Action Cable's frame" do
+        events = with_call_sites(:error) do
+          execute(connection, command: "subscribe", identifier: {channel: "NoSuchChannel"}.to_json)
+        end
 
         assert_equal "Subscription class not found", events.first.message
         assert_nil events.first.call_site
         assert_nil events.first.file_name_and_line
-      ensure
-        SemanticLogger.call_site_level = call_site_level
       end
 
-      it "records no call site for the entry of a command that raised" do
-        call_site_level = SemanticLogger.call_site_level
-        SemanticLogger.call_site_level = :error
-        events = execute(connection, command: "subscribe", identifier: {channel: "RUBY_VERSION"}.to_json)
+      # The TypeError that Module#> raises for a constant that is not a module.
+      it "records no call site for the entry of a command whose exception none of the application's code raised" do
+        events = with_call_sites(:error) do
+          execute(connection, command: "subscribe", identifier: {channel: "RUBY_VERSION"}.to_json)
+        end
 
         assert_equal "Could not execute command", events.first.message
+        assert_kind_of TypeError, events.first.exception
+        assert_nil events.first.call_site
         assert_nil events.first.file_name_and_line
-      ensure
-        SemanticLogger.call_site_level = call_site_level
+      end
+
+      it "records where the application raised the exception of a command" do
+        conn   = connection.tap { |c| execute(c, command: "subscribe", identifier: identifier) }
+        data   = {action: "shout"}.to_json
+        events = with_call_sites(:error) { execute(conn, command: "message", identifier: identifier, data: data) }
+        failed = events.find { |event| event.message == "Could not execute command" }
+
+        assert_equal [chat_channel_file, chat_channel_line('raise ArgumentError, "Too loud"')], call_site(failed)
       end
 
       # As Action Cable ignores it before it looks for the channel's class.
@@ -462,6 +555,20 @@ class ActionCableTest < Minitest::Test
           message:          "ChatChannel transmitted the subscription rejection",
           payload_includes: {channel_class: "ChatChannel"}
         )
+      end
+
+      # Action Cable confirms a subscription once the channel's code has returned, within the
+      # connection's around_command, which did not cause it.
+      it "records no call site for the confirmation of a subscription, even within an around_command" do
+        conn   = connection(AroundCommandConnection)
+        events = with_call_sites(cleaner: this_file_cleaner) do
+          cable_events do
+            inline_server { conn.handle_channel_command("command" => "subscribe", "identifier" => identifier) }
+          end
+        end
+
+        assert_equal ["ChatChannel transmitted the subscription confirmation"], events.map(&:message)
+        assert_nil events.first.call_site
       end
 
       describe "with a subscription" do
@@ -574,6 +681,31 @@ class ActionCableTest < Minitest::Test
           assert_semantic_logger_event(events[1], level: :error)
           assert_kind_of RuntimeError, events[1].exception
         end
+
+        it "records where the channel defines the action that it performed, and the transmit call in it" do
+          events = with_call_sites { execute(conn, action_message(:speak, text: "hello")) }
+
+          transmitted = events.find { |event| event.message == "ChatChannel transmitted" }
+          performed   = events.find { |event| event.message == "Performed ChatChannel#speak" }
+
+          assert_equal [chat_channel_file, chat_channel_line("transmit(")], call_site(transmitted)
+          assert_equal ChatChannel.instance_method(:speak).source_location, call_site(performed)
+          assert_equal "ChatChannel#speak", performed.call_site.label
+        end
+
+        it "records where the channel defines an action that raised" do
+          events = with_call_sites { execute(conn, action_message(:shout)) }
+          failed = events.find { |event| event.message == "Failed to perform ChatChannel#shout" }
+
+          assert_equal ChatChannel.instance_method(:shout).source_location, call_site(failed)
+        end
+
+        it "records no call site for unsubscribing, which a client asks for" do
+          events = with_call_sites { execute(conn, command: "unsubscribe", identifier: identifier) }
+
+          assert_equal ["Unsubscribing from channel"], events.map(&:message)
+          assert_nil events.first.call_site
+        end
       end
     end
 
@@ -599,6 +731,48 @@ class ActionCableTest < Minitest::Test
           events.select { |event| event.level == :info }.map { |event| event.payload[:broadcasting] }
         )
       end
+
+      # Found as stream_from is called, as the entry is logged once the pubsub has subscribed, in
+      # another thread.
+      it "records the application code that streamed from a broadcasting, and stopped" do
+        channel = ChatChannel.new(connection, identifier, room: "1")
+        lines   = []
+        events  = with_call_sites(cleaner: this_file_cleaner) do
+          cable_events do
+            inline_server do
+              lines << (__LINE__ + 1)
+              channel.stream_from("chat_1")
+              lines << (__LINE__ + 1)
+              channel.stop_stream_from("chat_1")
+              lines << (__LINE__ + 1)
+              channel.stream_from("chat_2")
+              lines << (__LINE__ + 1)
+              channel.stop_all_streams
+            end
+          end
+        end
+
+        streams = events.select { |event| event.level == :info }
+
+        assert_equal 4, streams.size, streams.map(&:message)
+        assert_equal(lines.map { |line| [__FILE__, line] }, streams.map { |event| call_site(event) })
+      end
+
+      it "records no call site for the streams that Action Cable stops as a subscription ends" do
+        channel = ChatChannel.new(connection, identifier, room: "1")
+        events  = with_call_sites do
+          cable_events do
+            inline_server do
+              channel.stream_from("chat_1")
+              channel.unsubscribe_from_channel
+            end
+          end
+        end
+
+        stopped = events.find { |event| event.message == "ChatChannel stopped streaming" }
+
+        assert_nil stopped.call_site
+      end
     end
 
     describe "a worker" do
@@ -617,6 +791,23 @@ class ActionCableTest < Minitest::Test
           payload:            {receiver: "Object", method: :explode},
           exception_includes: {message: "Boom"}
         )
+      ensure
+        worker&.halt
+      end
+
+      it "records where the application raised the exception" do
+        receiver = Object.new
+        line     = __LINE__ + 1
+        def receiver.explode = raise("Boom")
+
+        worker = ActionCable::Server::Worker.new(max_size: 1)
+        conn   = connection
+        events = with_call_sites(:error, cleaner: this_file_cleaner) do
+          cable_events { worker.invoke(receiver, :explode, connection: conn) }
+        end
+
+        assert_equal "Error performing work", events.first.message
+        assert_equal [__FILE__, line], call_site(events.first)
       ensure
         worker&.halt
       end
@@ -717,6 +908,27 @@ class ActionCableTest < Minitest::Test
         assert_includes logged, "[FILTERED]"
         assert_equal logged.length, events.first.payload[:message_length]
         refute_secret(events)
+      end
+
+      it "records the application code that broadcast the message" do
+        line   = nil
+        events = with_call_sites(cleaner: this_file_cleaner) do
+          cable_events do
+            inline_server do
+              line = __LINE__ + 1
+              ActionCable.server.broadcast("chat_1", {text: "hello"})
+            end
+          end
+        end
+
+        assert_equal [__FILE__, line], call_site(events.first)
+      end
+
+      it "records no call site for a message that none of the application's code broadcast" do
+        events = with_call_sites { broadcast({text: "hello"}) }
+
+        assert_equal "Broadcast", events.first.message
+        assert_nil events.first.call_site
       end
 
       it "filters a secret inside a large message before it is cut short" do

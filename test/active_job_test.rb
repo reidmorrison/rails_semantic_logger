@@ -1,4 +1,5 @@
 require_relative "test_helper"
+require "open3"
 
 class ActiveJobTest < Minitest::Test
   if defined?(ActiveJob)
@@ -13,16 +14,17 @@ class ActiveJobTest < Minitest::Test
     class SensitiveJob < ActiveJob::Base
       queue_as :my_jobs
 
-      if Rails.version.to_f >= 6.1
-        self.log_arguments = false
-      else
-        def self.log_arguments?
-          false
-        end
-      end
+      self.log_arguments = false
 
       def perform(record)
         "Received: #{record}"
+      end
+    end
+
+    class NoArgumentsJob < ActiveJob::Base
+      queue_as :my_jobs
+
+      def perform
       end
     end
 
@@ -44,8 +46,46 @@ class ActiveJobTest < Minitest::Test
   end
 
   describe "ActiveJob" do
-    before do
-      skip "Older rails does not support ActiveJob" unless defined?(ActiveJob)
+    describe ".logger" do
+      # On Rails 8.2 ActiveJob::Logging holds the logger itself, so a logger that the extension
+      # defined on it would replace the one that the engine gave Active Job.
+      it "is the logger that the engine gave Active Job once the extension is loaded" do
+        logger = ActiveJob::Base.logger
+        require "rails_semantic_logger/extensions/active_job/logging"
+
+        assert_same logger, ActiveJob::Base.logger
+        assert_same logger, MyJob.logger
+        assert_same logger, MyJob.new.logger
+        assert_equal "ActiveJob::Base", ActiveJob::Base.logger.name
+      end
+
+      # As in an application that loads ActiveJob::Base while it boots, such as one that eager loads
+      # its ApplicationJob, so that the engine gives Active Job its logger before the extension loads.
+      # The test's own boot loads ActiveJob::Base later, so this boots the dummy app in a process of
+      # its own.
+      it "is the logger that the engine gave Active Job when Active Job loads before the extension" do
+        script = <<~RUBY
+          ENV["RAILS_ENV"] = "test"
+          require "sidekiq/cli"
+          require #{File.expand_path('dummy/config/application', __dir__).inspect}
+          app = Rails.application.class
+          app.initializer("allow_early_load", after: :load_environment_config) do |application|
+            config = application.config
+            config.action_on_early_load_hook = :ignore if config.respond_to?(:action_on_early_load_hook=)
+          end
+          app.initializer("load_active_job", after: :eager_load!) { ActiveJob::Base }
+          Rails.application.initialize!
+          print ActiveJob::Base.logger.name
+        RUBY
+        # The dummy app's boot.rb points BUNDLE_GEMFILE at the root Gemfile, which this process
+        # passes on, so give the child the Gemfile of the lockfile that this process runs with, such as
+        # an appraisal's, or Bundler resolves the root Gemfile again into that lockfile.
+        gemfile        = Bundler.default_lockfile.to_s.delete_suffix(".lock")
+        output, status = Open3.capture2e({"BUNDLE_GEMFILE" => gemfile}, RbConfig.ruby, "-e", script)
+
+        assert_predicate status, :success?, output
+        assert_equal "ActiveJob::Base", output.lines.last
+      end
     end
 
     describe ".perform_now" do
@@ -105,10 +145,6 @@ class ActiveJobTest < Minitest::Test
     end
 
     describe "Logging::LogSubscriber" do
-      before do
-        skip "Older rails does not support ActiveSupport::Notification" unless defined?(ActiveSupport::Notifications)
-      end
-
       let(:subscriber) { RailsSemanticLogger::ActiveJob::LogSubscriber.new }
 
       let(:event) do
@@ -128,14 +164,120 @@ class ActiveJobTest < Minitest::Test
         MyJob.new(TestModel.new, 1, "string", foo: "bar")
       end
 
-      %i[enqueue enqueue_at perform_start perform].each do |method|
+      verbs = {enqueue: "Enqueued", enqueue_at: "Enqueued", perform_start: "Performing", perform: "Performed"}
+      verbs.each do |method, verb|
         describe "##{method}" do
-          specify do
-            job.stub(:scheduled_at, Time.zone.now.to_i) do
-              assert ActiveJob::Base.logger.info
-              subscriber.public_send(method, event)
+          let(:event_name) { "#{method}.active_job" }
+
+          it "logs an entry about the job" do
+            messages = job.stub(:scheduled_at, Time.zone.now.to_i) do
+              semantic_logger_events { subscriber.public_send(method, event) }
+            end
+
+            assert_equal 1, messages.count, messages
+            assert_semantic_logger_event(
+              messages[0],
+              level:            :info,
+              name:             "ActiveJob::Base",
+              message_includes: "#{verb} ActiveJobTest::MyJob",
+              payload_includes: {event_name: "#{method}.active_job", job_class: "ActiveJobTest::MyJob", queue: "my_jobs"}
+            )
+          end
+        end
+      end
+
+      describe "arguments" do
+        def entry_of(method, name, job: self.job, **extra)
+          event = ActiveSupport::Notifications::Event.new(
+            "#{name}.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload.merge(job: job, **extra)
+          )
+          messages = job.stub(:scheduled_at, Time.zone.now.to_i) do
+            semantic_logger_events { subscriber.public_send(method, event) }
+          end
+
+          assert_equal 1, messages.count, messages
+          messages[0]
+        end
+
+        let(:arguments) { '["gid://dummy/ActiveJobTest::TestModel/15",1,"string",{"foo":"bar"}]' }
+
+        it "are logged on the entries of an enqueue and a perform_start, as Rails logs them" do
+          assert_equal arguments, entry_of(:enqueue, "enqueue").payload[:arguments]
+          assert_equal arguments, entry_of(:enqueue_at, "enqueue_at").payload[:arguments]
+          assert_equal arguments, entry_of(:enqueue, "enqueue", aborted: true).payload[:arguments]
+          assert_equal arguments,
+                       entry_of(:enqueue, "enqueue", exception_object: StandardError.new("boom")).payload[:arguments]
+          assert_equal arguments, entry_of(:perform_start, "perform_start").payload[:arguments]
+        end
+
+        it "are not logged on any other entry" do
+          error = StandardError.new("boom")
+
+          [
+            entry_of(:perform, "perform"),
+            entry_of(:perform, "perform", exception_object: error),
+            entry_of(:enqueue_retry, "enqueue_retry", error: error, wait: 1),
+            entry_of(:retry_stopped, "retry_stopped", error: error),
+            entry_of(:discard, "discard", error: error),
+            entry_of(:interrupt, "interrupt", description: "at 'one'", reason: :stopping),
+            entry_of(:resume, "resume", description: "at 'one'")
+          ].each do |entry|
+            refute entry.payload.key?(:arguments), entry.inspect
+          end
+        end
+
+        it "are not logged for a job without arguments" do
+          job = NoArgumentsJob.new
+
+          refute entry_of(:enqueue, "enqueue", job: job).payload.key?(:arguments)
+          refute entry_of(:perform_start, "perform_start", job: job).payload.key?(:arguments)
+        end
+
+        it "are not logged for a job whose class turns log_arguments off" do
+          job = SensitiveJob.new(TestModel.new, 1)
+
+          refute entry_of(:enqueue, "enqueue", job: job).payload.key?(:arguments)
+          refute entry_of(:perform_start, "perform_start", job: job).payload.key?(:arguments)
+        end
+      end
+
+      describe "when the logger would not log the entry" do
+        it "does not build the payload of an enqueue, a perform or an enqueue_all" do
+          enqueue_all = ActiveSupport::Notifications::Event.new(
+            "enqueue_all.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+            {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [job], enqueued_count: 1}
+          )
+          RailsSemanticLogger::ActiveJob::LogSubscriber::EventFormatter.stub(:new, ->(**) { flunk "built" }) do
+            job.stub(:arguments, -> { flunk "arguments read" }) do
+              ActiveJob::Base.logger.stub(:info?, false) do
+                messages = semantic_logger_events do
+                  subscriber.enqueue(event)
+                  subscriber.enqueue_all(enqueue_all)
+                end
+
+                assert_empty messages
+              end
             end
           end
+        end
+      end
+
+      describe "with an adapter that names itself" do
+        let(:adapter) do
+          Class.new(ActiveJob::QueueAdapters::InlineAdapter) do
+            def queue_adapter_name
+              "custom"
+            end
+          end.new
+        end
+
+        let(:payload) { {adapter: adapter, job: job} }
+
+        it "logs the name that the adapter gives, as Rails does" do
+          messages = semantic_logger_events { subscriber.enqueue(event) }
+
+          assert_equal "Enqueued ActiveJobTest::MyJob to custom(my_jobs)", messages[0].message
+          assert_equal "custom", messages[0].payload[:adapter]
         end
       end
 
@@ -333,10 +475,6 @@ class ActiveJobTest < Minitest::Test
       end
 
       describe "#enqueue_all" do
-        before do
-          skip "enqueue_all requires Rails 7.1+" unless Rails.version.to_f >= 7.1
-        end
-
         let(:event_name) { "enqueue_all.active_job" }
 
         let(:adapter) { ActiveJob::QueueAdapters::InlineAdapter.new }
@@ -1117,26 +1255,23 @@ class ActiveJobTest < Minitest::Test
             end
           end
 
-          describe "Show arguments in log" do
-            let(:job) do
-              MyJob.new(TestModel.new, 1, "string", foo: "bar")
-            end
+          it "has the job's class, and not its arguments, which only some entries log" do
+            assert_equal("ActiveJobTest::MyJob", formatter.payload[:job_class])
+            refute_includes formatter.payload, :arguments
+          end
+        end
 
-            specify do
-              assert_equal("ActiveJobTest::MyJob", formatter.payload[:job_class])
-              assert_equal('["gid://dummy/ActiveJobTest::TestModel/15",1,"string",{"foo":"bar"}]',
-                           formatter.payload[:arguments])
-            end
+        describe "#arguments_payload" do
+          it "has the arguments as JSON" do
+            assert_equal({arguments: '["gid://dummy/ActiveJobTest::TestModel/15",1,"string",{"foo":"bar"}]'},
+                         formatter.arguments_payload)
           end
 
-          describe "Hide arguments from log" do
-            let(:job) do
-              SensitiveJob.new(TestModel.new, 1, "string", foo: "bar")
-            end
+          describe "for a job whose class turns log_arguments off" do
+            let(:job) { SensitiveJob.new(TestModel.new, 1, "string", foo: "bar") }
 
-            specify do
-              assert_equal("ActiveJobTest::SensitiveJob", formatter.payload[:job_class])
-              refute_includes formatter.payload, :arguments
+            it "is empty" do
+              assert_empty formatter.arguments_payload
             end
           end
         end

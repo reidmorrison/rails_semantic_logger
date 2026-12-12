@@ -10,6 +10,10 @@
   config.rails_semantic_logger.appenders do |appenders|
     # log/<environment>.log, or config.paths["log"] when the application sets it
     <%= line("appenders.add(#{file_arguments})", active: file?) %>
+<% if stdout? -%>
+    # Standard output, where the environment's Rails logger wrote
+    appenders.add(<%= stdout_arguments %>)
+<% end -%>
 <% @appenders.each do |args| -%>
     appenders.add(<%= args %>)
 <% end -%>

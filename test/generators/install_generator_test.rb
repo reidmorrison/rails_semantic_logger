@@ -98,6 +98,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   end
 
   test "lists in each environment the appenders that Rails Semantic Logger created by default" do
+    write("config/environments/production.rb", ENVIRONMENT)
+
     run_generator
 
     %w[development test production].each do |environment|
@@ -111,6 +113,85 @@ class InstallGeneratorTest < Rails::Generators::TestCase
         assert_valid_ruby config
       end
     end
+  end
+
+  # Where Rails 7.1 and later write in production, for a platform such as Kamal or Docker to read.
+  test "logs to standard output in place of the log file and the screen where config.logger wrote there" do
+    file   = "appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), "
+    stdout = "    # Standard output, where the environment's Rails logger wrote\n    " \
+             "appenders.add(io: $stdout, formatter: :default)\n"
+    {
+      "Rails 8.1"            => PRODUCTION,
+      "Rails 7.2"            => PRODUCTION_7_2,
+      "Logger.new"           => ENVIRONMENT.sub("config.enable_reloading = true", "config.logger = Logger.new $stdout"),
+      "a kept config.logger" => ENVIRONMENT.sub("config.enable_reloading = true",
+                                                "config.logger = Logger.new(STDOUT)\n  " \
+                                                "config.logger.level = :debug if ENV[\"DEBUG\"]")
+    }.each do |name, production|
+      write("config/environments/production.rb", production)
+
+      run_generator
+
+      assert_file "config/environments/production.rb" do |config|
+        assert_includes config, "    # #{file}", name
+        assert_includes config, stdout, name
+        assert_includes config, "    # appenders.add_server(io: $stdout, formatter: :color)\n", name
+        assert_includes config, "    # appenders.add_console(io: $stderr, formatter: :color)\n", name
+        assert_includes config, "#   appenders.add(io: $stdout, formatter: :json)", name
+      end
+      assert_file "config/environments/test.rb" do |config|
+        refute_includes config, "# Standard output", name
+        assert_includes config, "    #{file}", name
+      end
+    end
+  end
+
+  test "declares standard output alone where config.logger wrote there" do
+    run_generator
+
+    declared = declared_appenders(read("config/environments/production.rb"))
+
+    assert_equal [[{io: $stdout, formatter: :default}], [], []],
+                 [declared.map(&:first), declared.server.map(&:first), declared.console.map(&:first)]
+  end
+
+  test "logs to standard output with the format that the environment set" do
+    production = PRODUCTION.sub("config.eager_load = true",
+                                "config.eager_load = true\n  config.rails_semantic_logger.format = :json")
+    write("config/environments/production.rb", production)
+
+    run_generator
+
+    assert_file "config/environments/production.rb", /^    appenders\.add\(io: \$stdout, formatter: :json\)$/
+  end
+
+  test "adds no standard output beside an appender that already writes to the screen" do
+    production = PRODUCTION.sub("config.eager_load = true",
+                                "config.eager_load = true\n  " \
+                                "config.semantic_logger.add_appender(io: $stdout, formatter: :json)")
+    write("config/environments/production.rb", production)
+
+    run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      assert_equal 1, config.scan(/^    appenders\.add\(io: \$stdout/).size
+      refute_includes config, "# Standard output"
+    end
+  end
+
+  # The block of Rails 6 and 7.0 logged to stdout only while the variable was set.
+  test "keeps the log file where config.logger wrote to stdout only while RAILS_LOG_TO_STDOUT was set" do
+    write("config/environments/production.rb", PRODUCTION_7_0)
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      assert_includes config, "    appenders.add(file_name: RailsSemanticLogger.default_log_file_name(config), "
+      refute_includes config, "# Standard output"
+    end
+    assert_includes output, "remove  config/environments/production.rb: if ENV[\"RAILS_LOG_TO_STDOUT\"].present? " \
+                            "(it logged to stdout while RAILS_LOG_TO_STDOUT was set: to log to stdout, declare " \
+                            "appenders.add(io: $stdout, formatter: :default) in config.rails_semantic_logger.appenders)"
   end
 
   test "puts the appenders after the comment that Rails writes first" do
@@ -1375,7 +1456,7 @@ class InstallGeneratorTest < Rails::Generators::TestCase
   test "declares, in the block's screen lines, the appenders that the engine adds by default" do
     run_generator
 
-    declared = declared_appenders(read("config/environments/production.rb"))
+    declared = declared_appenders(read("config/environments/test.rb"))
 
     assert_equal engine_default_screen_appenders, [declared.server.map(&:first), declared.console.map(&:first)]
     assert_equal RailsSemanticLogger.default_log_file_name(Rails.application.config),

@@ -39,11 +39,13 @@ module RailsSemanticLogger
       # unmoved:   [Array<String>] those of them that an appenders block would override or repeat: a
       #            deprecated appender option, which the engine ignores once appenders are declared, or
       #            an appender that writes to the screen, as the block's screen lines do.
-      Result = Struct.new(:text, :removed, :options, :appenders, :left, :unmoved, keyword_init: true)
+      # stdout:    [true|false] whether the file's `config.logger`, the last one at the top level without
+      #            a condition, wrote to standard output, as Rails 7.1 and later write in production.
+      Result = Struct.new(:text, :removed, :options, :appenders, :left, :unmoved, :stdout, keyword_init: true)
 
-      # A line that it removed, and why, when the setting it starts did something before it was removed:
-      # reason is nil for a setting that Rails Semantic Logger ignores, or that the appenders block
-      # carries, and the comments around them.
+      # A line that it removed, and, on the first line of a setting, what the application should know
+      # about its removal, or nil: why a deprecated appender option had no effect (IGNORED_OPTION), or
+      # how to log to stdout as a RAILS_LOG_TO_STDOUT block did (STDOUT_WHILE_SET).
       Removed = Struct.new(:line, :reason)
 
       # A setting that it left in place, and what the application should do about it.
@@ -69,6 +71,10 @@ module RailsSemanticLogger
 
       # Why it removed a deprecated appender option while the appenders are always declared.
       IGNORED_OPTION = "it had no effect, since appenders are declared".freeze
+      # What the RAILS_LOG_TO_STDOUT block that it removed did, and how to do it in the appenders block.
+      STDOUT_WHILE_SET = "it logged to stdout while RAILS_LOG_TO_STDOUT was set: to log to stdout, declare " \
+                         "appenders.add(io: $stdout, formatter: :default) in " \
+                         "config.rails_semantic_logger.appenders".freeze
 
       # The options that turn an appender on or off, converted only when set to a literal true or false.
       SWITCHES = %i[add_file_appender console_logger].freeze
@@ -109,6 +115,8 @@ module RailsSemanticLogger
       # the log file goes.
       CONFIG_NAMESPACE_PATHS = /\bconfig(?:uration)?\s*&?\.\s*(?!paths\b)\w+\s*&?\.\s*paths\b/
       SCREEN = /\bio:\s*(?:\$stdout|\$stderr|STDOUT|STDERR)\b/
+      # Standard output, as a logger's source names it.
+      STDOUT_IO = /\bSTDOUT\b|\$stdout\b/
 
       # What the RAILS_LOG_TO_STDOUT block of Rails 6 and 7.0 holds. A block that holds anything else,
       # such as `config.rails_semantic_logger.add_file_appender = false`, is left in place.
@@ -196,6 +204,7 @@ module RailsSemanticLogger
         @left        = {}
         @reasons     = {}
         @assignments = []
+        @logger      = nil
         @convert     = convert
         @declared    = declared
         index        = 0
@@ -205,6 +214,7 @@ module RailsSemanticLogger
         removal         = Removal.new(@lines, @removed)
         @result.text    = removal.text
         @result.left    = @left.sort.map(&:last)
+        @result.stdout  = @logger&.match?(STDOUT_IO) || false
         @result.removed = @lines.each_index.select { |i| removal.include?(i) }.map do |i|
           Removed.new(@lines[i], @reasons[i])
         end
@@ -246,6 +256,8 @@ module RailsSemanticLogger
         if top_level?(index) && body.all? { |i| blank?(@lines[i]) || @lines[i].match?(LOG_TO_STDOUT_LINE) }
           names = body.filter_map { |i| @lines[i][ASSIGNS, :name] }.uniq
           @assignments << [index, last, names] if names.any?
+          stdout = @lines[index].match?(/\A\s*if\b/) && body.any? { |i| code_lines[i].match?(STDOUT_IO) }
+          @reasons[index] = STDOUT_WHILE_SET if stdout
           return remove(index, last)
         end
         return index unless body.any? { |i| setting?(code_lines[i]) }
@@ -273,9 +285,16 @@ module RailsSemanticLogger
 
           @result.appenders << args.strip
         elsif (assignment = statement.match(ASSIGNS))
-          @assignments << [index, last, [assignment[:name]]]
+          assigned(index, last, assignment[:name], statement)
         end
         remove(index, last)
+      end
+
+      # Remembers an assignment that it removes, to put it back while a line that stays reads what it
+      # sets (see #keep_read_assignments), and the last `config.logger`.
+      def assigned(index, last, name, statement)
+        @assignments << [index, last, [name]]
+        @logger = statement if name == "logger"
       end
 
       # Removes a deprecated appender option, which had no effect, since the appenders are declared.

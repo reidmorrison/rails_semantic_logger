@@ -54,8 +54,8 @@ Github.
 
 5. Run tests.
 
-   The default rake task runs the tests against every released Rails version (each appraisal except
-   `rails_edge`):
+   The default rake task runs rubocop, then the tests against every released Rails version (each
+   appraisal except `rails_edge`):
 
        bundle exec rake
 
@@ -135,22 +135,25 @@ This is the heart of the gem and the most important file to understand. The `Eng
   itself) and `config.rails_semantic_logger` (a `RailsSemanticLogger::Options` instance).
 - **Deletes** Rails' built-in `:initialize_logger` initializer and replaces it with its own. The replacement
   sets `SemanticLogger.default_level` from `config.log_level`, swaps the `Rails::Rack::Logger` middleware for
-  `RailsSemanticLogger::Rack::Logger`, builds the file appender (`log/<env>.log`), and assigns `Rails.logger`.
-  If the log file cannot be opened, it degrades gracefully to STDERR at `:warn`.
+  `RailsSemanticLogger::Rack::Logger`, creates the declared appenders (or, when none are declared, the default
+  file appender, `log/<env>.log`), and assigns `Rails.logger`. If a log file cannot be opened or written, it
+  degrades gracefully to STDERR at `:warn`; any other error, such as an invalid appender option, stops the boot.
 - Uses `ActiveSupport.on_load(...)` hooks to mix `SemanticLogger::Loggable` into `active_record`,
   `action_controller`, `action_mailer`, and `action_view`, and sets the ActionCable logger.
 - In `config.before_initialize` / `config.after_initialize`, replaces loggers for optional integrations when
-  their constants are defined: Mongoid/Moped/Mongo, Resque, Sidekiq, SolidQueue, Delayed Job,
-  ActiveModelSerializers.
+  their constants are defined: Mongoid/Moped/Mongo, Resque, Sidekiq, SolidQueue, Delayed Job, Bugsnag,
+  IOStreams, ActiveModelSerializers.
 
 ### Log subscribers (`lib/rails_semantic_logger/<component>/log_subscriber.rb`)
 
-Each Rails component subscriber (action_controller, action_view, active_record, active_job, action_mailer,
-solid_queue) is a custom `ActiveSupport::LogSubscriber` that translates `ActiveSupport::Notifications` events
+Each Rails component subscriber (action_controller, action_dispatch, action_view, active_record, active_job,
+action_mailer, active_storage, solid_queue) is a custom `ActiveSupport::LogSubscriber` that translates `ActiveSupport::Notifications` events
 into semantic log entries with payloads instead of formatted strings. The engine installs these via
 `RailsSemanticLogger.swap_subscriber(old_class, new_class, notifier)` in `lib/rails_semantic_logger.rb`, which
-detaches Rails' default subscribers (handling the Rails-version differences in the notifier listener API)
-before attaching ours.
+detaches Rails' default subscribers (handling the Rails-version differences in the notifier listener API, and
+on Rails 8.2 also unsubscribing them from `ActiveSupport.event_reporter`) before attaching ours. Action Cable
+has no log subscriber of its own to swap: `action_cable/log_subscriber.rb` is attached to the events it
+instruments, and `extensions/action_cable/logging.rb` patches the methods that log text directly.
 
 These are the files most affected by the "track Rails' log subscribers" maintenance task described above:
 they are reimplementations of upstream Rails subscribers and must be kept in sync with each supported Rails
@@ -159,9 +162,10 @@ version.
 ### Options (`lib/rails_semantic_logger/options.rb`)
 
 `RailsSemanticLogger::Options` is the public configuration surface, set via `config.rails_semantic_logger.*`
-in `application.rb`. Key flags include `semantic`, `started`, `processing`, `rendered`, `quiet_assets`,
-`action_message_format`, `replace_sidekiq_logger`, `replace_solid_queue_logger`, and
-`redact_filter_parameters`. The long comment block at the top of that file is the authoritative documentation
+in `application.rb`. Key flags include `semantic`, `metrics`, `started`, `processing`, `rendered`,
+`quiet_assets`, `action_message_format`, `slow_query_duration`, `replace_sidekiq_logger`,
+`replace_solid_queue_logger`, `replace_delayed_job_logger`, `solid_queue_queue_depth`, `sidekiq_queue_depth`,
+and `redact_filter_parameters`. The long comment block at the top of that file is the authoritative documentation
 for each option, so keep it in sync when changing defaults or behavior.
 
 v6 removed the `format`, `ap_options`, `filter`, `console_logger`, and `add_file_appender` options, which v5
@@ -186,7 +190,7 @@ The design and the points to keep in mind when changing it:
 
 - **Each method names the _context_ in which the appender is created; the destination is an ordinary
   `SemanticLogger.add_appender` argument.** `add` is always created; `add_server` is created only in serving
-  contexts (`rails server`, a rack server, Sidekiq in server mode) and defaults to `$stdout`; `add_console` is
+  contexts (`rails server`, Sidekiq in server mode, a Delayed Job worker that prints to stdout) and defaults to `$stdout`; `add_console` is
   created only inside a `rails console` session and defaults to `$stderr`. `add_server` and `add_console`
   accept any appender arguments, and the context's default stream is applied only when no destination
   (`io` / `file_name` / `appender` / `logger` / `metric`, listed in `Appenders::DESTINATIONS`) was supplied.
@@ -197,11 +201,12 @@ The design and the points to keep in mind when changing it:
 - **Materialization.** `add` appenders are created at init by `RailsSemanticLogger.add_appenders`.
   `add_server` appenders are created by the public `RailsSemanticLogger.add_server_appenders`, called
   automatically from the `rails server` patch (`extensions/rails/server.rb`) and the Sidekiq server block in
-  the engine. `add_console` appenders are created by `RailsSemanticLogger.add_console_appenders`, called from
-  the engine's `console do` hook. Each adds its declared appenders on every call, so
-  call it only once. When the app declared no appenders of its own, each adds a default screen appender
-  (stdout for server, stderr for console) instead, unless `SemanticLogger.appenders.console_output?` shows
-  that there already is one.
+  the engine, and from the Delayed Job worker. It adds them once per process: it adds nothing while any
+  appender that it added is still present, since a process can be a server in more than one way. `add_console`
+  appenders are created by `RailsSemanticLogger.add_console_appenders`, called from the engine's `console do`
+  hook, which adds its declared appenders on every call, as the hook runs once. When the app declared no
+  appenders of its own, each adds a default screen appender (stdout for server, stderr for console) instead,
+  unless `SemanticLogger.appenders.console_output?` shows that there already is one.
 - **No heuristic server detection, by design.** App servers without a first-party hook (bare `puma`, `rackup`,
   Passenger, Unicorn) are deliberately not auto-detected: there is no `$PROGRAM_NAME` matching and no
   `Puma::Launcher` monkey-patch, because a detection that only "sometimes works" is a support burden. Users of
@@ -213,7 +218,7 @@ The design and the points to keep in mind when changing it:
 ### Extensions (`lib/rails_semantic_logger/extensions/`)
 
 Monkey-patches and overrides of third-party and Rails internals, each loaded conditionally on the relevant
-constant being defined (for example `extensions/mongoid/config.rb`, `extensions/sidekiq/sidekiq.rb`,
+constant being defined (for example `extensions/mongoid/config.rb`, `extensions/action_cable/logging.rb`,
 `extensions/active_support/tagged_logging.rb`, `extensions/action_dispatch/debug_exceptions.rb`). These keep
 integrations isolated and only activated when the host app uses that library.
 

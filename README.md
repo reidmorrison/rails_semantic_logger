@@ -17,7 +17,8 @@ Switching to structured logging, or logs in JSON format, makes centralized loggi
 Add to your `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger"
+gem "rails_semantic_logger", "~> 6.0.0.beta1"
+gem "semantic_logger", "~> 6.0.0.beta1"
 gem "amazing_print" # optional, colorizes the structured payload in development
 ~~~
 
@@ -30,7 +31,7 @@ Remove the following gems if present, they conflict with or duplicate what this 
 With no configuration at all, Rails Semantic Logger:
 
 - Writes to `log/<environment>.log`, the same file Rails uses, colorized when Rails colorized logging is enabled.
-- Logs to **standard out** when you run `rails server`, so you see requests in your terminal.
+- Logs to **standard out** when you run `rails server` in development (or with `--log-to-stdout`), so you see requests in your terminal.
 - Logs to **standard error** when you run `rails console`, so log lines do not get mixed up with command return values.
 - Replaces the multi-line Rails request log with a single structured "Completed" line.
 
@@ -41,7 +42,7 @@ An **appender** is a destination for log output: a file, standard out, a central
 | Method | Created when… | Default destination |
 |--------|---------------|---------------------|
 | `add` | Always, during Rails initialization | (you must specify one) |
-| `add_server` | Only when serving requests: `rails server`, a rack server, Sidekiq in server mode | `$stdout` |
+| `add_server` | Only when serving requests: `rails server`, Sidekiq in server mode, or a Delayed Job worker that prints to stdout (other servers call `RailsSemanticLogger.add_server_appenders` from their boot hook) | `$stdout` |
 | `add_console` | Only inside a `rails console` session | `$stderr` |
 
 The arguments to all three are exactly the arguments to `SemanticLogger.add_appender`, so anything Semantic Logger can log to, any of these can declare.
@@ -65,7 +66,7 @@ config.rails_semantic_logger.appenders do |appenders|
 end
 ~~~
 
-Because declaring an appender replaces the default file appender, JSON to stdout becomes the only destination, exactly what a container platform wants. Once logs are emitted as structured JSON, a centralized logging system can parse each field, including the nested `payload` and any `metric` data, into a searchable hierarchy, so you can build searches, alerts, and dashboards against well-defined fields instead of brittle text matching.
+Because declaring an appender replaces the default file appender, JSON to stdout becomes the only destination, exactly what a container platform wants. Once logs are emitted as structured JSON, a centralized logging system can parse each field, including the nested `payload`, the named tags, and the duration, into a searchable hierarchy, so you can build searches, alerts, and dashboards against well-defined fields instead of brittle text matching.
 
 See [Configuring appenders](https://logger.reidmorrison.com/rails#configuring-where-logs-go-the-appenders-block) for the full guide, including formatters, third-party destinations, the [container platform recipe](https://logger.reidmorrison.com/rails#production-on-a-container-platform-docker-kubernetes-heroku), tuning what Rails logs, and worked examples of querying the JSON.
 
@@ -94,18 +95,18 @@ for older releases.
 
 ## New Versions of Rails, etc.
 
-The primary purpose of the Rails Semantic Logger gem is to patch other gems, primarily Rails, to make them support structured logging though Semantic Logger.
+The primary purpose of the Rails Semantic Logger gem is to patch other gems, primarily Rails, to make them support structured logging through Semantic Logger.
 
 When new versions of Rails and other gems are published they often make changes to the internals, so the existing patches stop working.
 
 Rails Semantic Logger survives only when someone in the community upgrades to a newer Rails or other supported libraries, runs into problems, 
 and then contributes the fix back to the community by means of a pull request.
 
-Additionally, when new popular gems come out, we rely only the community to supply the necessary patches in Rails Semantic Logger to make those gems support structured logging.
+Additionally, when new popular gems come out, we rely on the community to supply the necessary patches in Rails Semantic Logger to make those gems support structured logging.
 
 ## Supported Platforms
 
-For the complete list of supported Ruby and Rails versions, see the [Testing file](https://github.com/reidmorrison/rails_semantic_logger/blob/main/.github/workflows/ci.yml).
+Ruby 3.2 or later, Rails 7.2 or later, and Semantic Logger v6. Sidekiq 7 and 8 are supported. The tested combinations are in the [CI workflow](https://github.com/reidmorrison/rails_semantic_logger/blob/main/.github/workflows/ci.yml).
 
 ## Author
 

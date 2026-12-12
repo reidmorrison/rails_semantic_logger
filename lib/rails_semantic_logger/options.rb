@@ -1,29 +1,32 @@
 module RailsSemanticLogger
   # Options for controlling Rails Semantic Logger behavior
   #
-  # * Convert Action Controller and Active Record text messages to semantic data
+  # * Replace Rails' text log subscribers, and the text of the Rack logger, Action Cable and the MongoDB
+  #   driver, with structured entries (true, the default). `started`, `processing`, `rendered` and
+  #   `quiet_assets` apply only while it is true.
   #
-  #     Rails -- Started -- { :ip => "127.0.0.1", :method => "GET", :path => "/dashboards/inquiry_recent_activity" }
+  #     Rack -- Started -- { :ip => "127.0.0.1", :method => "GET", :path => "/dashboards/inquiry_recent_activity" }
   # rubocop:disable Layout/LineLength
   #     UserController -- Completed #index -- { :action => "index", :db_runtime => 54.64, :format => "HTML", :method => "GET", :mongo_runtime => 0.0, :path => "/users", :status => 200, :status_message => "OK", :view_runtime => 709.88 }
   # rubocop:enable Layout/LineLength
   #
   #     config.rails_semantic_logger.semantic = true
   #
-  # * Change Rack started message to debug so that it does not appear in production
+  # * Log the Rack "Started" message at :info rather than :debug (false, the default, keeps it out of
+  #   production, which logs at :info).
   #
-  #     config.rails_semantic_logger.started = false
+  #     config.rails_semantic_logger.started = true
   #
-  # * Change Processing message to debug so that it does not appear in production
+  # * Log the Action Controller "Processing" message at :info rather than :debug (default false).
   #
-  #     config.rails_semantic_logger.processing = false
+  #     config.rails_semantic_logger.processing = true
   #
-  # * Change Action View render log messages to debug so that they do not appear in production
-  #   (true logs them at info). It applies to both the "Rendering" and the "Rendered" messages.
+  # * Log the Action View "Rendering" and "Rendered" messages at :info rather than :debug (default
+  #   false).
   #
-  #     ActionView::Base --   Rendered data/search/_user.html.haml (46.7ms)
+  #     ActionView::Base -- Rendered data/search/_user.html.haml (46.7ms)
   #
-  #     config.rails_semantic_logger.rendered = false
+  #     config.rails_semantic_logger.rendered = true
   #
   # * Log each query that takes at least this many milliseconds at :warn, with where it ran (the file,
   #   line, and method of the application code that ran it), even where :debug, at which Active
@@ -70,9 +73,9 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.metrics = false
   #
-  # * Silence asset logging
+  # * Silence the requests for assets (default false; true when `config.assets.quiet` is true)
   #
-  #     config.rails_semantic_logger.quiet_assets = false
+  #     config.rails_semantic_logger.quiet_assets = true
   #
   # * Change the message format of Action Controller action.
   #   A block that will be called to format the message.

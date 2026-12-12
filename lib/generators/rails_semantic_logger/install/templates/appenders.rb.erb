@@ -4,8 +4,8 @@
   # says when the appender is created:
   #   add:         always
   #   add_server:  only when serving: `rails server` where Rails logs to stdout (in development unless
-  #                daemonized, or with --log-to-stdout), Sidekiq, a Delayed Job worker, or a server
-  #                whose config.ru calls RailsSemanticLogger.add_server_appenders
+  #                daemonized, or with --log-to-stdout), Sidekiq, a Delayed Job worker that prints to
+  #                stdout, or a server whose config.ru calls RailsSemanticLogger.add_server_appenders
   #   add_console: only inside `rails console`
   config.rails_semantic_logger.appenders do |appenders|
     # log/<environment>.log, or config.paths["log"] when the application sets it

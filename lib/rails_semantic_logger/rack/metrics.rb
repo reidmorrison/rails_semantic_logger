@@ -20,7 +20,8 @@ module RailsSemanticLogger
     # `rack.request.queue.duration`: how long the request waited since the proxy's time, in seconds,
     # without dimensions. It records none when the proxy gives no valid time. No convention covers it.
     #
-    # Knows: OpenTelemetry's attribute rules for HTTP server requests.
+    # Knows: OpenTelemetry's attribute rules for HTTP server requests, and the methods that it records
+    #        by name.
     # Asks:  RequestQueue how long the request waited, FullHijack whether the application took the
     #        connection over, and the Rack logger to record the metrics.
     class Metrics
@@ -36,13 +37,20 @@ module RailsSemanticLogger
       # cannot grow the number of series by inventing methods.
       KNOWN_METHODS = Set.new(%w[CONNECT DELETE GET HEAD OPTIONS PATCH POST PUT QUERY TRACE]).freeze
 
+      # The environment variable whose methods replace KNOWN_METHODS, as OpenTelemetry's conventions
+      # name it: a comma-separated list of case-sensitive methods, such as "GET,POST,PROPFIND", to
+      # record a method that Rails can route, such as WebDAV's PROPFIND, by name.
+      KNOWN_METHODS_VARIABLE = "OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS".freeze
+
       # Rails adds this optional format segment to every route, which OpenTelemetry's action_pack
       # instrumentation leaves out of http.route too.
       FORMAT_SEGMENT = "(.:format)".freeze
 
+      # Reads KNOWN_METHODS_VARIABLE once, as it is built.
       def initialize(app)
-        @app    = app
-        @mounts = [nil, Concurrent::Map.new]
+        @app           = app
+        @mounts        = [nil, Concurrent::Map.new]
+        @known_methods = known_methods(ENV.fetch(KNOWN_METHODS_VARIABLE, nil))
       end
 
       # Times nothing while no metric appender collects the metrics.
@@ -79,6 +87,16 @@ module RailsSemanticLogger
       end
 
       private
+
+      # The methods recorded by name: those that the variable's `value` lists, which replace
+      # KNOWN_METHODS, else KNOWN_METHODS. An empty value is as if the variable were not set, as
+      # OpenTelemetry reads its variables.
+      def known_methods(value)
+        value = value.to_s.strip
+        return KNOWN_METHODS if value.empty?
+
+        Set.new(value.split(",").map(&:strip).reject(&:empty?)).freeze
+      end
 
       # The logger of Rack, whose requests it measures, which Rack::Logger owns: the one instance through
       # which the requests are logged too, while `config.rails_semantic_logger.semantic` puts Rack::Logger
@@ -128,7 +146,7 @@ module RailsSemanticLogger
         # for a method that Rails does not know.
         method     = env["rack.methodoverride.original_method"] || env["REQUEST_METHOD"]
         dimensions = {
-          "http.request.method" => KNOWN_METHODS.include?(method) ? method : "_OTHER",
+          "http.request.method" => @known_methods.include?(method) ? method : "_OTHER",
           "url.scheme"          => request.scheme
         }
         template = arrival&.route(request) if route && !unrouted?(env, exception)

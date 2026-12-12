@@ -6,12 +6,15 @@ module RailsSemanticLogger
     # `config.semantic_logger.add_appender(...)`, or the value of a setting.
     #
     # Knows whether they can move to the start of an environment's settings, into its appenders
-    # block: only when they are the arguments of one call and nothing else, and read no local
-    # variable of the file. It asks Ripper.
+    # block: only when they are the arguments of one call and nothing else, read no local variable
+    # of the file, and do not read where they are (`__FILE__`). It asks Ripper.
     class Arguments
       # Ruby's implicit block parameters, and the nodes that open a block of their own.
       IMPLICIT_PARAMETERS = (%w[it] + (1..9).map { |i| "_#{i}" }).freeze
       BLOCKS              = %i[brace_block do_block lambda].freeze
+      # The keywords whose value depends on where the source is: in another file, or on another line,
+      # such as `File.expand_path("../log/app.log", __FILE__)`, they would mean something else.
+      LOCATION_KEYWORDS   = %w[__FILE__ __LINE__].freeze
 
       def initialize(source)
         @source = source
@@ -65,8 +68,12 @@ module RailsSemanticLogger
       end
 
       # Whether the node reads a local variable, or calls a method without a receiver, other than a
-      # block parameter, or Ruby's own `lambda` and `proc`.
+      # block parameter, or Ruby's own `lambda` and `proc`, or reads where the source is
+      # (LOCATION_KEYWORDS), which the appenders block, in another file, would change.
       def local_name?(node, parameters)
+        return true if node[0] == :var_ref && node[1].is_a?(Array) && node[1][0] == :@kw &&
+                       LOCATION_KEYWORDS.include?(node[1][1])
+
         ident = node[1] if node[1].is_a?(Array) && node[1][0] == :@ident
         return false unless ident && %i[vcall var_ref fcall command].include?(node[0])
         return false if %i[fcall command].include?(node[0]) && %w[lambda proc].include?(ident[1])

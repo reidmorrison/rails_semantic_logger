@@ -1,11 +1,14 @@
-# Patch the Rails::Server log_to_stdout so that it logs via SemanticLogger
+# `rails server` calls log_to_stdout when Rails itself logs to stdout (in development unless
+# daemonized, or with --log-to-stdout). Rails' own broadcasts a new stdout logger from
+# Rails.logger; add the server appenders that the application declared, or the default stdout
+# appender, instead.
 require "rails"
 
 module Rails
   class Server
     private
 
-    undef_method :log_to_stdout if method_defined?(:log_to_stdout)
+    undef_method :log_to_stdout if private_method_defined?(:log_to_stdout)
     def log_to_stdout
       wrapped_app # touch the app so the logger is set up
 

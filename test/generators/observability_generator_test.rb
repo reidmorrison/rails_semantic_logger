@@ -87,6 +87,21 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # Grafana logs an error for each kind of provisioning whose directory is missing, such as alerting, so
+  # the stack mounts each directory that it writes over the image's own, and keeps the image's others.
+  test "mounts each Grafana provisioning directory that it writes, and keeps the image's others" do
+    run_generator
+
+    volumes = YAML.load_file(destination_path("compose.observability.yml")).dig("services", "grafana", "volumes")
+    written = Dir[destination_path("observability/grafana/provisioning/*")].map { |path| File.basename(path) }
+
+    assert_equal %w[dashboards datasources], written.sort
+    written.each do |name|
+      assert_includes volumes, "./observability/grafana/provisioning/#{name}:/etc/grafana/provisioning/#{name}:ro"
+    end
+    assert_empty volumes.grep(%r{:/etc/grafana/provisioning/?(?::|\z)})
+  end
+
   test "queries every dashboard panel through the provisioned data source" do
     run_generator
 

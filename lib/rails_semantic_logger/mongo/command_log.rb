@@ -13,9 +13,16 @@
 #
 # The command stays a Hash rather than the driver's truncated text. While the client truncates its
 # logs, as by default, each String in it is cut at the driver's 250 characters, and each Array at its
-# first 100 items, followed by the number of the others, such as a filter's `$in` of many ids. That
-# marker is a String, so a cut Array of numbers holds a String too. A Hash keeps all its keys, as a
-# command whose filter or document has thousands of fields is rare, and each value in it is cut.
+# first 100 elements, such as a filter's `$in` of many ids. The number of the elements left out of all
+# the command's Arrays is logged as `omitted_elements_count`, rather than as a marker in each Array: a
+# String in an Array of numbers would give it two types, which a store that maps fields dynamically,
+# such as Elasticsearch, rejects. A Hash keeps all its keys, as a command whose filter or document has
+# thousands of fields is rare, and each value in it is cut.
+#
+# The command's BSON numbers, such as the cursor id of a getMore, are logged as the Integer that they
+# hold, and a BSON timestamp, such as the `afterClusterTime` of a causally consistent read, as its
+# seconds and increment, `{"t" => seconds, "i" => increment}`, as its extended JSON names them: a
+# formatter that writes any other object as its text, such as the OTLP one, would write their address.
 #
 # The driver gives every client a CommandLogSubscriber of its own, and offers no switch for it alone
 # (`monitoring: false` turns off every subscriber of the client). So, rather than subscribing for
@@ -31,9 +38,11 @@
 module RailsSemanticLogger
   module Mongo
     class CommandLog
-      # The keys of the command that the driver adds to every command, which say nothing about it:
-      # the database, which the entry names, the session, and the cluster time and its signature.
-      IGNORED_COMMAND_KEYS = %w[$db lsid $clusterTime].freeze
+      # The keys that the driver adds to commands, which say nothing about the command: the database,
+      # which the entry names, the session, the number of a transaction or a retryable write in that
+      # session, and the cluster time and its signature, as the driver lists them
+      # (Mongo::Protocol::Msg::INTERNAL_KEYS).
+      IGNORED_COMMAND_KEYS = %w[$db lsid txnNumber $clusterTime signature].freeze
 
       # The lists of documents of the write commands, which can be as large as the server accepts.
       # Each is logged as the number of its documents, as `documents_count`, `updates_count` or
@@ -42,7 +51,7 @@ module RailsSemanticLogger
       BULK_KEYS = %w[documents updates deletes].freeze
 
       # While truncating: the characters kept of a String, as the driver keeps of its text
-      # (Mongo::Monitoring::CommandLogSubscriber::LOG_STRING_LIMIT), and the items kept of an Array.
+      # (Mongo::Monitoring::CommandLogSubscriber::LOG_STRING_LIMIT), and the elements kept of an Array.
       STRING_LIMIT = 250
       ARRAY_LIMIT  = 100
 
@@ -116,9 +125,10 @@ module RailsSemanticLogger
         payload
       end
 
-      # The command, without the keys that the driver adds to every command, and with the number of
-      # documents of a write in place of its documents.
+      # The command, without the keys that the driver adds to commands, with the number of documents of
+      # a write in place of its documents, and the number of the elements left out of its Arrays, if any.
       def add_command(payload, command, truncate)
+        values = Values.new(truncate)
         counts = {}
         shown  = {}
         command.each_pair do |key, value|
@@ -127,35 +137,12 @@ module RailsSemanticLogger
           if BULK_KEYS.include?(key) && value.is_a?(Array)
             counts[:"#{key}_count"] = value.size
           else
-            shown[key] = bounded(value, truncate)
+            shown[key] = values.bounded(value)
           end
         end
         payload[:command] = shown
         payload.merge!(counts)
-      end
-
-      # The value, with each binary value in it replaced by its size, such as the data of a file that
-      # GridFS stores in chunks of 255 KiB, and, while truncating, each String and Array cut short.
-      def bounded(value, truncate)
-        case value
-        when BSON::Binary
-          "<binary #{value.data.bytesize} bytes>"
-        when String
-          truncate && value.length > STRING_LIMIT ? "#{value[0, STRING_LIMIT]}..." : value
-        when Hash
-          value.to_h { |key, item| [key, bounded(item, truncate)] }
-        when Array
-          bounded_array(value, truncate)
-        else
-          value
-        end
-      end
-
-      def bounded_array(array, truncate)
-        return array.map { |item| bounded(item, false) } unless truncate
-        return array.map { |item| bounded(item, true) } if array.size <= ARRAY_LIMIT
-
-        array.first(ARRAY_LIMIT).map { |item| bounded(item, true) } << "<#{array.size - ARRAY_LIMIT} more>"
+        payload[:omitted_elements_count] = values.omitted_elements if values.omitted_elements.positive?
       end
 
       # The connection's generation and id in the client's pool, and the server's id for it, as the
@@ -188,6 +175,54 @@ module RailsSemanticLogger
       rescue StandardError
         nil
       end
+
+      # The values of one command, as they are logged, which counts the elements that it leaves out of
+      # the Arrays that it cuts short.
+      class Values
+        # Returns [Integer] the number of the elements left out of the Arrays cut short so far.
+        attr_reader :omitted_elements
+
+        # truncate: whether to cut each String and Array short, as the client truncates its logs.
+        def initialize(truncate)
+          @truncate         = truncate
+          @omitted_elements = 0
+        end
+
+        # Returns the value, with each binary value in it replaced by its size, such as the data of a
+        # file that GridFS stores in chunks of 255 KiB, each BSON number by its Integer, each BSON
+        # timestamp by its seconds and increment, and, while truncating, each String and Array cut short.
+        def bounded(value)
+          case value
+          when BSON::Binary
+            "<binary #{value.data.bytesize} bytes>"
+          when BSON::Int32, BSON::Int64
+            value.value
+          when BSON::Timestamp
+            {"t" => value.seconds, "i" => value.increment}
+          when String
+            @truncate && value.length > STRING_LIMIT ? "#{value[0, STRING_LIMIT]}..." : value
+          when Hash
+            value.to_h { |key, item| [key, bounded(item)] }
+          when Array
+            bounded_array(value)
+          else
+            value
+          end
+        end
+
+        private
+
+        # While truncating, the first ARRAY_LIMIT elements of an Array, with nothing in place of the
+        # others, so that every element keeps the type of the others: they are counted instead.
+        def bounded_array(array)
+          if @truncate && array.size > ARRAY_LIMIT
+            @omitted_elements += array.size - ARRAY_LIMIT
+            array = array.first(ARRAY_LIMIT)
+          end
+          array.map { |item| bounded(item) }
+        end
+      end
+      private_constant :Values
 
       @instance = new
     end

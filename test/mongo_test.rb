@@ -163,7 +163,22 @@ class MongoTest < Minitest::Test
       filter   = messages[0].payload[:command]["filter"]
 
       assert_equal "#{'x' * 250}...", filter["body"]
-      assert_equal [*1..100, "<5 more>"], filter["_id"]["$in"]
+      assert_equal [*1..100], filter["_id"]["$in"]
+      assert_equal 5, messages[0].payload[:omitted_elements_count]
+    end
+
+    # A marker in the Array, such as a String in an Array of numbers, would give it two types, which a store
+    # that maps fields dynamically rejects.
+    it "counts the elements left out of every Array that it cuts short, rather than marking them in it" do
+      ids      = {"_id" => {"$in" => (1..105).to_a}}
+      tags     = {"tags" => {"$all" => (1..120).map { |i| "tag#{i}" }}}
+      command  = {"find" => "articles", "filter" => {"$or" => [ids, tags]}}
+      messages = semantic_logger_events { command_log.succeeded(logger, succeeded_event(command)) }
+      either   = messages[0].payload[:command]["filter"]["$or"]
+
+      assert_equal [*1..100], either[0]["_id"]["$in"]
+      assert_equal((1..100).map { |i| "tag#{i}" }, either[1]["tags"]["$all"])
+      assert_equal 25, messages[0].payload[:omitted_elements_count]
     end
 
     it "logs the whole command for a client that does not truncate its logs" do
@@ -173,6 +188,7 @@ class MongoTest < Minitest::Test
       end
 
       assert_equal({"body" => "x" * 300, "_id" => {"$in" => (1..105).to_a}}, messages[0].payload[:command]["filter"])
+      refute messages[0].payload.key?(:omitted_elements_count)
     end
 
     it "logs the collection of a getMore" do
@@ -180,6 +196,43 @@ class MongoTest < Minitest::Test
       messages = semantic_logger_events { command_log.succeeded(logger, succeeded_event(command)) }
 
       assert_equal "articles", messages[0].payload[:collection]
+    end
+
+    # A formatter that writes any other object as its text, such as the OTLP one, would write the address
+    # of a BSON number.
+    it "logs each BSON number in the command as the Integer that it holds" do
+      command  = {"getMore" => BSON::Int64.new(123), "collection" => "articles", "batchSize" => BSON::Int32.new(100)}
+      killed   = {"killCursors" => "articles", "cursors" => [BSON::Int64.new(123), BSON::Int64.new(456)]}
+      messages = semantic_logger_events do
+        command_log.succeeded(logger, succeeded_event(command))
+        command_log.succeeded(logger, succeeded_event(killed))
+      end
+
+      assert_equal({"getMore" => 123, "collection" => "articles", "batchSize" => 100}, messages[0].payload[:command])
+      assert_kind_of Integer, messages[0].payload[:command]["getMore"]
+      assert_equal({"killCursors" => "articles", "cursors" => [123, 456]}, messages[1].payload[:command])
+    end
+
+    it "logs a BSON timestamp in the command as its seconds and increment" do
+      read_concern = {"level" => "majority", "afterClusterTime" => BSON::Timestamp.new(1_700_000_000, 3)}
+      command      = {"find" => "articles", "filter" => {}, "readConcern" => read_concern}
+      messages     = semantic_logger_events { command_log.succeeded(logger, succeeded_event(command)) }
+
+      assert_equal(
+        {"level" => "majority", "afterClusterTime" => {"t" => 1_700_000_000, "i" => 3}},
+        messages[0].payload[:command]["readConcern"]
+      )
+    end
+
+    # As it leaves out the session that it numbers.
+    it "leaves out the transaction number that the driver adds to a retryable write" do
+      write    = {"insert" => "articles", "documents" => [{"title" => "One"}], "txnNumber" => BSON::Int64.new(1)}
+      command  = write.merge(find_command.slice("lsid", "$clusterTime"))
+      messages = semantic_logger_events { command_log.succeeded(logger, succeeded_event(command)) }
+
+      assert_equal "insert", messages[0].message
+      assert_equal({"insert" => "articles"}, messages[0].payload[:command])
+      assert_equal 1, messages[0].payload[:documents_count]
     end
 
     it "logs nothing while the driver's logger is above :debug" do

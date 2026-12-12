@@ -616,8 +616,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the entries that time a run of application code, as Action Controller's `Completed` and Action
   View's `Rendered` already do: Active Job's `Performed`, `Error performing` and each Continuation
   step entry, Action Cable's `Performed` and `Failed to perform`, Action Mailer's
-  `processed outbound mail`, and the `Completed #perform`, `Interrupted #perform` and
-  `Skipped #perform` entries of the Sidekiq and Delayed Job job loggers. Like the count of
+  `processed outbound mail`, Sidekiq's `Completed #perform`, `Interrupted #perform` and
+  `Skipped #perform`, and Delayed Job's `Completed #perform`. Like the count of
   allocations, it is the whole process's, but it is in the same unit as the entry's duration, so it
   shows when a garbage collection pause made the work slow.
 

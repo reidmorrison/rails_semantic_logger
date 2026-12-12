@@ -17,26 +17,27 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   and duration as columns, and lets a viewer show any attribute as a column from its field selector.
   The data source names the OpenTelemetry schema of its tables, so a new logs or traces query in the
   query builder starts filled in. Each dashboard can show one
-  process at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes link to
-  their log entries. Every dashboard marks each new `service.version` that the application sends as a
-  release, once for a rolling deploy. The Jobs dashboard also shows, for jobs that run on Solid Queue,
-  the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own operations. The
-  Rails dashboard also shows Active Storage's operations: their rate and p95 by operation and kind of
-  service, with a link to the log entries of the `ActiveStorage` logger, those that raised by
-  `error.type`, with a link to the entries of each error, and a table of each operation's calls,
-  errors, p50, p95 and mean; the request queue time (p50 and p95 of `rack.request.queue.duration`);
-  the controller events (exceptions that `rescue_from` handled, halted callbacks, redirects and unsafe
-  redirects), each linking to its log entries; and mail: deliveries by mailer, their p95, the p95 of
-  building each mailer action, and failed deliveries by `error.type`. The Jobs dashboard also shows
-  Active Job continuations: the p95 of each step by job and step, and the interrupts and resumes by
-  job. The Rails dashboard also shows Puma's threads (busy, idle and their limit, the share busy
-  of each process or worker, and the requests waiting for a thread), from Puma's plugin, and Action
-  Cable: its WebSocket connections, the subscriptions confirmed and rejected by channel, and its
-  worker pool. The Database dashboard also shows transactions: their rate by outcome, their p50, p95
-  and p99, and the share rolled back. The Logs dashboard's exception filter also finds the entry of
-  an exception that `rescue_from` handled. It runs `rails_semantic_logger:install`, then adds the
-  `:otlp` log appender and the `metric: :otlp` appender, with Semantic Logger's internal metrics, to
-  the development appenders only, and a `semantic_logger:traffic` task that sends sample data.
+  process at a time, and its actions, queries, jobs, errors, levels, loggers, traces and processes
+  link to their log entries. Every dashboard marks each new `service.version` that the application
+  sends as a release, once for a rolling deploy. The Jobs dashboard also shows, for jobs that run on
+  Solid Queue, the jobs ready in each queue, how long the oldest has waited, and Solid Queue's own
+  operations. The Rails dashboard also shows Active Storage's operations: their rate and p95 by
+  operation and kind of service, with a link to the log entries of the `ActiveStorage` logger, those
+  that raised by `error.type`, with a link to the entries of each error, and a table of each
+  operation's calls, errors, p50, p95 and mean; the request queue time (p50 and p95 of
+  `rack.request.queue.duration`); the controller events (exceptions that `rescue_from` handled,
+  halted callbacks, redirects and unsafe redirects), each linking to its log entries; and mail:
+  deliveries by mailer, their p95, the p95 of building each mailer action, and failed deliveries by
+  `error.type`. The Jobs dashboard also shows Active Job continuations: the p95 of each step by job
+  and step, and the interrupts and resumes by job. The Rails dashboard also shows Puma's threads
+  (busy, idle and their limit, the share busy of each process or worker, and the requests waiting
+  for a thread), from Puma's plugin, and Action Cable: its WebSocket connections, the subscriptions
+  confirmed and rejected by channel, and its worker pool. The Database dashboard also shows
+  transactions: their rate by outcome, their p50, p95 and p99, and the share rolled back. The Logs
+  dashboard's exception filter also finds the entry of an exception that `rescue_from` handled. It
+  runs `rails_semantic_logger:install`, then adds the `:otlp` log appender and the `metric: :otlp`
+  appender, with Semantic Logger's internal metrics, to the development appenders only, and a
+  `semantic_logger:traffic` task that sends sample data.
 - Add a demo app in `demo/`, generated with `rails new` and the observability generator, that runs in
   Docker Compose with sample traffic, on port 3300, Active Storage on its Disk service included,
   mail delivered from jobs, controller events, a continuable job, and an `X-Request-Start` header as
@@ -47,9 +48,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   its process menu lists, and that its links find what they open.
 - Requires Semantic Logger v6, 6.0.0.beta1 or later (`~> 6.0.beta1`). The two gems keep their major
   versions in step. See
-  [Upgrading to Semantic Logger v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6):
-  it records a `metric:` at every log level once a metric appender is added, and its metric
-  appenders send a snapshot each interval.
+  [Upgrading to Semantic Logger
+  v6](https://logger.reidmorrison.com/upgrading.html#upgrading-to-semantic-logger-v6): it records a
+  `metric:` at every log level once a metric appender is added, and its metric appenders send a
+  snapshot each interval.
 - A declared appender option that Semantic Logger refuses, such as a misspelled one or one of the
   wrong type, raises and stops the boot, as does one that the internal logger refuses: a
   configuration error is fatal. Rails Semantic Logger used to rescue it, raise the log level to
@@ -60,8 +62,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   application under a directory such as `my%20app` boots and logs to that file: Semantic Logger
   reads a `%` in a file name as a format directive. That includes a relative log path that leaves the
   root, such as `../../shared/log/production.log` in a release directory. A directive that the
-  application set in its log path, such as `config.paths["log"] = "log/app-%p.log"`, still expands. The appenders block that
-  `rails_semantic_logger:install` writes names its log file the same way.
+  application set in its log path, such as `config.paths["log"] = "log/app-%p.log"`, still expands.
+  The appenders block that `rails_semantic_logger:install` writes names its log file the same way.
 - The log directories are created by Semantic Logger's file appender, once a file name's directives
   are applied, rather than by Rails Semantic Logger from the file name as declared: a declared
   `file_name: "log/%Y/app.log"` gets `log/2026/`, not a directory named `%Y`, and a new one on each
@@ -90,8 +92,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `processed` and `failed` in the payload and the batch's `duration`. A worker that is not quiet, as
   under `rake jobs:work`, adds the server appenders in place of printing to stdout; one made with
   `quiet: false` that never starts, such as one whose `work_off` a script calls, no longer prints to
-  stdout, so a script that wants its output on the screen adds the server appenders. It is a
-  `Delayed::Plugin`, with a prepend on `Delayed::Worker` for the messages that no callback reaches.
+  stdout, so a script that wants its output on the screen adds the server appenders. A failure hook
+  that raises is logged as `Error when running failure callback`, and an error while reserving a job
+  as `Error while reserving job`, each with its exception, rather than its message and its backtrace
+  as text. It is a `Delayed::Plugin`, with a prepend on `Delayed::Worker` for the messages that no
+  callback reaches.
   `config.rails_semantic_logger.replace_delayed_job_logger = false` leaves Delayed Job's logger, its
   text and its metrics as they were, as `replace_sidekiq_logger` does for Sidekiq.
 - Delayed Job: record `messaging.process.duration`, how long each job ran, a histogram in seconds,
@@ -103,24 +108,27 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   is recorded under both systems, `active_job` and `delayed_job`.
 - `RailsSemanticLogger.add_server_appenders` adds the `add_server` appenders once per process, so
   that a process that is a server in more than one way, such as `rails server` that also starts a
-  Delayed Job worker, or a Puma master whose `on_booted` hook runs again on each phased restart, no
-  longer writes each entry twice. A process forked from one that added them inherits them. Once they have
-  all been removed, such as by `SemanticLogger.clear_appenders!`, it adds them again.
+  Delayed Job worker, or `rails server` with a call in `config.ru`, no longer writes each entry twice.
+  A server without a first-party hook, such as bare `puma`, calls it in `config.ru`, which every Rack
+  server loads, in each of Puma's modes, rather than from a Puma hook such as `after_booted`, which
+  runs only in Puma's master, after its workers have started. A process forked from one that added
+  them inherits them. Once they have all been removed, such as by `SemanticLogger.clear_appenders!`,
+  it adds them again.
 - Remove the support for Sidetiq, which has not been maintained since 2016: its logger is no longer
   replaced.
 - Action Dispatch: log a redirect declared in the routes, such as `get "/old", to: redirect("/new")`,
   as one `Redirected to` entry, as Action Controller logs a `redirect_to`, with `location`, `status`
   and `status_name` in the payload, as Rails 8.1's structured event names them, and the time it took
-  as the entry's `duration`, at `:info`, through `ActionController::Base.logger`, which Rails 8.2's own
-  subscriber logs it through too. Rails' `ActionDispatch::LogSubscriber` was not replaced, so it was
-  logged as the text lines `Redirected to <location>` and `Completed 301 Moved Permanently in 0ms`
-  through the Rails logger. On Rails 8.1+ with `ActionDispatch.verbose_redirect_logs`, where the routes
-  declare the redirect is the entry's call site, at any level, rather than a `↳` line. Its subscriber
-  is silenced while `ActionController::Base.logger` does not log `:info`. The redirect's request is
-  already recorded in `http.server.request.duration`, with its route and status, so it adds no metric.
-  A redirect whose block raised is not logged, as it redirected nowhere. In an application that loads
-  only `ActionController::API`, the first route redirect loads `ActionController::Base`, as on Rails
-  8.2.
+  as the entry's `duration`, at `:info`, through `ActionController::Base.logger`, which Rails 8.2's
+  own subscriber logs it through too. Rails' `ActionDispatch::LogSubscriber` was not replaced, so it
+  was logged as the text lines `Redirected to <location>` and
+  `Completed 301 Moved Permanently in 0ms` through the Rails logger. On Rails 8.1+ with
+  `ActionDispatch.verbose_redirect_logs`, where the routes declare the redirect is the entry's call
+  site, at any level, rather than a `↳` line. Its subscriber is silenced while
+  `ActionController::Base.logger` does not log `:info`. The redirect's request is already recorded
+  in `http.server.request.duration`, with its route and status, so it adds no metric. A redirect
+  whose block raised is not logged, as it redirected nowhere. In an application that loads only
+  `ActionController::API`, the first route redirect loads `ActionController::Base`, as on Rails 8.2.
 - Remove the appender options deprecated in v5: `config.rails_semantic_logger.format`,
   `ap_options`, `filter`, `console_logger` and `add_file_appender`. Setting one now raises
   `NoMethodError`. Declare the destinations instead, in `config.rails_semantic_logger.appenders`,
@@ -151,7 +159,9 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   - `sidekiq.queue.duration` (was `sidekiq.queue.latency`): how long the job waited in its queue, a
     histogram in seconds, with `messaging.system.name` (`sidekiq`) and `messaging.destination.name`
     (the queue). It was the `metric_amount` of the `Start #perform` entry, which Semantic Logger v6
-    would record as a counter. A job with no `enqueued_at` records none.
+    would record as a counter. `enqueued_at` is read by its size, as seconds or milliseconds since the
+    epoch, whether an Integer or a Float (Sidekiq 7 writes seconds, Sidekiq 8 milliseconds), and a job
+    whose `enqueued_at` is not a number records none.
   - `messaging.process.duration` (was `sidekiq.job.perform`): how long the job ran, a histogram in
     seconds, with the same dimensions plus `messaging.operation.name` (`process`),
     `sidekiq.job.class`, and `error.type`, the exception class, when the job raises. A job
@@ -173,18 +183,23 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   the request), `http.response.status_code`,
   and `error.type` (the status code of a 5xx, or the class of an exception that escapes). A new
   middleware, `RailsSemanticLogger::Rack::Metrics`, first in the middleware stack, records it. A
-  hijacked connection, such as a WebSocket, is not recorded. Turn off the Rails and Sidekiq metrics
-  with `config.rails_semantic_logger.metrics = false`.
+  request whose connection the application took over with a full hijack, such as a WebSocket or a
+  long poll, is not recorded, whatever status it returned, as the server ignores it; a partial hijack
+  is. A method that OpenTelemetry does not know is recorded as `_OTHER`: set
+  `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` to a comma-separated, case-sensitive list of methods to
+  replace the methods recorded by name, such as to record WebDAV's `PROPFIND`. Turn off the Rails and
+  Sidekiq metrics with `config.rails_semantic_logger.metrics = false`.
 - Record `rack.request.queue.duration`, a histogram in seconds, without dimensions, of how long each
   request waited between the proxy and the application, such as for a free Puma thread. The same
   middleware reads when the proxy received the request from its `X-Request-Start` header, or else
-  `X-Queue-Start`: the seconds, milliseconds or microseconds since the epoch, with or without a `t=`
-  before them, such as with NGINX's `proxy_set_header X-Request-Start "t=${msec}";`, or HAProxy's
-  `http-request set-header X-Request-Start t=%[date(0,ms)]`, but not `t=%[date()]%[date_us()]`, whose
-  microseconds have no leading zeros. A time that is
-  invalid, in the future, or over an hour old is ignored, and no header records nothing. The time that
-  Puma waited for a slow client to send the body (`puma.request_body_wait`) is left out. The proxy
-  must overwrite both headers, as a client can send them too.
+  `X-Queue-Start`: the seconds, milliseconds, microseconds or nanoseconds since the epoch, with or
+  without a `t=` before them, such as with NGINX's `proxy_set_header X-Request-Start "t=${msec}";`,
+  or HAProxy's `http-request set-header X-Request-Start t=%[date(0,ms)]`, but not
+  `t=%[date()]%[date_us()]`, whose microseconds have no leading zeros. A time up to a minute in the
+  future, as from a proxy whose clock is a little ahead, is recorded as no wait; one that is
+  invalid, further in the future, or over an hour old is ignored, and no header records nothing. The
+  time that Puma waited for a slow client to send the body (`puma.request_body_wait`) is left out.
+  The proxy must overwrite both headers, as a client can send them too.
 - Action Controller: record its metrics apart from its log entries, which no longer carry a
   `metric`, and rename them under `rails.action_controller`, since no OpenTelemetry convention covers
   them:
@@ -192,8 +207,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     `code.function.name` (`ArticlesController#index`), `http.response.status_code`, and `error.type`
     when the action raised. For the whole request, use `http.server.request.duration`.
   - Counters `rails.action_controller.halted_callbacks` (by `rails.action_controller.filter`),
-    `rails.action_controller.rescued_exceptions` (by `error.type`), `rails.action_controller.redirects`
-    (by `http.response.status_code` and `code.function.name`),
+    `rails.action_controller.rescued_exceptions` (by `error.type`),
+    `rails.action_controller.redirects` (by `http.response.status_code` and `code.function.name`),
     `rails.action_controller.unsafe_redirects` (by `rails.action_controller.redirect.kind`, `open` or
     `path_relative`), and `rails.action_controller.csrf_events` (by
     `rails.action_controller.csrf.reason`).
@@ -238,11 +253,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     failed, as Rails does not tell it apart. One whose callback raised once it was sent is counted
     as sent. Before Rails 8.1, a job deferred until its transaction commits is counted as sent when it
     is deferred, even if the transaction rolls back, and a skipped job that failed to be enqueued
-    before is counted as failed, as it keeps that error. For `enqueue_all`, a failed job has the class of its `enqueue_error`, else of the
-    exception that `enqueue_all` raised, else `failed`. When it raises, every job that is not marked as
-    enqueued is counted as failed, including any that the adapter had yet to try or sent unmarked. When an adapter such
-    as Sidekiq's enqueued only some jobs without saying which, the enqueued and the failed ones are
-    counted by their queue and class if all share them, else by the system and the operation alone.
+    before is counted as failed, as it keeps that error. For `enqueue_all`, a failed job has the
+    class of its `enqueue_error`, else of the exception that `enqueue_all` raised, else `failed`.
+    When it raises, every job that is not marked as enqueued is counted as failed, including any
+    that the adapter had yet to try or sent unmarked. When an adapter such as Sidekiq's enqueued
+    only some jobs without saying which, the enqueued and the failed ones are counted by their queue
+    and class if all share them, else by the system and the operation alone.
   - `messaging.client.operation.duration`, how long enqueuing took, by `messaging.operation.name`,
     `rails.active_job.adapter.name`, and `error.type` (for `enqueue_all`, the exception it raised,
     `failed` when no job was enqueued, and `partial` when only some were).
@@ -250,7 +266,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
     when a callback halted it).
   - `rails.active_job.queue.duration`, how long a job taken from its queue waited, from when it was
     due until it started.
-  - Counters `rails.active_job.retries`, `rails.active_job.exhausted_retries`,
+  - Counters `rails.active_job.retries` (the retries of a job that raised, not a continuation that
+    Active Job enqueues again after an interruption), `rails.active_job.exhausted_retries`,
     `rails.active_job.discards` (by `error.type`), `rails.active_job.interrupts` and
     `rails.active_job.resumes`, and the histogram `rails.active_job.step.duration` (by
     `rails.active_job.step.name`, `rails.active_job.step.interrupted`, and `error.type`).
@@ -264,27 +281,29 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   not recorded. The log entries no longer carry a `metric`.
 - Action Cable: log structured entries rather than Rails' text, at the levels Rails logs them: a
   fixed message, its values in the payload (`channel_class`, `action`, `broadcasting`,
-  `connection_identifier`, a subscription's `identifier`, and a request's `method`, `path`, `ip` and
-  `websocket`), the time it took as the entry's `duration` (an action performed, a message
-  transmitted or broadcast, a connection that finished), and an exception as the entry's exception,
-  in one entry rather than its message and its backtrace in two. The data that a channel transmits,
-  that is broadcast, or that an action receives is logged at `:debug`, where Rails logs it, filtered
-  by `config.filter_parameters` before anything else: as a Hash (`data`, `message`) only while it is
-  a small Hash (plain values, and an `inspect` of at most 300 characters), and otherwise as text
-  (`data_text`, `message_text`), cut short at 300 characters as Rails cut short the whole message,
-  with the length of the whole text (`data_length`, `message_length`): an Array, a number or another
-  value alone, or a large or other Hash as its `inspect`, and a String alone (such as a Turbo
-  Stream's HTML), which cannot be filtered, as it is. So a field always holds one type, whatever the
-  data. A subscription's `identifier` is bounded the same way (`identifier_text`,
-  `identifier_length`); one that is not the JSON of a Hash is logged only as `identifier_text`
-  `[FILTERED]`. An action that raised is logged as `Failed to perform ChatChannel#speak`, with its
-  `exception_class`, rather than as performed; the exception itself is logged once, by `Could not
-  execute command`, or on Rails 8.2 in Rails' own text line about the message. A command or a
-  message that a client sent is no longer logged in an error entry, as it may hold a secret: only
-  its command (`command` while it is a String of at most 300 characters, otherwise `command_text`
-  and `command_length`) and the subscription that it names. The names that a client sends, the
-  channel of a subscription class not found and an action that a channel cannot process, are bounded
-  the same way (`channel_class` or `channel_class_text`, `action` or `action_text`, with their
+  `connection_identifier`, a subscription's `subscription_identifier`, and a request's `method`,
+  `path`, `ip` and `websocket`), the time it took as the entry's `duration` (an action performed, a
+  message transmitted or broadcast, a connection that finished), and an exception as the entry's
+  exception, in one entry rather than its message and its backtrace in two. The data that a channel
+  transmits, that is broadcast, or that an action receives is logged at `:debug`, where Rails logs
+  it, filtered by `config.filter_parameters` before anything else: as a Hash (`data`, `message`)
+  only while it is a small Hash (plain values, and an `inspect` of at most 300 characters), and
+  otherwise as text (`data_text`, `message_text`), cut short at 300 characters as Rails cut short
+  the whole message, with the length of the whole text (`data_length`, `message_length`): an Array,
+  a number or another value alone, or a large or other Hash as its `inspect`, and a String alone
+  (such as a Turbo Stream's HTML), which cannot be filtered, as it is. So a field always holds one
+  type, whatever the data. A subscription's identifier is bounded the same way, as
+  `subscription_identifier` (or `subscription_identifier_text` and
+  `subscription_identifier_length`), not `identifier`, which Action View logs as a String; one that
+  is not the JSON of a Hash is logged only as `subscription_identifier_text` `[FILTERED]`. An action
+  that raised is logged as `Failed to perform ChatChannel#speak`, with its `exception_class`, rather
+  than as performed; the exception itself is logged once, by `Could not execute
+  command`, or on Rails 8.2 in Rails' own text line about the message. A command or a message that a
+  client sent is no longer logged in an error entry, as it may hold a secret: only its command
+  (`command` while it is a String of at most 300 characters, otherwise `command_text` and
+  `command_length`) and the subscription that it names. The names that a client sends, the channel
+  of a subscription class not found and an action that a channel cannot process, are bounded the
+  same way (`channel_class` or `channel_class_text`, `action` or `action_text`, with their
   `_length`). The actions, transmissions, subscription confirmations and rejections, and broadcasts
   are logged from the events that Action Cable instruments, so they are not built at all below
   `:debug`, and carry the connection's log tags (`config.action_cable.log_tags`, and those that
@@ -294,7 +313,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   structured, but it still logs as text a message that it could not handle
   (`dispatch_websocket_message`), a refused origin, a registered connection, what its subscriptions
   log, and a stream that `stop_stream_from` stops (the streams that a channel stops when it
-  unsubscribes are structured).
+  unsubscribes are structured). A WebSocket message that is not a String is logged as
+  `Couldn't handle non-string message`, with its `message_class`, on every Rails version. Each entry
+  records the application code behind it as its call site, or none: for `Performed` and
+  `Failed to perform`, the channel's action; for a message transmitted, a subscription confirmed or
+  rejected, a broadcast and a stream, the code that made it; for an error entry, where the exception
+  was raised; and for an entry about a connection, such as `Started`, none. Code that only wraps a
+  command, such as a connection's `around_command`, is never taken as the call site of an entry
+  logged while the command runs.
 - Action Cable: record `rails.action_cable.perform_action.duration`, a histogram in seconds of each
   action that a channel performed, by `code.function.name` (`ChatChannel#speak`) and `error.type`,
   and count the messages broadcast as `rails.action_cable.broadcasts` (`{broadcast}`), by
@@ -315,10 +341,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   them as `transaction.active_record`).
 - Puma: add a Puma plugin, `plugin :rails_semantic_logger` in `config/puma.rb`, which reports the
   state of Puma's thread pool each time the metrics are collected, as up-down counters:
-  `puma.thread_pool.thread.count` by `puma.thread_pool.thread.state` (`busy` or `idle`),
-  `puma.thread_pool.thread.limit` (`max_threads`), and `puma.thread_pool.pending_requests` (Puma's
-  `backlog`). In cluster mode the master reports each worker's last reading, by `puma.worker.index`,
-  when it preloads the application, Puma's default with more than one worker.
+  `puma.thread_pool.thread.count` by `puma.thread_pool.thread.state` (`busy` or `idle`; with Puma 8's
+  `max_io_threads` the busy threads can pass the limit), `puma.thread_pool.thread.limit`
+  (`max_threads`), and `puma.thread_pool.pending_requests` (Puma's `backlog`). In cluster mode the
+  master reports each worker's last reading, by `puma.worker.index`, when it preloads the
+  application, Puma's default with more than one worker.
 - Sidekiq: with `config.rails_semantic_logger.sidekiq_queue_depth = true`, report how many jobs wait
   in each queue, as the gauge `sidekiq.queue.depth`, and how long the oldest of them has waited, as
   the gauge `sidekiq.queue.latency` in seconds, by `messaging.destination.name`. Off by default, as
@@ -356,7 +383,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `SUCCEEDED` or `FAILED` text lines. The message is the command's name, such as `find`, or
   `find failed`, and the payload has the `database`, the `collection` (only for a command about a
   collection, such as `find`, `insert` or `getMore`), `command_name`, `command` (without the `$db`,
-  `lsid` and `$clusterTime` that the driver adds to every command), `server`, `request_id`,
+  `lsid`, `$clusterTime`, `txnNumber` and `signature` that the driver adds, and with each BSON number
+  as its value and each BSON timestamp as its `t` and `i`), `server`, `request_id`,
   `operation_id`, `connection_generation`, `connection_id` and `server_connection_id`, and for a
   failure, its message as `failure`; the entry's `duration` is in milliseconds. The command keeps its
   shape (its filter, sort, pipeline, projection and options), but the documents of an `insert`, the
@@ -364,7 +392,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `updates_count` and `deletes_count`, and a binary value anywhere in it as its size, such as
   `<binary 262144 bytes>`. Rather than cutting the whole text at 250 characters as the driver does,
   while the client truncates its logs (`truncate_logs`, on by default) each String in the command is
-  cut at 250 characters, and each Array at its first 100 items, followed by `<N more>`. The
+  cut at 250 characters, and each Array at its first 100 items, with the number of items left out of
+  its Arrays, when any, as `omitted_elements_count`, so that an Array keeps one type. The
   application's `config.filter_parameters` redact its keys. A sensitive command, such as an
   authentication, is logged without it, as the driver redacts it. Each client's own command log
   subscriber logs these entries, so the clients created before Rails initialized, which log through
@@ -379,27 +408,28 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   database), `db.operation.name` and `db.query.summary` (both the command's name, such as `find`, and
   never the collection), and `error.type` for a failure: the name of the server's error code, such as
   `Unauthorized`, else its number, or `_OTHER` when the server never replied. Its meter is `Mongo`, or
-  `Mongoid` with Mongoid 8 or 9. Every client's commands are recorded, those of a client given a logger
-  of its own included, from the clients created once Rails starts to initialize. The Database
+  `Mongoid` with Mongoid 8 or 9. Every client's commands are recorded, those of a client given a
+  logger of its own included, from the clients created once Rails starts to initialize. The Database
   dashboard shows them with Active Record's queries, by their name, and its process menu lists the
   processes that only use MongoDB.
-- Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a histogram in
-  seconds of every operation Solid Queue instruments, by `solid_queue.operation.name` (`claim`,
-  `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries no longer
-  carry a `metric`.
+- Solid Queue: record `solid_queue.operation.duration` (was `rails.solid_queue.<event>`), a
+  histogram in seconds of every operation Solid Queue instruments, by `solid_queue.operation.name`
+  (`claim`, `start_process`, ...) and `error.type`, whatever level it is logged at. The log entries
+  no longer carry a `metric`.
 - Solid Queue: write the last log entries and metrics of each Solid Queue process as it shuts down
-  gracefully. Solid Queue ends the processes that it forks, and Puma's plugin the supervisor that it
-  forks, with `exit!`, which skips Semantic Logger's flush at exit, so they were lost at every deploy or
-  restart. It flushes as the flush at exit does, with `SemanticLogger.flush(exiting: true)`, so that an
-  outage of a destination does not hold up the shutdown. A flush that fails is reported to Semantic
+  gracefully. From Solid Queue 1.7.2, Solid Queue ends the processes that it forks, and Puma's plugin
+  the supervisor that it forks, with `exit!`, which skips Semantic Logger's flush at exit, so they
+  were lost at every deploy or restart. It flushes as the flush at exit does, with
+  `SemanticLogger.flush(exiting: true)`, so that an outage of a destination does not hold up the
+  shutdown. A flush that fails, or its check of whether the process ends, is reported to Semantic
   Logger's internal logger rather than raised, so the process still ends with `exit!`, and keeps the
   exception of its shutdown. A process that Solid Queue terminates at once, such as after its
   `shutdown_timeout`, still loses them.
 - Solid Queue: count, as `solid_queue.failed_claimed_jobs`, the jobs that Solid Queue failed because
   the process that claimed them died or stopped, by `error.type`, such as
-  `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one. No Active Job metric counts them, as they never
-  finished performing, and `solid_queue.operation.duration` counts the operation once, however many
-  jobs it failed.
+  `SolidQueue::Processes::ProcessPrunedError`, or `_OTHER` for an event without one. No Active Job
+  metric counts them, as they never finished performing, and `solid_queue.operation.duration` counts
+  the operation once, however many jobs it failed.
 - Solid Queue: with `config.rails_semantic_logger.solid_queue_queue_depth = true`, report how many
   jobs are ready to run in each queue, as the gauge `solid_queue.queue.depth`, and how long the oldest
   of them has waited, as the gauge `solid_queue.queue.latency` in seconds, by
@@ -439,10 +469,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   a controller without a logger of its own, such as an `ActionController::Metal` one, are named after
   it rather than `Rails`, and `Rails.logger.level` no longer applies to them: set their own logger's
   level. A controller under `ActionController::Base` already logged through its own logger.
-- The cache store gets the logger `ActiveSupport::Cache::Store`, a `SemanticLogger::DebugAsTraceLogger`.
-  Rails logs each cache operation through it, such as `Cache read: <key>`, which it logs at `:trace`
-  rather than `:debug`, so that these lines appear only at `:trace`. The errors that a cache store
-  swallows, such as a Redis or Memcached one, are now logged at `:error`.
+- The cache store gets the logger `ActiveSupport::Cache::Store`, a
+  `SemanticLogger::DebugAsTraceLogger`. Rails logs each cache operation through it, such as
+  `Cache read: <key>`, which it logs at `:trace` rather than `:debug`, so that these lines appear
+  only at `:trace`. The errors that a cache store swallows, such as a Redis or Memcached one, are
+  now logged at `:error`.
 - With `replace_solid_queue_logger = false`, no Solid Queue metrics are recorded, as no Sidekiq ones
   are with `replace_sidekiq_logger = false`: they are recorded through its logger.
 - Action View: the `Rendering` entry of a template rendered within a layout includes the layout,
@@ -461,12 +492,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `:error`. The Rails console still records them at its log level, whatever was set.
 - The entries that Rails' own text log subscribers log, with `config.rails_semantic_logger.semantic =
   false`, and those of other gems' `ActiveSupport::LogSubscriber`s, record the application code behind
-  them as their call site, such as the template that ran a query, or none, rather than the subscriber's
-  own frame, such as `log_subscriber.rb:158 ActiveSupport::LogSubscriber#info`. Rails' `Started` line
-  records none, as it does with `semantic` on. Nor does any entry, whether this gem's subscribers or
-  Rails' log it, that is logged while the router dispatches a request, such as Rails' `Completed`
-  line, or an exception that Rails raised while it ran the route, when no application code inside the
-  route is behind it: the application's Rack middleware around the router did not cause it.
+  them as their call site, such as the template that ran a query, or none, rather than the
+  subscriber's own frame, such as `log_subscriber.rb:158 ActiveSupport::LogSubscriber#info`. Rails'
+  `Started` line records none, as it does with `semantic` on. Nor does any entry, whether this gem's
+  subscribers or Rails' log it, that is logged while the router dispatches a request, such as Rails'
+  `Completed` line, or an exception that Rails raised while it ran the route, when no application
+  code inside the route is behind it: the application's Rack middleware around the router did not
+  cause it.
 - Active Record: a query's entry no longer carries a backtrace of its own: its call site says where
   the query ran, the file, line, and method of the application code that ran it. It carried that
   code's backtrace while `SemanticLogger.backtrace_level` was `:debug` or below, which Semantic
@@ -508,11 +540,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   no queue. Update a log search or alert that matches the old text.
 - Active Job: payload fields are named as Rails 8.1's structured events name them: `wait_seconds`
   (was `wait`), `step` (was `step_name`), `cursor` (was `step_cursor`), and the `job_count` (was
-  `total_count`) and new `failed_enqueue_count` and `enqueued_classes` of `perform_all_later`. New fields record what only
-  the message said: `aborted: true` when a callback halted the enqueue or the perform, `resumed` when
-  a step starts, `interrupted: true` when a step is interrupted, and the `description` of an
-  interrupt or a resume. A job that does not log its arguments has no `arguments` field, rather than
-  an empty one.
+  `total_count`) and new `failed_enqueue_count` and `enqueued_classes` of `perform_all_later`. New
+  fields record what only the message said: `aborted: true` when a callback halted the enqueue or
+  the perform, `resumed` when a step starts, `interrupted: true` when a step is interrupted, and the
+  `description` of an interrupt or a resume. A job that does not log its arguments has no
+  `arguments` field, rather than an empty one.
 - Action Mailer: the time a delivery or a mailer action took is the entry's own `duration`, as every
   other component's is, rather than a payload `duration` and text in the message, and the message id
   is only in the payload's `message_id`: `Delivered mail <abc@mail> (4.2ms)` is now `Delivered mail`,
@@ -520,10 +552,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped delivery of mail <abc@mail> as ...` is now `Skipped delivery of mail as ...`, and
   `UserMailer#welcome: processed outbound mail in 4.2ms` is now
   `UserMailer#welcome: processed outbound mail`.
-- Sidekiq: the `Job raised exception` entry, and every other entry of the error handler, no longer logs
-  the job's arguments: its `job` payload leaves out `args`, which hold an Active Job job's arguments
-  even when the job sets `log_arguments = false`, and the raw job that Sidekiq could not parse
-  (`jobstr`) is left out.
+- Sidekiq: the `Job raised exception` entry, and every other entry of the error handler, no longer
+  logs the job's arguments: its `job` payload leaves out `args`, which hold an Active Job job's
+  arguments even when the job sets `log_arguments = false`, and the raw job that Sidekiq could not
+  parse (`jobstr`) is left out.
 - Sidekiq: log the exceptions that Sidekiq reports outside a job, at `:error`, such as those of its
   scheduled job poller and its processor, which it reports with no context, and of its lifecycle
   events, those that it reports about a job after it ran, such as from a `sidekiq_retries_exhausted`
@@ -544,13 +576,14 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped #perform`. Sidekiq's `Job raised exception` entry, which it logs after the job's logging
   context has ended, has the job's named tags again, such as its `jid`, and its payload no longer
   repeats the message as `context`.
-- Sidekiq: the entries about a job that Active Job runs, such as `Start #perform`, also have its Active
-  Job `job_id` as a named tag, so that the Logs dashboard's job id filter finds them by either id.
-- The Logs dashboard's job filter also finds the entries logged while a Sidekiq job runs, Sidekiq's own
-  such as `Start #perform` and `Completed #perform` included, and its `Job raised exception`, by the
-  job's class that Sidekiq tags them with as `class`, that of a job that Active Job runs on Sidekiq
-  included. An entry about another job, such as one that the job enqueues, is still found under that
-  other job only.
+- Sidekiq: the entries about a job that Active Job runs, such as `Start #perform`, also have its
+  Active Job `job_id` as a named tag, so that the Logs dashboard's job id filter finds them by
+  either id.
+- The Logs dashboard's job filter also finds the entries logged while a Sidekiq job runs, Sidekiq's
+  own such as `Start #perform` and `Completed #perform` included, and its `Job raised exception`, by
+  the job's class that Sidekiq tags them with as `class`, that of a job that Active Job runs on
+  Sidekiq included. An entry about another job, such as one that the job enqueues, is still found
+  under that other job only.
 - Active Job: every entry logged while a job performs, what the job logs itself included, has the
   named tags `job_class` and `job_id`, rather than Rails' positional tags `ActiveJob`, the job's
   class, and its id.
@@ -583,7 +616,8 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   than with the absolute path of every gem. `SemanticLogger.backtrace_cleaner` is now a
   `RailsSemanticLogger::BacktraceCleaner` that wraps `Rails.backtrace_cleaner`, and has only
   `#clean(backtrace)`: add silencers and filters to `Rails.backtrace_cleaner`, as
-  `config/initializers/backtrace_silencers.rb` does, rather than to `SemanticLogger.backtrace_cleaner`.
+  `config/initializers/backtrace_silencers.rb` does, rather than to
+  `SemanticLogger.backtrace_cleaner`.
 - Active Record: log slow queries where `:debug` is not logged, as in production, with
   `config.rails_semantic_logger.slow_query_duration = 500` (milliseconds): a query that takes at
   least that long is logged at `:warn`, or `config.rails_semantic_logger.slow_query_log_level`
@@ -628,7 +662,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Action Controller: the `Filter chain halted`, `rescue_from`, `Sent file`, `Sent data`, fragment
   and page cache, and path relative redirect entries are named after the controller that processes
   the action, as the request's other entries are, rather than `ActionController::Base`, so that a
-  controller's logger level silences them too.
+  controller's logger level silences them too. When an action processes another controller's action
+  in the same thread, the outer action's later entries are named after the outer controller again.
+  `Unpermitted parameters` is named after the controller that its event names. An
+  entry logged once the action has returned, such as while its body streams, is still named
+  `ActionController::Base`.
 - Action Controller: `ActionController::Parameters` in the `Completed` payload are logged as a Hash
   without the internal params (`controller`, `action`, `format`, `_method`, `only_path`), and every
   uploaded file in the params, at any depth, is logged as its `inspect`, not only a top-level `file`.
@@ -649,10 +687,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   logger's level leaves out.
 - Action Mailer: a failed delivery (`Error delivering mail`) is logged at `:error` whatever the
   logger's level, where it was logged only while Action Mailer's logger logged at `:debug`. The
-  encoded `mail`, and a delivery that succeeded or was skipped, are still logged only at `:debug`.
+  mail's `subject`, addresses (`to`, `from`, `cc`, `bcc`), `date` and encoded `mail`, and a delivery
+  that succeeded or was skipped, are still logged only at `:debug`, as Rails logs them, so that below
+  `:debug` a failed delivery names the mail by its `message_id` alone.
 - Action Mailer: the mailer's `args` are no longer logged, as Rails never logs them, and they could
   hold secrets that `config.filter_parameters` does not redact. **Log output change.**
-- Action Cable: the error entries record no call site, which was a frame inside Rails Semantic Logger.
 - Action Cable: up to Rails 8.1, a subscribe command for a subscription that the connection already
   has is ignored, as Action Cable ignores it, rather than logged as `Subscription class not found`
   when its channel cannot be found.
@@ -666,8 +705,34 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   Mongoid is listed after Rails Semantic Logger in the `Gemfile` too.
 - The `rails server` patch replaces Rails' private `log_to_stdout` without a "method redefined"
   warning.
-- Solid Queue: the flush of the log as a Solid Queue process ends never raises from its check of
-  whether the process ends.
+- Rails 8.2: an exception raised while a template streams (`render stream: true`) is reported to
+  Rails' error reporter, as Rails 8.2 does, so that error services that subscribe to `Rails.error`
+  receive it, and is still logged as a fatal entry with the exception.
+- Entries logged while the server iterates a response body, such as a streamed template,
+  `send_stream`, or any lazy body, carry the request's tags (`config.log_tags`, such as
+  `request_id`), which are removed when the server closes the body, or when the application raises,
+  as Rails' own Rack logger does. They were removed as the application returned.
+- A request with an HTTP method that Rails does not know, such as `DEBUG`, no longer gets a 500 from
+  the Rack logger while the `Started` entry is logged (in development, or with `started` on): the
+  entry logs the method as the client sent it, and Rails answers with its 405.
+- `config.log_tags` set in `config/initializers` apply to the requests' entries, as they do to Rails'
+  own Rack logger.
+- A setting that Rails Semantic Logger has already read, such as `semantic` or `metrics` set in
+  `config/initializers`, or `started` once the application has booted, is ignored with its warning,
+  and keeps the value it had, as is an appenders block run once the logger is initialized. The value
+  was stored and partly applied: a late `semantic = false` kept this gem's Rack logger beside Rails'
+  text log subscribers, and a late `add_server` replaced the default screen appender, while a late
+  `add` was never created.
+- Sidekiq 7.0 to 7.1.4: the error handler no longer logs Sidekiq's configuration (`_config`), which
+  the JSON formatter could not write, so that the whole entry was lost, and reads from it the job
+  logger that Sidekiq runs. An exception that Sidekiq reports without a context, such as in its
+  scheduled job poller, is logged as `Sidekiq raised exception`, rather than with no message.
+- Bugsnag: what `config/initializers` set on Bugsnag's logger, such as its level, or another logger
+  that they give Bugsnag, is kept: the engine gave Bugsnag a new logger once the application had
+  initialized. When Bugsnag is listed after Rails Semantic Logger in the `Gemfile`, Bugsnag's logger
+  was `Rails.logger` while `config/initializers` ran, so a level set on it changed `Rails.logger`'s.
+- The Action Cable logger proxy and ActiveModelSerializers patches no longer print "method redefined"
+  warnings under `ruby -w`.
 - Removed the unused `extensions/active_support/tagged_logging.rb`.
 - Grafana: the Metrics dashboard's "Latest value by dimensions" shows the highest reading of the
   processes for a gauge, rather than their average; the Rails dashboard's "Request rate by status"

@@ -1,21 +1,23 @@
 # Writes what Semantic Logger holds when a Solid Queue process that ends its own process has shut down.
 #
-# Solid Queue ends each process that it forks, its workers, dispatchers and schedulers, with exit!, as
-# Puma's plugin ends the supervisor that it forks, which skips the at-exit hooks, and so Semantic
-# Logger's flush at exit: the last log entries of each process, and the metrics recorded since the
-# last interval, were lost at every deploy or restart. Solid Queue instruments `shutdown_process` as
-# the last thing a process does, so the flush follows it, once every subscriber has logged and
-# recorded it, whether or not it raised. It flushes as the flush at exit does, so that an outage of a
-# destination does not hold up the shutdown until Solid Queue, or Puma, gives up on the process.
+# From Solid Queue 1.7.2, Solid Queue ends each process that it forks, its workers, dispatchers and
+# schedulers, with exit!, as Puma's plugin ends the supervisor that it forks, which skips the at-exit
+# hooks, and so Semantic Logger's flush at exit: the last log entries of each process, and the metrics
+# recorded since the last interval, were lost at every deploy or restart. Solid Queue instruments
+# `shutdown_process` as the last thing a process does, so the flush follows it, once every subscriber
+# has logged and recorded it, whether or not it raised. It flushes as the flush at exit does, so that
+# an outage of a destination does not hold up the shutdown until Solid Queue, or Puma, gives up on the
+# process.
 #
 # Only a Solid Queue process that ends its own process: a supervisor that runs on its own, such as one
 # that `bin/jobs` starts, or that Puma's plugin forks (`solid_queue_mode :fork`, its default), or a
 # process forked from its supervisor. The workers, dispatchers and schedulers that a supervisor runs as
 # threads, and the supervisor that Puma's plugin runs in the Puma process (`solid_queue_mode :async`),
-# shut down in a process that goes on running, which must not flush as if it were exiting. A
-# supervisor that ends with exit, such as one that `bin/jobs` starts, flushes at exit too, which is
-# harmless. The supervisor of Solid Queue 1.0 to 1.2 has no `standalone?`: it always runs on its own,
-# and ends with exit, even the one that Puma's plugin forks, so it is left to the flush at exit.
+# shut down in a process that goes on running, which must not flush as if it were exiting. A process
+# that ends with exit, such as a supervisor that `bin/jobs` starts, or a forked one before Solid Queue
+# 1.7.2, flushes at exit too, which is harmless. The supervisor of Solid Queue 1.0 to 1.2 has no
+# `standalone?`: it always runs on its own, and ends with exit, even the one that Puma's plugin forks,
+# so it is left to the flush at exit.
 #
 # A flush that fails, or the check of whether to flush, is reported, never raised: both run in an
 # `ensure`, so an exception would replace the one that shutting the process down raised, and in a

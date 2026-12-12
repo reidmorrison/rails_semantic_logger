@@ -19,6 +19,9 @@ module RailsSemanticLogger
     class LogSubscriber < ::ActiveSupport::LogSubscriber
       include RailsSemanticLogger::SilencedBelowLevel
 
+      # The application's, to find the application code behind an entry (see #call_site).
+      class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
+
       # Action Cable logs each of these events at :debug only, before it happens, so they are logged at
       # :debug, as it finishes, with how long it took.
       LOG_LEVELS = %w[
@@ -31,22 +34,23 @@ module RailsSemanticLogger
       # is logged once, with its backtrace, unless the channel's `rescue_from` handled it: up to Rails
       # 8.1 by the "Could not execute command" entry (Subscriptions patch), and on Rails 8.2 by Rails'
       # own "Could not handle incoming message" text line, unless the connection's `rescue_from`
-      # handled it.
+      # handled it. The entry records where the channel defines the action (see #action_call_site).
       def perform_action(event)
         return unless logger.debug?
 
         payload   = event.payload
         exception = payload[:exception]
         logger.debug(
-          message:  "#{exception ? 'Failed to perform' : 'Performed'} #{payload[:channel_class]}##{payload[:action]}",
-          payload:  {
+          message:   "#{exception ? 'Failed to perform' : 'Performed'} #{payload[:channel_class]}##{payload[:action]}",
+          payload:   {
             channel_class:   payload[:channel_class],
             action:          payload[:action],
             **arguments(payload[:data]),
             exception_class: exception&.first,
             gc_time:         event.gc_time.round(2)
           }.compact,
-          duration: event.duration
+          duration:  event.duration,
+          call_site: action_call_site(payload)
         )
       end
 
@@ -58,13 +62,14 @@ module RailsSemanticLogger
 
         payload = event.payload
         logger.debug(
-          message:  "#{payload[:channel_class]} transmitted",
-          payload:  {
+          message:   "#{payload[:channel_class]} transmitted",
+          payload:   {
             channel_class: payload[:channel_class],
             via:           payload[:via],
             **LoggedData.payload(:data, payload[:data], filter)
           }.compact,
-          duration: event.duration
+          duration:  event.duration,
+          call_site: call_site
         )
       end
 
@@ -88,12 +93,13 @@ module RailsSemanticLogger
 
         payload = event.payload
         logger.debug(
-          message:  "Broadcast",
-          payload:  {
+          message:   "Broadcast",
+          payload:   {
             broadcasting: payload[:broadcasting],
             **LoggedData.payload(:message, payload[:message], filter)
           }.compact,
-          duration: event.duration
+          duration:  event.duration,
+          call_site: call_site
         )
       end
 
@@ -104,13 +110,36 @@ module RailsSemanticLogger
 
         payload = event.payload
         logger.debug(
-          message:  "#{payload[:channel_class]} transmitted the subscription #{kind}",
-          payload:  {
+          message:   "#{payload[:channel_class]} transmitted the subscription #{kind}",
+          payload:   {
             channel_class: payload[:channel_class],
             **LoggedData.identifier_payload(payload[:identifier], filter)
           }.compact,
-          duration: event.duration
+          duration:  event.duration,
+          call_site: call_site
         )
+      end
+
+      # Returns the call site of an entry logged at :debug, or nil when the entry records none (see
+      # RailsSemanticLogger.call_site?): the application code on the stack, such as a channel's action
+      # that transmitted a message, or the code that broadcast one (see
+      # RailsSemanticLogger::ApplicationFrame.on_stack), else false, so that the entry records no call
+      # site rather than Active Support's or Action Cable's frame, as for a subscription that Action
+      # Cable confirms, or a message that it transmits from a broadcasting that a channel streams from.
+      def call_site
+        return unless RailsSemanticLogger.call_site?(logger, :debug)
+
+        RailsSemanticLogger::ApplicationFrame.on_stack(backtrace_cleaner).call_site || false
+      end
+
+      # Returns the call site of the entry of a performed action, or nil when the entry records none:
+      # where the channel defines the action (see RailsSemanticLogger.method_call_site), since the
+      # action has returned once the event is logged, else false.
+      def action_call_site(payload)
+        return unless RailsSemanticLogger.call_site?(logger, :debug)
+
+        channel = payload[:channel_class].is_a?(String) ? payload[:channel_class].safe_constantize : nil
+        (channel && payload[:action] && RailsSemanticLogger.method_call_site(channel, payload[:action])) || false
       end
 
       # The payload fields of the arguments of an action (see LoggedData), without the name of the

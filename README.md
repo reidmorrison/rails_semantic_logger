@@ -42,7 +42,7 @@ An **appender** is a destination for log output: a file, standard out, a central
 | Method | Created when… | Default destination |
 |--------|---------------|---------------------|
 | `add` | Always, during Rails initialization | (you must specify one) |
-| `add_server` | Only when serving requests: `rails server`, Sidekiq in server mode, or a Delayed Job worker that prints to stdout (other servers call `RailsSemanticLogger.add_server_appenders` from their boot hook) | `$stdout` |
+| `add_server` | Only when serving: `rails server` where Rails logs to stdout (in development unless daemonized, or with `--log-to-stdout`), Sidekiq in server mode, or a Delayed Job worker that prints to stdout (other servers call `RailsSemanticLogger.add_server_appenders` from `config.ru`, after `require_relative "config/environment"`) | `$stdout` |
 | `add_console` | Only inside a `rails console` session | `$stderr` |
 
 The arguments to all three are exactly the arguments to `SemanticLogger.add_appender`, so anything Semantic Logger can log to, any of these can declare.

@@ -40,11 +40,11 @@ class ActionMailerTest < Minitest::Test
           messages[1],
           level:            :info,
           name:             "ActionMailer::Base",
-          message_includes: Rails::VERSION::MAJOR >= 6 ? "Delivered mail" : "Skipped delivery",
+          message_includes: "Delivered mail",
           payload_includes: {
             event_name:         "deliver.action_mailer",
             mailer:             "ActionMailerTest::MyMailer",
-            perform_deliveries: Rails::VERSION::MAJOR >= 6 ? true : nil,
+            perform_deliveries: true,
             subject:            "test",
             to:                 ["test@test.com"],
             from:               ["test@test.com"]
@@ -121,6 +121,32 @@ class ActionMailerTest < Minitest::Test
           refute events.first.payload.key?(:duration), events.first.payload
         end
 
+        it "logs a failed delivery as an error when the logger level is above debug, without the mail" do
+          logger    = SemanticLogger::Test::CaptureLogEvents.new(level: :error)
+          exception = StandardError.new("boom")
+          event     = deliver_event(message_id: "<abc@mail>", exception_object: exception, mail: "To: a@b.c")
+
+          ActionMailer::Base.stub(:logger, logger) { subscriber.deliver(event) }
+
+          assert_equal 1, logger.events.count, logger.events
+          assert_semantic_logger_event(
+            logger.events.first,
+            level:            :error,
+            message:          "Error delivering mail",
+            exception:        exception,
+            payload_includes: {message_id: "<abc@mail>"}
+          )
+          refute logger.events.first.payload.key?(:mail), logger.events.first.payload
+        end
+
+        it "includes the encoded mail of a failed delivery while the logger logs at debug" do
+          error  = StandardError.new("boom")
+          event  = deliver_event(message_id: "<abc@mail>", exception_object: error, mail: "To: a@b.c")
+          events = semantic_logger_events(klass: ActionMailer::Base) { subscriber.deliver(event) }
+
+          assert_equal "To: a@b.c", events.first.payload[:mail]
+        end
+
         it "includes the encoded mail in the payload" do
           encoded = "To: test@test.com\r\nSubject: test\r\n\r\nHello"
           event   = deliver_event(message_id: "<abc@mail>", perform_deliveries: true, mail: encoded)
@@ -130,7 +156,7 @@ class ActionMailerTest < Minitest::Test
           assert_equal encoded, events.first.payload[:mail]
         end
 
-        it "is silenced when the logger level is above debug" do
+        it "does not log a delivery when the logger level is above debug" do
           logger = SemanticLogger::Test::CaptureLogEvents.new(level: :info)
           event  = deliver_event(message_id: "<abc@mail>", perform_deliveries: true)
 
@@ -170,10 +196,6 @@ class ActionMailerTest < Minitest::Test
     end
 
     describe "Logging::LogSubscriber" do
-      before do
-        skip "Older rails does not support ActiveSupport::Notification" unless defined?(ActiveSupport::Notifications)
-      end
-
       let(:subscriber) { RailsSemanticLogger::ActionMailer::LogSubscriber.new }
 
       let(:event) do
@@ -193,16 +215,24 @@ class ActionMailerTest < Minitest::Test
         MyMailer.some_email(to: "test@test.com", from: "test@test.com", subject: "test")
       end
 
-      %i[deliver process].each do |method|
+      {deliver: "deliver.action_mailer", process: "process.action_mailer"}.each do |method, name|
         describe "##{method}" do
-          specify do
-            assert ActionMailer::Base.logger.info
-            subscriber.public_send(method, event)
+          let(:event_name) { name }
+
+          it "logs an entry with the event's fields" do
+            messages = semantic_logger_events { subscriber.public_send(method, event) }
+
+            assert_equal 1, messages.count, messages
+            assert_semantic_logger_event(
+              messages[0],
+              name:             "ActionMailer::Base",
+              payload_includes: {event_name: name, mailer: "MyMailer", action: :some_email}
+            )
           end
         end
       end
 
-      describe "ActiveJob::Logging::LogSubscriber::EventFormatter" do
+      describe "ActionMailer::LogSubscriber::EventFormatter" do
         let(:formatter) do
           RailsSemanticLogger::ActionMailer::LogSubscriber::EventFormatter.new(event: event)
         end
@@ -218,14 +248,14 @@ class ActionMailerTest < Minitest::Test
           end
         end
 
-        # Rails' process event names only the mailer, the action and its arguments.
+        # Rails' process event names only the mailer, the action and its arguments, which Rails never
+        # logs.
         describe "of a process event" do
           let(:event_name) { "process.action_mailer" }
           let(:payload) { {mailer: "MyMailer", action: :some_email, args: [42]} }
 
-          it "has only the fields that the event has" do
-            assert_equal %i[event_name mailer action args], formatter.payload.keys
-            assert_equal "[42]", formatter.payload[:args]
+          it "has only the fields that the event has, without the arguments" do
+            assert_equal %i[event_name mailer action], formatter.payload.keys
           end
         end
 
@@ -240,61 +270,6 @@ class ActionMailerTest < Minitest::Test
             it "is converted to a UTC time" do
               assert_equal Time.utc(2026, 6, 25, 12, 0, 0), formatter.payload[:date]
               assert_equal "UTC", formatter.payload[:date].zone
-            end
-          end
-        end
-
-        describe "args" do
-          describe "when there are no args" do
-            let(:payload) { {mailer: "MyMailer"} }
-
-            it "is nil" do
-              assert_nil formatter.payload[:args]
-            end
-          end
-
-          describe "with nested args" do
-            let(:payload) { {mailer: "MyMailer", args: [{"a" => 1, "b" => [2, 3]}]} }
-
-            it "is JSON with the structure preserved" do
-              assert_equal [{"a" => 1, "b" => [2, 3]}], JSON.parse(formatter.payload[:args])
-            end
-
-            it "is on one line, so that a text log entry stays on one line" do
-              assert_equal '[{"a":1,"b":[2,3]}]', formatter.payload[:args]
-            end
-          end
-
-          describe "with a String that is not valid UTF-8" do
-            let(:payload) { {mailer: "MyMailer", args: ["\xFF".b, {"name" => "caf\xC3".b}, "café".b]} }
-
-            it "replaces only the bytes that are not UTF-8, rather than raising" do
-              assert_equal ["\uFFFD", {"name" => "caf\uFFFD"}, "café"], JSON.parse(formatter.payload[:args])
-            end
-          end
-
-          describe "with a GlobalID record" do
-            let(:record) do
-              Sample.new.tap { |s| s.id = 99 }
-            end
-            let(:payload) { {mailer: "MyMailer", args: [record]} }
-
-            it "converts the record to a global id" do
-              assert_equal ["gid://dummy/Sample/99"], JSON.parse(formatter.payload[:args])
-            end
-          end
-
-          describe "with a record that cannot be converted to a global id" do
-            let(:record) { Sample.new }
-            let(:payload) { {mailer: "MyMailer", args: [record]} }
-
-            it "falls back to the argument itself" do
-              # Sample.new has no id, so to_global_id raises and the record is returned as-is
-              # rather than being converted to a "gid://" string.
-              parsed = JSON.parse(formatter.payload[:args]).first
-
-              assert_includes parsed.to_s, "Sample"
-              refute_includes parsed.to_s, "gid://"
             end
           end
         end

@@ -18,17 +18,27 @@ module RailsSemanticLogger
       # The application's, to find the application code that sent the mail.
       class_attribute :backtrace_cleaner, default: ::Rails.backtrace_cleaner
 
-      def deliver(event)
-        # Rails gates this event with `subscribe_log_level :deliver, :debug`, so the upstream
-        # subscriber only runs when the logger is at debug level (or lower). Match that here.
-        return unless logger.debug?
+      # The highest level at which each event can be logged: :error for a delivery, whose failure is
+      # an error, though one that succeeded is logged only at :debug, and :debug for a mailer action.
+      LOG_LEVELS = {"deliver.action_mailer" => :error, "process.action_mailer" => :debug}.freeze
 
+      # Rails logs a delivery only while its logger logs at :debug (`subscribe_log_level :deliver,
+      # :debug`), a failure included. This subscriber logs a failed delivery as an error whatever the
+      # level, while a delivery that succeeded or was skipped is logged, at :info as Rails logs it,
+      # only while the logger logs at :debug. The encoded mail is logged only while the logger logs at
+      # :debug, as Rails logs it.
+      def deliver(event)
         ex = event.payload[:exception_object]
         if ex
           log_with_formatter event: event, level: :error do |_fmt|
-            {message: "Error delivering mail", exception: ex, duration: event.duration}
+            {
+              message:   "Error delivering mail",
+              exception: ex,
+              duration:  event.duration,
+              payload:   logger.debug? ? {mail: event.payload[:mail]}.compact : {}
+            }
           end
-        else
+        elsif logger.debug?
           message =
             if event.payload[:perform_deliveries]
               "Delivered mail"
@@ -36,18 +46,15 @@ module RailsSemanticLogger
               "Skipped delivery of mail as `perform_deliveries` is false"
             end
 
-          log_with_formatter event: event do |_fmt|
-            {message: message, duration: event.duration}
+          log_with_formatter event: event, level: :info do |_fmt|
+            {message: message, duration: event.duration, payload: {mail: event.payload[:mail]}.compact}
           end
         end
       end
 
       # An email was generated.
       def process(event)
-        # Rails gates this event with `subscribe_log_level :process, :debug` and emits the message
-        # at debug level. Match both the gating and the level here.
-        return unless logger.debug?
-
+        # Logged at :debug, as Rails logs it.
         mailer = event.payload[:mailer]
         action = event.payload[:action]
         log_with_formatter event: event, level: :debug do |_fmt|
@@ -66,9 +73,9 @@ module RailsSemanticLogger
           @event = event
         end
 
-        # The fields that the event has: the process event names only the mailer, its action and its
-        # arguments, and the deliver event neither the action nor the arguments, so a field that the
-        # event lacks is left out, rather than logged as nil.
+        # The fields that the event has: the process event names only the mailer and its action, and
+        # the deliver event not the action, so a field that the event lacks is left out, rather than
+        # logged as nil. The mailer's arguments are never logged, as Rails never logs them.
         def payload
           p = event.payload
           {}.tap do |h|
@@ -83,10 +90,6 @@ module RailsSemanticLogger
             h[:bcc]                = p[:bcc]
             h[:cc]                 = p[:cc]
             h[:date]               = date
-            # Rails dumps the full encoded message at debug level via `debug { event.payload[:mail] }`.
-            # The `deliver` event is debug-gated, so include it here whenever it is present.
-            h[:mail]               = p[:mail]
-            h[:args]               = formatted_args
           end.compact
         end
 
@@ -105,17 +108,14 @@ module RailsSemanticLogger
         def action
           event.payload[:action]
         end
-
-        def formatted_args
-          return unless event.payload[:args].present?
-
-          RailsSemanticLogger::LoggedArguments.json(event.payload[:args])
-        end
       end
 
       # The block returns the entry's :message, an optional :exception and :duration, and an optional
       # :payload of fields of its own, merged on top of the event's fields.
-      def log_with_formatter(event:, level: :info)
+      # Builds nothing when the logger would not log the entry.
+      def log_with_formatter(event:, level:)
+        return unless logger.public_send(:"#{level}?")
+
         fmt   = EventFormatter.new(event: event)
         msg   = yield fmt
         extra = msg.delete(:payload) || {}
@@ -143,10 +143,8 @@ module RailsSemanticLogger
         ::ActionMailer::Base.logger
       end
 
-      # Both of its events, a delivery and a mailer action, are logged only while the logger logs at
-      # :debug, as Rails does.
-      def log_level_of(_name)
-        :debug
+      def log_level_of(name)
+        LOG_LEVELS[name]
       end
     end
   end

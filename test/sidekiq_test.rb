@@ -681,15 +681,75 @@ exception: ArgumentError)
         end
 
         # Sidekiq's scheduled job poller and processor report their exceptions with no context.
-        it "logs the exception of an empty context at error" do
+        it "logs the exception of an empty context at error, with a fixed message" do
           exception = IOError.new("connection lost")
           messages  = semantic_logger_events do
             RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(exception, {}, Sidekiq.default_configuration)
           end
 
           assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
-          assert_semantic_logger_event(messages[0], level: :error, name: "Sidekiq", exception: exception)
+          assert_semantic_logger_event(messages[0], level: :error, name: "Sidekiq", message: "Sidekiq raised exception",
+                                                    exception: exception)
           assert_nil messages[0].payload
+        end
+
+        # As Sidekiq reports the exception of a load hook, by the hook's name.
+        it "logs the rest of a context without a message in the payload, with a fixed message" do
+          exception = ArgumentError.new("boom")
+          messages  = semantic_logger_events do
+            RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+              exception, {hook: :api}, Sidekiq.default_configuration
+            )
+          end
+
+          assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+          assert_semantic_logger_event(
+            messages[0],
+            level:     :error,
+            name:      "Sidekiq",
+            message:   "Sidekiq raised exception",
+            payload:   {hook: :api},
+            exception: exception
+          )
+        end
+
+        # Sidekiq 7.0 to 7.1.4 call each handler with two arguments, after adding their config to the context.
+        describe "called with Sidekiq's config in the context" do
+          let(:config) do
+            Sidekiq::Config.new.tap { |config| config[:job_logger] = Sidekiq::JobLogger }
+          end
+
+          it "reads the job logger from that config, and never logs the config" do
+            exception = ArgumentError.new("boom")
+            messages  = semantic_logger_events do
+              RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(
+                exception, {context: "Job raised exception", job: job_hash, _config: config}
+              )
+            end
+
+            assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+            # Sidekiq's own job logger, which the config names, does not log the job's exception.
+            assert_semantic_logger_event(
+              messages[0],
+              level:      :error,
+              message:    "Job raised exception",
+              named_tags: {jid: "123", class: "SimpleJob", queue: "default"},
+              payload:    {job: job_hash.except("args")},
+              exception:  exception
+            )
+          end
+
+          it "logs no payload for a context that holds only the config" do
+            exception = IOError.new("connection lost")
+            messages  = semantic_logger_events do
+              RailsSemanticLogger::Sidekiq::Defaults::ERROR_HANDLER.call(exception, {_config: config})
+            end
+
+            assert_equal 1, messages.count, -> { messages.collect(&:to_h).ai }
+            assert_semantic_logger_event(messages[0], level: :error, message: "Sidekiq raised exception",
+                                                      exception: exception)
+            assert_nil messages[0].payload
+          end
         end
 
         # The job logger never saw it: Sidekiq reports it after the job ran.

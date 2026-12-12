@@ -167,12 +167,13 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `ActionController::Base.logger`, which Rails 8.2's own subscriber logs it through too. Rails'
   `ActionDispatch::LogSubscriber` was not replaced, so it was logged as the text lines
   `Redirected to <location>` and `Completed 301 Moved Permanently in 0ms` through the Rails logger.
-  On Rails 8.1+ with `ActionDispatch.verbose_redirect_logs`, where the routes declare the redirect
-  is the entry's call site, at any level, rather than a `↳` line. Its subscriber is silenced while
-  `ActionController::Base.logger` does not log `:info`. The redirect's request is already recorded
-  in `http.server.request.duration`, with its route and status, so it adds no metric. A redirect
-  whose block raised is not logged, as it redirected nowhere. In an application that loads only
-  `ActionController::API`, the first route redirect loads `ActionController::Base`, as on Rails 8.2.
+  On Rails 8.1+ with `ActionDispatch.verbose_redirect_logs`, the line of the routes that declares
+  the redirect is the entry's call site, at any level, rather than a `↳` line. Its subscriber is
+  silenced while `ActionController::Base.logger` does not log `:info`. The redirect's request is
+  already recorded in `http.server.request.duration`, with its route and status, so it adds no
+  metric. A redirect whose block raised is not logged, as it redirected nowhere. In an application
+  that loads only `ActionController::API`, the first route redirect loads `ActionController::Base`,
+  as on Rails 8.2.
 - Action View: payload fields are named as Rails 8.1's structured events name them, and the
   `Rendering` entries are logged as the `Rendered` ones are. The `Rendering`, `Rendered`,
   `Rendering layout` and `Rendered layout` entries log the template or partial as `identifier` (was

@@ -121,16 +121,23 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  # The metrics are sent every 10 seconds, so a shorter interval would divide 10 seconds of them by less.
-  test "gives every rate an interval longer than the one between the metrics" do
+  # The metrics are sent every 10 seconds, so a shorter interval would divide 10 seconds of them by less,
+  # and would leave out of some intervals the reading of a process, whose latest readings a panel of an
+  # up-down counter or a gauge takes (argMax) to add or compare them across processes.
+  test "gives every rate, and every panel of readings, an interval longer than the one between the metrics" do
     run_generator
 
-    rates = dashboard_panels.select do |panel|
-      panel.fetch("targets", []).any? { |target| target["rawSql"].include?("$__interval_s") }
+    queries  = ->(panel) { panel.fetch("targets", []).map { |target| target["rawSql"] } }
+    rates    = dashboard_panels.select { |panel| queries.call(panel).any? { |sql| sql.include?("$__interval_s") } }
+    readings = dashboard_panels.select do |panel|
+      queries.call(panel).any? do |sql|
+        sql.match?(/otel_metrics_(?:sum|gauge)\b/) && sql.include?("argMax(Value, TimeUnix)")
+      end
     end
 
     refute_empty rates
-    rates.each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
+    refute_empty readings
+    (rates | readings).each { |panel| assert_equal "30s", panel["interval"], panel["title"] }
   end
 
   # Grafana shows every entry for a filter that the dashboard it opens does not have, or that its queries
@@ -421,6 +428,23 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_equal %w[rails.active_job.step.duration rails.active_job.interrupts rails.active_job.resumes],
                  panel_metrics(panels)
     assert_equal ["&var-job=${__field.labels.job:percentencode}"], panel_links(panels).scan(/&var-[^\n]*$/).uniq
+  end
+
+  # Sidekiq's and Delayed Job's job loggers record messaging metrics too, under their own messaging system,
+  # so each query of the Jobs dashboard, which is about Active Job, reads only Active Job's, as its process
+  # menu does.
+  test "reads only Active Job's messaging metrics on the Jobs dashboard" do
+    run_generator
+
+    jobs    = dashboards.find { |dashboard| dashboard["title"] == "Jobs" }
+    queries = jobs["panels"].flat_map do |panel|
+      panel.fetch("targets", []).map { |target| [panel["title"], target["rawSql"]] }
+    end
+    queries << ["process menu", process_menu(jobs)["query"]]
+    messaging = queries.select { |_, sql| metric_names(sql).any? { |name| name.start_with?("messaging.") } }
+
+    refute_empty messaging
+    messaging.each { |title, sql| assert_includes sql, "Attributes['messaging.system.name'] = 'active_job'", title }
   end
 
   # A panel that names each series after its metric strips a prefix that every metric it reads has, so

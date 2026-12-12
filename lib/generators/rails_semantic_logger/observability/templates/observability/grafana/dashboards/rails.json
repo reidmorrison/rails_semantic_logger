@@ -390,7 +390,7 @@
         "defaults": {
           "unit": "percentunit",
           "min": 0,
-          "max": 1,
+          "softMax": 1,
           "custom": {
             "thresholdsStyle": {
               "mode": "line"
@@ -424,7 +424,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "The highest share of its threads that each Puma process, or in cluster mode each worker, had busy: one can run out of threads while the others have some free. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
+      "description": "The highest share of its max_threads that each Puma process, or in cluster mode each worker, had busy, which Puma 8's threads for io-bound requests (max_io_threads) can take past 100%: one can run out of threads while the others have some free. In cluster mode the series are the master's, which reports its workers, so its link shows the master's own log entries, and the process menu finds them under the master.",
       "id": 27
     },
     {

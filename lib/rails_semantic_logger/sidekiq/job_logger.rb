@@ -36,6 +36,12 @@ module RailsSemanticLogger
       # semantic convention covers it, so it is named after the system, Sidekiq.
       QUEUE_DURATION = "sidekiq.queue.duration".freeze
 
+      # A job's `enqueued_at` from this is in milliseconds since the epoch, and below it in seconds,
+      # whatever its type: Sidekiq 8 writes milliseconds as an Integer, Sidekiq 7 seconds as a Float, and
+      # a client in another language may write either as either. That many seconds is the year 5138,
+      # and that many milliseconds 1973.
+      ENQUEUED_AT_MILLISECONDS_FROM = 100_000_000_000
+
       # How long a job ran: OpenTelemetry's messaging convention for processing a message.
       PROCESS_DURATION = "messaging.process.duration".freeze
 
@@ -239,19 +245,13 @@ module RailsSemanticLogger
       end
 
       # Never negative: the clock of the host that enqueued the job can be ahead of this one's, and a
-      # negative duration is not a latency.
+      # negative duration is not a latency. Nil unless the job's `enqueued_at` is a number.
       def job_latency_ms(job)
-        return unless job && job["enqueued_at"]
+        enqueued_at = job && job["enqueued_at"]
+        return unless enqueued_at.is_a?(Numeric)
 
-        enqueued_at = job["enqueued_at"]
-        if enqueued_at.is_a?(Float)
-          # Sidekiq <= 7: seconds since epoch
-          [(Time.now.to_f - enqueued_at) * 1000, 0.0].max
-        else
-          # Sidekiq 8+: milliseconds since epoch
-          now = Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)
-          [now - enqueued_at, 0].max
-        end
+        enqueued_ms = enqueued_at < ENQUEUED_AT_MILLISECONDS_FROM ? enqueued_at * 1000 : enqueued_at
+        [Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond) - enqueued_ms, 0.0].max
       end
     end
   end

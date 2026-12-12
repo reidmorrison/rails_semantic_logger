@@ -13,14 +13,24 @@ module RailsSemanticLogger
       APPENDERS_DO = /
         ^(?<indent>[ \t]*)config\.rails_semantic_logger\.appenders\ do\ \|(?<name>\w+)\|[ \t]*(?:\#.*)?\r?\n
       /x
-      # The statements that apply only sometimes: a condition, of their own (`... if`) or around them
-      # (`if ... end`, `case`, `cond ? a : b`, `cond && a`).
-      CONDITIONS = %i[if unless if_mod unless_mod case ifop binary].freeze
+      # An appender that the file adds as it runs: with `config.semantic_logger.add_appender`, or
+      # `SemanticLogger.add_appender`, as `config.semantic_logger` is SemanticLogger.
+      ADDS_APPENDER = /\A\s*(?:config\.semantic_logger|(?:::)?SemanticLogger)\.add_appender\b/
+      # A block that every process runs as the application boots.
+      INITIALIZE_BLOCK = /\A\s*config\.(?:before|after)_initialize\s+do\b/
+      # The statements that apply under a condition, by the value of the condition under which they do
+      # not apply: an `if`, `... if` or `cond && a` when it is false, an `unless`, `... unless` or
+      # `cond || a` when it is true.
+      SKIPPED_WHEN = {
+        if: false, if_mod: false, "&&": false, and: false, unless: true, unless_mod: true, "||": true, or: true
+      }.freeze
 
       # Returns [Array<Symbol>] what the file always sends to OTLP, of :logs (an OTLP log appender) and
-      # :metrics (an OTLP metric appender): one that `config.semantic_logger.add_appender` adds, or `add`
-      # in an appenders block (not `add_server` or `add_console`, which apply only sometimes), each at the
-      # top level of the settings and of its block, with no condition of its own.
+      # :metrics (an OTLP metric appender): one that `config.semantic_logger.add_appender` or
+      # `SemanticLogger.add_appender` adds, at the top level of the settings or of a
+      # `config.after_initialize do` block there, or `add` in an appenders block (not `add_server` or
+      # `add_console`, which apply only sometimes), each at the top level of the settings and of its
+      # block, with no condition of its own.
       def sends_to_otlp = always_added.flat_map { |statement| otlp_kinds(statement) }.uniq
 
       # Returns [Array<Symbol>] what the file sends to OTLP at all, of :logs and :metrics, including
@@ -30,20 +40,26 @@ module RailsSemanticLogger
         otlp_kinds(code_lines.join)
       end
 
-      # Returns [Array<Symbol>] what the file sends to OTLP, of :logs and :metrics, in the statements at
-      # the top level of its settings that have no condition of their own (see CONDITIONS), including
-      # through an appender in them that applies only sometimes, such as `add_server(metric: :otlp)`.
-      # For config/application.rb, whose settings apply to every environment: an appender inside a
-      # condition there, such as `if Rails.env.production?`, is taken as another environment's.
-      def mentions_otlp_without_condition
-        @lines.each_index.flat_map do |index|
+      # Returns [Array<Symbol>] what the file may send to OTLP in development, of :logs and :metrics:
+      # what the statements at the top level of its settings send at all, including through an
+      # appender that applies only sometimes, such as `add_server(metric: :otlp)`, except a statement
+      # that plainly applies only in other environments (see #other_environments_only?).
+      # For config/application.rb, whose settings apply to every environment.
+      def mentions_otlp_in_development
+        kinds = []
+        index = 0
+        while index < @lines.size
           # At the top level itself, not the `class Application` or `.configure do` that holds it.
-          next [] if blank?(code_lines[index]) || indentation(@lines[index]) != top_indentation
+          if blank?(code_lines[index]) || indentation(@lines[index]) != top_indentation
+            index += 1
+            next
+          end
 
-          last      = statement_end(index)
-          statement = without_comments(@lines[index..last].join)
-          CONDITIONS.include?(Ripper.sexp(statement)&.dig(1, 0, 0)) ? [] : otlp_kinds(code_lines[index..last].join)
-        end.uniq
+          last   = statement_end(index)
+          kinds |= otlp_kinds(code_lines[index..last].join) unless other_environments_only?(@lines[index..last].join)
+          index  = last + 1
+        end
+        kinds
       end
 
       # Whether an OTLP metric appender that the file always adds (see #sends_to_otlp) sends Semantic
@@ -95,22 +111,107 @@ module RailsSemanticLogger
       private
 
       # Returns [Array<String>] the statements, without comments, of each appender that the file always
-      # adds: `config.semantic_logger.add_appender`, or `add` in an appenders block, each at the top
-      # level of the settings and of its block, with no condition of its own.
+      # adds (see #sends_to_otlp).
       def always_added
         @always_added ||= @lines.each_index.flat_map do |index|
           line = code_lines[index]
           next [] if blank?(line) || !top_level?(index)
 
-          if line.match?(ADD_APPENDER)
-            statement = without_comments(@lines[index..statement_end(index)].join)
-            conditional?(statement) ? [] : [statement]
+          if line.match?(ADDS_APPENDER)
+            unconditional(index)
           elsif line.match?(APPENDERS)
             block_adds(index)
+          elsif line.match?(INITIALIZE_BLOCK)
+            initialize_adds(index)
           else
             []
           end
         end
+      end
+
+      # The statement that starts at the line, without comments, unless it has a condition of its own.
+      def unconditional(index)
+        statement = without_comments(@lines[index..statement_end(index)].join)
+        conditional?(statement) ? [] : [statement]
+      end
+
+      # The appenders that the `config.after_initialize do` block that starts at the line adds at the top
+      # level of its body, each with no condition of its own, or none when the block has a condition.
+      def initialize_adds(index)
+        last = statement_end(index)
+        return [] if conditional?(without_comments(@lines[index..last].join))
+
+        inner = ((index + 1)...last).reject { |i| blank?(code_lines[i]) }
+        depth = inner.map { |i| indentation(@lines[i]) }.min
+        inner.flat_map do |i|
+          indentation(@lines[i]) == depth && code_lines[i].match?(ADDS_APPENDER) ? unconditional(i) : []
+        end
+      end
+
+      # Whether the statement plainly applies only in environments other than development: it has a
+      # condition, of its own or around it, from Rails.env alone, under which it does not apply in
+      # development, and no `else` or `elsif`, such as `if Rails.env.production?`,
+      # `... if Rails.env == "staging"` or `unless Rails.env.local?`.
+      def other_environments_only?(source)
+        type, condition = condition_of(Ripper.sexp(without_comments(source))&.dig(1, 0))
+        !type.nil? && in_development?(condition) == SKIPPED_WHEN[type]
+      end
+
+      # Returns [Array|nil] the kind of the statement (see SKIPPED_WHEN) and its condition, when it
+      # applies under a condition and has no `else` or `elsif`.
+      def condition_of(node)
+        case node
+        in [:if | :unless, _, _, nil] | [:if_mod | :unless_mod, _, _] then node.first(2)
+        in [:binary, condition, :"&&" | :and | :"||" | :or => operator, _] then [operator, condition]
+        else nil
+        end
+      end
+
+      # Whether the condition holds in development, from Rails.env alone: true or false, such as for
+      # `Rails.env.local?` or `Rails.env != "development"`, or nil when it cannot tell, such as for
+      # `ENV["OTLP"]` or `Rails.env.in?(names)`.
+      def in_development?(node)
+        case node
+        in [:paren, [inner]] then in_development?(inner)
+        in [:unary, :! | :not, operand] then negate(in_development?(operand))
+        in [:binary, left, :"&&" | :and, right] then both(in_development?(left), in_development?(right))
+        in [:binary, left, :"||" | :or, right] then either(in_development?(left), in_development?(right))
+        in [:binary, left, :== | :!= => operator, right] then compare_environment(left, operator, right)
+        in [:call, receiver, _, [:@ident, /\?\z/ => name, _]] if rails_env?(receiver)
+          %w[development? local?].include?(name)
+        else nil
+        end
+      end
+
+      # Whether `Rails.env == "name"` (or `!=`), in either order, holds in development, or nil when the
+      # comparison is not of Rails.env with a plain string.
+      def compare_environment(left, operator, right)
+        name   = string_literal(right) if rails_env?(left)
+        name ||= string_literal(left) if rails_env?(right)
+        return if name.nil?
+
+        (name == "development") == (operator == :==)
+      end
+
+      def rails_env?(node) = node in [:call, [:var_ref | :top_const_ref, [:@const, "Rails", _]], _, [:@ident, "env", _]]
+
+      def string_literal(node)
+        case node
+        in [:string_literal, [:string_content, [:@tstring_content, value, _]]] then value
+        else nil
+        end
+      end
+
+      def negate(value) = value.nil? ? nil : !value
+
+      # Either value, of true, false, or nil when unknown: true when either is true.
+      def either(left, right) = negate(both(negate(left), negate(right)))
+
+      # Both values, of true, false, or nil when unknown: false when either is false.
+      def both(left, right)
+        return false if left == false || right == false
+
+        left && right ? true : nil
       end
 
       # The `add` statements of the appenders block that starts at the line, each with no condition of

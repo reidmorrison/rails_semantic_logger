@@ -66,8 +66,9 @@ module RailsSemanticLogger
   #       `internal_logger: false`. Or, from an initializer, send them to stdout:
   #         SemanticLogger.set_internal_logger(io: $stdout)
   #
-  # * Do not record the Rails metrics, such as `http.server.request.duration`, nor the Sidekiq and
-  #   Delayed Job job metrics (`sidekiq.queue.duration`, `delayed_job.queue.duration` and
+  # * Do not record any of the metrics of Rails Semantic Logger: the Rails metrics, such as
+  #   `http.server.request.duration`, those of Puma's plugin and of the MongoDB driver, and the Sidekiq
+  #   and Delayed Job job metrics (`sidekiq.queue.duration`, `delayed_job.queue.duration` and
   #   `messaging.process.duration`).
   #
   #     They are named after the OpenTelemetry semantic conventions where one exists, recorded
@@ -81,9 +82,9 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.quiet_assets = true
   #
-  # * Change the message format of Action Controller action.
-  #   A block that will be called to format the message.
-  #   It is supplied with the `message` and `payload` and should return the formatted data.
+  # * Change the text of the Action Controller "Processing" and "Completed" messages: a Proc that is
+  #   given the `message`, "Processing" or "Completed", and the event's `payload`, and returns the
+  #   text.
   #
   #     config.rails_semantic_logger.action_message_format = -> (message, payload) do
   #       "#{message} - #{payload[:controller]}##{payload[:action]}"
@@ -91,12 +92,15 @@ module RailsSemanticLogger
   #
   # * Do not replace the Sidekiq logger with a Semantic Logger logger. This also leaves out this gem's
   #   Sidekiq job logger and error handler, the Sidekiq job metrics (`sidekiq.queue.duration`,
-  #   `messaging.process.duration`), and `sidekiq_queue_depth`.
+  #   `messaging.process.duration`), and `sidekiq_queue_depth`, and adds no server appenders when
+  #   Sidekiq starts (call RailsSemanticLogger.add_server_appenders from a `Sidekiq.configure_server`
+  #   block to add them).
   #
   #     config.rails_semantic_logger.replace_sidekiq_logger = false
   #
   # * Do not replace the Delayed Job logger, nor log its jobs and its worker as structured entries,
-  #   nor record its job metrics.
+  #   nor record its job metrics, nor add the server appenders when a worker that prints to stdout
+  #   starts.
   #
   #     config.rails_semantic_logger.replace_delayed_job_logger = false
   #

@@ -122,6 +122,7 @@
         "w": 8,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -158,6 +159,7 @@
         "w": 8,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -280,6 +282,7 @@
         "w": 24,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -699,6 +702,7 @@
         "w": 12,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -828,6 +832,7 @@
         "w": 6,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -864,6 +869,7 @@
         "w": 6,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",
@@ -999,6 +1005,7 @@
         "w": 8,
         "h": 8
       },
+      "interval": "30s",
       "targets": [
         {
           "refId": "A",

@@ -3,7 +3,7 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [6.0.0.beta1] - Unreleased
+## [6.0.0.beta1] - 2026-12-12
 
 - `rails generate rails_semantic_logger:install`, from 5.4, converts the appender options that v6
   removed. Setting one of them raises `NoMethodError`, which names the generator, except while
@@ -446,7 +446,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - With `replace_solid_queue_logger = false`, no Solid Queue metrics are recorded, as no Sidekiq ones
   are with `replace_sidekiq_logger = false`: they are recorded through its logger.
 - Action View: the `Rendering` entry of a template rendered within a layout includes the layout,
-  as `within`, as Rails' own `Rendering ... within ...` line does. It was always left out.
+  as `layout`, as Rails' own `Rendering ... within ...` line does. It was always left out.
 - Action View: the `Rendering` entries are logged at the rendered level, as the `Rendered` entries
   are, so that `config.rails_semantic_logger.rendered = true` shows both at `:info`. They were always
   logged at `:debug`, as Rails logs its own.
@@ -490,13 +490,10 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   such as an `around_action`, that did not cause it: the query records no call site, and the job
   its `#perform`. These options record the call site whatever `call_site_level` is, even `nil`: turn
   an option off to leave its call sites out.
-- Action Mailer: a mail whose arguments include a String that is not valid UTF-8, such as the bytes of
-  an attachment, is logged with those bytes replaced. Its entries were left out, with Active Support's
-  "Could not log" error, since JSON could not be generated from it. For both a mail's `args` and a
-  job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read with
-  `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F, and a
-  Hash key that is not valid UTF-8 is made valid as its values are.
-- Active Job and Action Mailer: a Symbol in a job's or a mail's arguments whose name is not valid
+- Active Job: in a job's `arguments`, a binary String whose bytes are UTF-8 text, such as one read
+  with `File.binread`, now keeps that text, where Active Job replaced each of its bytes above 0x7F,
+  and a Hash key that is not valid UTF-8 is made valid as its values are.
+- Active Job: a Symbol in a job's arguments whose name is not valid
   UTF-8, as an argument or a Hash key, is logged with those bytes replaced. Its entries were left out,
   with Active Support's "Could not log" error.
 - Active Job: each message is fixed text that names only the job's class, its queue and a step, such
@@ -574,7 +571,7 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   (`show_exceptions` is `:none`, or `:rescuable` for an exception that is not), nor for a rescued
   response with `config.action_dispatch.log_rescued_responses = false`.
 - Active Job: the `arguments` payload is JSON on one line, such as `[7]`, so that a text log entry
-  stays on one line. It was pretty-printed across several lines. Action Mailer's `args` likewise.
+  stays on one line. It was pretty-printed across several lines.
 - Active Job: the `scheduled_at` payload is to the nanosecond, as Active Job serializes it, so that a
   text log no longer prints the fraction of a scheduled time as a Rational, such as
   `2026-11-25 20:12:19 25987828349485859949/70368744177664000000 UTC`.
@@ -622,6 +619,61 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `Skipped #perform`, and Delayed Job's `Completed #perform`. Like the count of
   allocations, it is the whole process's, but it is in the same unit as the entry's duration, so it
   shows when a garbage collection pause made the work slow.
+- Action View and Active Record: payload fields are named as Rails 8.1's structured events name
+  them. The `Rendering`, `Rendered`, `Rendering layout` and `Rendered layout` entries log the template
+  or partial as `identifier` (was `template` or `partial`) and the layout as `layout` (was `within`),
+  a partial's cache hit as `cache_hit` (was `cache`), and a strict loading violation names the
+  association as `name` (was `association`). **Log output change.**
+- Action View: a collection's `Rendered` entry logs the `layout` it renders within, as Rails does.
+- Action Controller: the `Filter chain halted`, `rescue_from`, `Sent file`, `Sent data`, fragment
+  and page cache, and path relative redirect entries are named after the controller that processes
+  the action, as the request's other entries are, rather than `ActionController::Base`, so that a
+  controller's logger level silences them too.
+- Action Controller: `ActionController::Parameters` in the `Completed` payload are logged as a Hash
+  without the internal params (`controller`, `action`, `format`, `_method`, `only_path`), and every
+  uploaded file in the params, at any depth, is logged as its `inspect`, not only a top-level `file`.
+- Action Controller: `ActionController::Live#log_error`, which this gem replaces, is private again,
+  so it is no longer an action of a controller that includes `ActionController::Live`.
+- Active Record: a bind value that is not filtered, such as an Array, or any value while
+  `config.filter_parameters` holds a Proc, is logged as it is rather than turned into a String.
+- Active Job: on Rails 8.2 the Active Job extension no longer replaces `ActiveJob::Base.logger` with
+  a new `ActiveJob::Logging` logger, which lost the logger the engine gave Active Job, the
+  application's level for it, and the meter of its metrics, when Active Job loaded before the
+  extension.
+- Active Job: the `adapter` is named as Rails names it (`ActiveJob.adapter_name`), so an adapter that
+  defines `queue_adapter_name` is logged under that name, as `perform_all_later` already was.
+- Active Job: the job's `arguments` are logged only on the enqueue and `Performing` entries, as Rails
+  logs them, and only when the job has arguments. `Performed`, `Error performing`, retries, discards,
+  interrupts, resumes and steps no longer log them. **Log output change.**
+- Active Job: no payload is built, nor are the job's arguments written as JSON, for an entry that the
+  logger's level leaves out.
+- Action Mailer: a failed delivery (`Error delivering mail`) is logged at `:error` whatever the
+  logger's level, where it was logged only while Action Mailer's logger logged at `:debug`. The
+  encoded `mail`, and a delivery that succeeded or was skipped, are still logged only at `:debug`.
+- Action Mailer: the mailer's `args` are no longer logged, as Rails never logs them, and they could
+  hold secrets that `config.filter_parameters` does not redact. **Log output change.**
+- Action Cable: the error entries record no call site, which was a frame inside Rails Semantic Logger.
+- Action Cable: up to Rails 8.1, a subscribe command for a subscription that the connection already
+  has is ignored, as Action Cable ignores it, rather than logged as `Subscription class not found`
+  when its channel cannot be found.
+- Sidekiq: the error handler names its logger after the job's class, or the class that Active Job
+  wraps, as the job logger does, no longer its `display_class`, and leaves the `error_backtrace` of a
+  previous failure out of the logged job.
+- `rails console` no longer overrides an application's own `SemanticLogger.call_site_level`, `nil`
+  included: it lowers the level to the default level only while the application kept the one it
+  started with.
+- The Mongoid extension, which keeps Mongoid from setting the levels of the loggers, is applied when
+  Mongoid is listed after Rails Semantic Logger in the `Gemfile` too.
+- The `rails server` patch replaces Rails' private `log_to_stdout` without a "method redefined"
+  warning.
+- Solid Queue: the flush of the log as a Solid Queue process ends never raises from its check of
+  whether the process ends.
+- Removed the unused `extensions/active_support/tagged_logging.rb`.
+- Grafana: the Metrics dashboard's "Latest value by dimensions" shows the highest reading of the
+  processes for a gauge, rather than their average; the Rails dashboard's "Request rate by status"
+  names the requests whose exception escaped `exception`, where it showed `xx`; the Jobs dashboard's
+  "Jobs enqueued by class" counts only Active Job's jobs; and the Overview, Metrics and Semantic
+  Logger dashboards' links keep the service and the process.
 
 ## [5.4.0] - 2026-11-29
 

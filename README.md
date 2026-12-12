@@ -19,7 +19,7 @@ Add to your `Gemfile`:
 ~~~ruby
 gem "rails_semantic_logger", "~> 6.0.0.beta1"
 gem "semantic_logger", "~> 6.0.0.beta1"
-gem "amazing_print" # optional, colorizes the structured payload in development
+gem "amazing_print" # optional, colorizes the structured payload
 ~~~
 
 Then run `bundle install`. That is all that is required: Rails Semantic Logger automatically replaces the standard Rails logger and writes to the usual Rails log file.
@@ -31,7 +31,7 @@ Remove the following gems if present, they conflict with or duplicate what this 
 With no configuration at all, Rails Semantic Logger:
 
 - Writes to `log/<environment>.log`, the same file Rails uses, colorized when Rails colorized logging is enabled.
-- Logs to **standard out** when you run `rails server` in development (or with `--log-to-stdout`), so you see requests in your terminal.
+- Logs to **standard out** when you run `rails server` in development (unless daemonized) or with `--log-to-stdout`, so you see requests in your terminal, and, in every environment, under Sidekiq in server mode or a Delayed Job worker that prints to stdout, such as `rake jobs:work`.
 - Logs to **standard error** when you run `rails console`, so log lines do not get mixed up with command return values.
 - Replaces the multi-line Rails request log with a single structured "Completed" line.
 
@@ -47,14 +47,15 @@ An **appender** is a destination for log output: a file, standard out, a central
 
 The arguments to all three are exactly the arguments to `SemanticLogger.add_appender`, so anything Semantic Logger can log to, any of these can declare.
 
-> **Important:** As soon as you declare **any** appender in this block, Rails Semantic Logger stops adding **all** of its automatic appenders (the default `log/<env>.log` file, the standard-out logger under `rails server`, and the standard-error logger in `rails console`). The block becomes the single source of truth for every destination.
+> **Important:** As soon as you declare **any** appender in this block, Rails Semantic Logger stops adding **all** of its automatic appenders (the default `log/<env>.log` file, the standard-out logger under `rails server`, Sidekiq and a Delayed Job worker, and the standard-error logger in `rails console`). The block becomes the single source of truth for every destination.
 
-A typical development setup, a color log file plus color to the screen while serving:
+A typical development setup, a color log file plus color to the screen while serving and in the console:
 
 ~~~ruby
 config.rails_semantic_logger.appenders do |appenders|
   appenders.add(file_name: "log/#{Rails.env}.log", formatter: :color)
-  appenders.add_server(formatter: :color) # → $stdout, only when serving
+  appenders.add_server(formatter: :color)  # → $stdout, only when serving
+  appenders.add_console(formatter: :color) # → $stderr, only inside rails console
 end
 ~~~
 
@@ -68,7 +69,7 @@ end
 
 Because declaring an appender replaces the default file appender, JSON to stdout becomes the only destination, exactly what a container platform wants. Once logs are emitted as structured JSON, a centralized logging system can parse each field, including the nested `payload`, the named tags, and the duration, into a searchable hierarchy, so you can build searches, alerts, and dashboards against well-defined fields instead of brittle text matching.
 
-See [Configuring appenders](https://logger.reidmorrison.com/rails#configuring-where-logs-go-the-appenders-block) for the full guide, including formatters, third-party destinations, the [container platform recipe](https://logger.reidmorrison.com/rails#production-on-a-container-platform-docker-kubernetes-heroku), tuning what Rails logs, and worked examples of querying the JSON.
+See [Configuring appenders](https://logger.reidmorrison.com/rails#configuring-where-logs-go-the-appenders-block) for the full guide, including formatters, third-party destinations, the [container platform recipe](https://logger.reidmorrison.com/rails#production-on-a-container-platform-docker-kubernetes-heroku), and tuning what Rails logs.
 
 ## Documentation
 

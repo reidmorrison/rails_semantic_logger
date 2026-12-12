@@ -9,10 +9,12 @@ module RailsSemanticLogger
     #
     #   bin/rails generate rails_semantic_logger:install
     #
-    # In config/application.rb and each config/environments/*.rb it removes the logger settings that
-    # Rails Semantic Logger ignores or refuses (see LoggerSettings), then writes into each environment
-    # an explicit `config.rails_semantic_logger.appenders` block (see AppendersBlock) that creates the
-    # same appenders as before, so that where the logs go is plain to see, and to change.
+    # In config/application.rb and each environment's file in config/environments it removes the logger
+    # settings that Rails Semantic Logger ignores or refuses (see LoggerSettings), then writes into each
+    # environment an explicit `config.rails_semantic_logger.appenders` block (see AppendersBlock) that
+    # creates the same appenders as before, so that where the logs go is plain to see, and to change.
+    # A file of config/environments that neither holds an environment's settings nor loads them, such
+    # as a module that the environments require, is left alone.
     #
     # It leaves alone the appenders of an environment that already declares them. When
     # config/application.rb declares them, it writes no environment block at all, since the
@@ -64,6 +66,10 @@ module RailsSemanticLogger
 
         write(APPLICATION, app_result.text, app_result)
         plans.each { |plan| apply(plan, app_result) }
+        (environment_files - environments).each do |path|
+          say_status :skip, "#{path}: it has no `.configure do` block and loads no environment, so it is not " \
+                            "taken as one", :yellow
+        end
       end
 
       private
@@ -179,8 +185,8 @@ module RailsSemanticLogger
         if plan.inherits
           skip(plan, "it loads another environment's settings, appenders included")
         elsif plan.declared
-          where = settings(plan.path).declares_appenders? ? plan.path : APPLICATION
-          skip(plan, "its appenders are declared in #{where}")
+          own = settings(plan.path).declares_appenders?
+          skip(plan, own ? "it declares its own appenders" : "its appenders are declared in #{APPLICATION}")
         elsif plan.text
           say_status :appenders, plan.path if write(plan.path, plan.text, plan.result)
         else
@@ -235,7 +241,23 @@ module RailsSemanticLogger
 
       def environment_names = environments.map { |path| File.basename(path, ".rb") }
 
+      # The files of config/environments that hold an environment's settings, and those that load such a
+      # file, such as a staging.rb that holds only `require_relative "production"`. Not a helper that
+      # the environments load, such as a module of shared constants.
       def environments
+        @environments ||= begin
+          found = environment_files.select { |path| settings(path).environment? }
+          loop do
+            names  = found.map { |path| File.basename(path, ".rb") }
+            loader = (environment_files - found).find { |path| settings(path).loads_environment?(names) }
+            break found.sort unless loader
+
+            found << loader
+          end
+        end
+      end
+
+      def environment_files
         Dir[File.join(destination_root, "config/environments/*.rb")].map do |path|
           path.delete_prefix("#{destination_root}/")
         end.sort

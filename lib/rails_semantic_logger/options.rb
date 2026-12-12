@@ -2,12 +2,13 @@ module RailsSemanticLogger
   # Options for controlling Rails Semantic Logger behavior
   #
   # * Replace Rails' text log subscribers, and the text of the Rack logger, Action Cable and the MongoDB
-  #   driver, with structured entries (true, the default). `started`, `processing`, `rendered` and
-  #   `quiet_assets` apply only while it is true.
+  #   driver, with structured entries (true, the default). `started`, `processing`, `rendered`,
+  #   `quiet_assets`, `action_message_format`, `slow_query_duration` and `slow_query_log_level` apply
+  #   only while it is true.
   #
-  #     Rack -- Started -- { :ip => "127.0.0.1", :method => "GET", :path => "/dashboards/inquiry_recent_activity" }
+  #     Rack -- Started -- {method: "GET", path: "/users", ip: "127.0.0.1"}
   # rubocop:disable Layout/LineLength
-  #     UserController -- Completed #index -- { :action => "index", :db_runtime => 54.64, :format => "HTML", :method => "GET", :mongo_runtime => 0.0, :path => "/users", :status => 200, :status_message => "OK", :view_runtime => 709.88 }
+  #     UsersController -- Completed #index -- {controller: "UsersController", action: "index", format: "HTML", method: "GET", path: "/users", status: 200, view_runtime: 3.4, db_runtime: 0.15, queries_count: 1, cached_queries_count: 0, cpu_time: 4.07, idle_time: 0.07, gc_time: 0.0, status_message: "OK"}
   # rubocop:enable Layout/LineLength
   #
   #     config.rails_semantic_logger.semantic = true
@@ -24,7 +25,7 @@ module RailsSemanticLogger
   # * Log the Action View "Rendering" and "Rendered" messages at :info rather than :debug (default
   #   false).
   #
-  #     ActionView::Base -- Rendered data/search/_user.html.haml (46.7ms)
+  #     (46.7ms) ActionView::Base -- Rendered -- {identifier: "data/search/_user.html.haml", gc_time: 0.0}
   #
   #     config.rails_semantic_logger.rendered = true
   #
@@ -32,7 +33,7 @@ module RailsSemanticLogger
   #   line, and method of the application code that ran it), even where :debug, at which Active
   #   Record's queries are logged, is not, as in production. nil, the default, logs no query as slow.
   #
-  #     ActiveRecord::Base -- Sample Load -- { :sql => "SELECT ...", :binds => { :id => 1 } } (612.4ms)
+  #     (612.4ms) ActiveRecord::Base -- Sample Load -- {sql: "SELECT ...", binds: {id: 1}}
   #
   #     config.rails_semantic_logger.slow_query_duration = 500 # or 0.5.seconds
   #
@@ -50,8 +51,11 @@ module RailsSemanticLogger
   #
   #     Unless the application declares its own appenders (see #appenders), Rails Semantic Logger
   #     writes to `log/<environment>.log`, in color unless `config.colorize_logging` is false, and to
-  #     the screen under `rails server`, Sidekiq in server mode, a Delayed Job worker that prints to
-  #     stdout (`rake jobs:work`), and `rails console`.
+  #     the screen under `rails server` where Rails itself logs to stdout (in development unless
+  #     daemonized, or with `--log-to-stdout`), Sidekiq in server mode while `replace_sidekiq_logger`
+  #     is true, a Delayed Job worker that prints to stdout (`rake jobs:work`) while
+  #     `replace_delayed_job_logger` is true, any other server whose `config.ru` calls
+  #     RailsSemanticLogger.add_server_appenders (see #appenders), and `rails console`.
   #
   #     Note:
   #       When Semantic Logger fails to log to an appender it logs the error, at :warn and above, to
@@ -259,10 +263,18 @@ module RailsSemanticLogger
     # itself would log to stdout (in development unless daemonized, or with
     # `--log-to-stdout`), by Sidekiq in server mode, and by a Delayed Job worker that is
     # not quiet. App servers without a first-party hook (bare puma, rackup, Passenger,
-    # Unicorn) are not detected; create them from the server's own boot hook instead,
-    # e.g. in `config/puma.rb` (`on_booted` before Puma 7):
+    # Unicorn) are not detected; create them from `config.ru` instead, once the application is
+    # loaded, which works with every Rack server in every mode (see
+    # RailsSemanticLogger.add_server_appenders):
     #
-    #   after_booted { RailsSemanticLogger.add_server_appenders }
+    #   require_relative "config/environment"
+    #   RailsSemanticLogger.add_server_appenders
+    #
+    #   run Rails.application
+    #   Rails.application.load_server
+    #
+    # `rails server` loads `config.ru` too, so that call then creates them under `rails server` in
+    # every environment.
     #
     # Returns the underlying RailsSemanticLogger::Appenders collection. When at
     # least one appender has been declared, the default file appender and the default

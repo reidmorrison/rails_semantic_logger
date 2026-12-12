@@ -161,9 +161,10 @@ module RailsSemanticLogger
       end
     end
 
-    # After Rails' bootstrap initializers, this gem's :initialize_logger included, and the
-    # environment's configuration, and before the initializers of the railties and the application's
-    # config/initializers.
+    # Run by Rails' bootstrap_hook initializer: after this gem's :initialize_logger and the environment's
+    # configuration, and before the application's config/initializers. Most railtie initializers run
+    # after it, but not those that must run before it, such as those that set each engine's load paths,
+    # nor those that they depend on, such as Action Mailer's action_mailer.logger.
     config.before_initialize do
       if config.respond_to?(:assets) && defined?(Rails::Rack::Logger) && config.rails_semantic_logger.semantic
         config.rails_semantic_logger.quiet_assets = true if config.assets.quiet

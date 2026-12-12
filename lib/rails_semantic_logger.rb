@@ -186,18 +186,28 @@ module RailsSemanticLogger
   # Called automatically for the server contexts that have a first-party hook: `rails server`
   # when Rails itself would log to stdout (in development unless daemonized, or with
   # `--log-to-stdout`), Sidekiq in server mode, and a Delayed Job worker that is not quiet.
-  # App servers without such a hook (bare
-  # puma, rackup, Passenger, Unicorn) cannot be detected reliably, so call this from
-  # the server's own definitive boot hook instead of relying on a guess. Example,
-  # in `config/puma.rb` (`on_booted` before Puma 7):
+  # App servers without such a hook (bare puma, rackup, Passenger, Unicorn) cannot be detected
+  # reliably, so call this from `config.ru` instead of relying on a guess, once the application is
+  # loaded:
   #
-  #   after_booted { RailsSemanticLogger.add_server_appenders }
+  #   require_relative "config/environment"
+  #   RailsSemanticLogger.add_server_appenders
+  #
+  #   run Rails.application
+  #   Rails.application.load_server
+  #
+  # Every Rack server loads `config.ru` before it serves requests, in every mode, a Puma cluster
+  # included: its workers inherit the appenders from a master that preloads the application, or else
+  # load `config.ru` themselves. Not from Puma's `after_booted` hook (`on_booted` before Puma 7), which
+  # runs only in a cluster's master, once its workers have booted. `rails server` loads `config.ru` too,
+  # so that call then creates the `add_server` appenders under `rails server` in every environment;
+  # where `rails server` also calls this method itself (see above), its own call then adds nothing.
   #
   # Once a call has added them, it adds nothing while any of the appenders it added is still among
   # Semantic Logger's appenders, so that a process that is a server in more than one way, such as
-  # `rails server` that also starts a Delayed Job worker, or a Puma master whose `after_booted` hook runs
-  # again on each phased restart, does not write each entry twice. A process forked from one that
-  # added them inherits them, and adds none. Once every one it added has been removed, such as by
+  # `rails server` that also starts a Delayed Job worker, or `rails server` with that call in
+  # `config.ru`, does not write each entry twice. A process forked from one that added them inherits
+  # them, and adds none. Once every one it added has been removed, such as by
   # `SemanticLogger.clear_appenders!`, it adds them again; one removed while another stays is not
   # added back. After a call that finished having added none, such as when the application declared
   # no `add_server` appenders, or Semantic Logger ignored a second stdout appender, it adds nothing

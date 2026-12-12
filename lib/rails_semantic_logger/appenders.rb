@@ -20,7 +20,8 @@ module RailsSemanticLogger
   #                  would log to stdout (in development unless daemonized, or with
   #                  `--log-to-stdout`), by Sidekiq in server mode, by a Delayed Job
   #                  worker that is not quiet, or by the application's own call to
-  #                  RailsSemanticLogger.add_server_appenders. Defaults to `$stdout`.
+  #                  RailsSemanticLogger.add_server_appenders, such as from `config.ru`.
+  #                  Defaults to `$stdout`.
   #   #add_console - created only inside a `rails console` session. Defaults to
   #                  `$stderr` so log output does not tangle with command results.
   #
@@ -67,7 +68,7 @@ module RailsSemanticLogger
     # by `rails server` when Rails itself would log to stdout (in development unless
     # daemonized, or with `--log-to-stdout`), by Sidekiq in server mode, by a Delayed
     # Job worker that is not quiet, or when the app calls
-    # RailsSemanticLogger.add_server_appenders from its own server's boot hook.
+    # RailsSemanticLogger.add_server_appenders, such as from `config.ru` for another server.
     # It is never created during a non-serving boot (rake tasks, runners,
     # generators), so it only appears where it is useful.
     #

@@ -45,6 +45,14 @@ class LoggedArgumentsTest < Minitest::Test
       assert_equal ["gid://dummy/Sample/7"], json(record)
     end
 
+    # A new record has no id, so its GlobalID raises: the record is written as JSON writes it.
+    it "writes a record that has no GlobalID as itself, rather than raising" do
+      written = json(Sample.new).first
+
+      assert_includes written.to_s, "Sample"
+      refute_includes written.to_s, "gid://"
+    end
+
     it "leaves the arguments unchanged" do
       string    = "\xFF".b
       arguments = [string, {"key".b => string}]

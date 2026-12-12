@@ -1,5 +1,5 @@
 module RailsSemanticLogger
-  # Writes the arguments of a job or a mail, as a log entry's payload gives them, as a JSON String,
+  # Writes the arguments of a job, as a log entry's payload gives them, as a JSON String,
   # so that the entry is not left out for the encoding of a String or Symbol in its arguments, nor for
   # a Float that JSON cannot represent:
   #
@@ -13,8 +13,8 @@ module RailsSemanticLogger
   # - A Float that is not finite, which JSON cannot represent, is written as a String, such as "NaN".
   # - A record that has a GlobalID is written as its GlobalID, as Active Job serializes it.
   #
-  # The arguments themselves are left unchanged. The subscribers decide whether to log them, such as
-  # Active Job's subscriber for a job whose class turns `log_arguments` off.
+  # The arguments themselves are left unchanged. Active Job's subscriber decides whether to log them,
+  # such as for a job whose class turns `log_arguments` off.
   module LoggedArguments
     # Returns [String] the arguments as JSON, on one line, so that a text log entry stays on one line.
     def self.json(arguments)

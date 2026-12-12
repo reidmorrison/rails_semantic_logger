@@ -67,11 +67,23 @@ class SilencedBelowLevelTest < Minitest::Test
     end
 
     describe RailsSemanticLogger::ActionMailer::LogSubscriber do
-      it "is silenced for deliveries below :debug" do
+      it "listens to a delivery while it would log a delivery that failed" do
         sub = subscriber(RailsSemanticLogger::ActionMailer::LogSubscriber)
 
-        at_level(::ActionMailer::Base.logger, :info) { assert sub.silenced?("deliver.action_mailer") }
-        at_level(::ActionMailer::Base.logger, :debug) { refute sub.silenced?("deliver.action_mailer") }
+        at_level(::ActionMailer::Base.logger, :error) { refute sub.silenced?("deliver.action_mailer") }
+        at_level(::ActionMailer::Base.logger, :fatal) { assert sub.silenced?("deliver.action_mailer") }
+      end
+
+      it "is silenced for mailer actions below :debug" do
+        sub = subscriber(RailsSemanticLogger::ActionMailer::LogSubscriber)
+
+        at_level(::ActionMailer::Base.logger, :info) { assert sub.silenced?("process.action_mailer") }
+        at_level(::ActionMailer::Base.logger, :debug) { refute sub.silenced?("process.action_mailer") }
+      end
+
+      it "gives a level for every event that it logs" do
+        assert_equal handled_events(RailsSemanticLogger::ActionMailer::LogSubscriber, "action_mailer"),
+                     RailsSemanticLogger::ActionMailer::LogSubscriber::LOG_LEVELS.keys.sort
       end
     end
 

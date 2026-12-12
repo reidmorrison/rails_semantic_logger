@@ -61,28 +61,35 @@ module RailsSemanticLogger
       end
 
       # Returns [Hash] the payload fields that log the identifier of a subscription, the JSON that
-      # names its channel and its parameters: decoded and filtered, under "identifier" when it is
-      # small, otherwise as text under "identifier_text" with its length (see .payload). When it is not
-      # the JSON of a Hash, which cannot be filtered, "identifier_text" is "[FILTERED]", without a
-      # length, which would tell how long a secret is. Empty when there is none.
-      def self.identifier_payload(identifier, filter)
+      # names its channel and its parameters: decoded and filtered, under "subscription_identifier"
+      # when it is small, otherwise as text under "subscription_identifier_text" with its length (see
+      # .payload). When it is not the JSON of a Hash, which cannot be filtered,
+      # "subscription_identifier_text" is "[FILTERED]", without a length, which would tell how long a
+      # secret is. Empty when there is none. Not named "identifier", which Action View logs as a
+      # String (the template's path), so that a store that maps the fields of every entry to one type
+      # each accepts both.
+      def self.subscription_identifier_payload(identifier, filter)
         return {} if identifier.nil?
 
         decoded = decode(identifier)
-        return filtered_payload(:identifier, filter.filter(decoded)) if decoded.is_a?(Hash)
+        return filtered_payload(:subscription_identifier, filter.filter(decoded)) if decoded.is_a?(Hash)
 
-        {identifier_text: ActiveSupport::ParameterFilter::FILTERED}
+        {subscription_identifier_text: ActiveSupport::ParameterFilter::FILTERED}
       end
 
       # Returns [Hash] the command that a client sent and the identifier of the subscription it names,
       # without its data, as the payload of an entry about the command. The command is logged under
       # "command" only when it is a String of at most MAX_LENGTH characters, otherwise as text under
-      # "command_text", with the length of the whole text under "command_length" (see .payload). Empty
-      # when the command is not a Hash, so that logging it cannot raise.
+      # "command_text", with the length of the whole text under "command_length" (see .payload), and
+      # the identifier as .subscription_identifier_payload logs it. Empty when the command is not a
+      # Hash, so that logging it cannot raise.
       def self.command(command, filter)
         return {} unless command.is_a?(Hash)
 
-        {**command_payload(command["command"], filter), **identifier_payload(command["identifier"], filter)}
+        {
+          **command_payload(command["command"], filter),
+          **subscription_identifier_payload(command["identifier"], filter)
+        }
       end
 
       # The fields of the name of a command: a short String as it is, any other as text.
@@ -99,8 +106,8 @@ module RailsSemanticLogger
       # otherwise as text cut short at MAX_LENGTH characters under "<key>_text", with the length of the
       # whole text under "<key>_length" (see .payload), so that a client cannot make an entry as large
       # as what it sends. Any other value is not a name that Action Cable would accept (it raises on one
-      # first), so nothing of it is logged: only "<key>_text" `[FILTERED]`, without a length, as an
-      # identifier that is not the JSON of a Hash is.
+      # first), so nothing of it is logged: only "<key>_text" `[FILTERED]`, without a length, as a
+      # subscription's identifier that is not the JSON of a Hash is.
       # Empty when there is none.
       def self.name_payload(key, name)
         return {} if name.nil?

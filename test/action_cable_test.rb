@@ -328,7 +328,7 @@ class ActionCableTest < Minitest::Test
           events.first,
           level:   :error,
           message: "Ignoring message processed after the WebSocket was closed",
-          payload: {command: "message", identifier: {"channel" => "ChatChannel", "room" => "1"}}
+          payload: {command: "message", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
         )
         refute_secret(events)
       end
@@ -408,28 +408,39 @@ class ActionCableTest < Minitest::Test
           events.first,
           level:   :error,
           message: "Received unrecognized command",
-          payload: {command: "dance", identifier: {"channel" => "ChatChannel", "room" => "1"}}
+          payload: {command: "dance", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
         )
         refute_secret(events)
       end
 
-      it "logs a large identifier as text, cut short at 300 characters, with its length" do
+      it "logs a large subscription identifier as text, cut short at 300 characters, with its length" do
         large  = identifier(padding: "x" * 1_000, password: "secret")
         events = execute(connection, command: "dance", identifier: large)
 
         payload = events.first.payload
 
-        assert_nil payload[:identifier]
-        assert_equal 300, payload[:identifier_text].length
-        assert_includes payload[:identifier_text], "ChatChannel"
-        assert_operator payload[:identifier_length], :>, 1_000
+        assert_nil payload[:subscription_identifier]
+        assert_equal 300, payload[:subscription_identifier_text].length
+        assert_includes payload[:subscription_identifier_text], "ChatChannel"
+        assert_operator payload[:subscription_identifier_length], :>, 1_000
         refute_secret(events)
       end
 
-      it "logs an identifier that is not the JSON of a Hash as filtered text, without its length" do
+      it "logs a subscription identifier that is not the JSON of a Hash as filtered text, without its length" do
         events = execute(connection, command: "dance", identifier: "secret")
 
-        assert_equal({command: "dance", identifier_text: "[FILTERED]"}, events.first.payload)
+        assert_equal({command: "dance", subscription_identifier_text: "[FILTERED]"}, events.first.payload)
+      end
+
+      it "never logs a subscription's identifier under identifier, which Action View logs as a String" do
+        events = execute(connection, command: "dance", identifier: identifier(padding: "x" * 1_000))
+        events.concat(execute(connection, command: "dance", identifier: identifier))
+        events.concat(execute(connection, command: "dance", identifier: "secret"))
+
+        assert_equal 3, events.size
+        events.each do |event|
+          refute(event.payload.keys.any? { |key| key.to_s.start_with?("identifier") }, event.payload.inspect)
+        end
       end
 
       it "logs a large command as text, cut short at 300 characters, with its length" do
@@ -548,8 +559,8 @@ class ActionCableTest < Minitest::Test
           level:   :debug,
           message: "ChatChannel transmitted the subscription confirmation",
           payload: {
-            channel_class: "ChatChannel",
-            identifier:    {"channel" => "ChatChannel", "room" => "1", "password" => "[FILTERED]"}
+            channel_class:           "ChatChannel",
+            subscription_identifier: {"channel" => "ChatChannel", "room" => "1", "password" => "[FILTERED]"}
           }
         )
         assert_kind_of Float, events.first.duration
@@ -662,7 +673,10 @@ class ActionCableTest < Minitest::Test
             events[1],
             level:              :error,
             message:            "Could not execute command",
-            payload:            {command: "message", identifier: {"channel" => "ChatChannel", "room" => "1"}},
+            payload:            {
+              command:                 "message",
+              subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}
+            },
             exception_includes: {message: "Too loud"}
           )
           refute_secret(events)
@@ -697,7 +711,7 @@ class ActionCableTest < Minitest::Test
             events.first,
             level:   :info,
             message: "Unsubscribing from channel",
-            payload: {identifier: {"channel" => "ChatChannel", "room" => "1"}}
+            payload: {subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
           )
         end
 
@@ -1039,13 +1053,16 @@ class ChatChannelTest < ActionCable::Channel::TestCase
       perform :speak, text: "hello"
     end
 
-    messages = events.select { |event| event.name == "ActionCable" }.map(&:message)
+    cable    = events.select { |event| event.name == "ActionCable" }
+    messages = cable.map(&:message)
 
     assert_equal(
       ["ChatChannel transmitted the subscription confirmation", "ChatChannel transmitted",
        "Performed ChatChannel#speak"],
       messages
     )
+    # The test case names each subscription "test_stub", which is not the JSON of a Hash.
+    assert_equal({channel_class: "ChatChannel", subscription_identifier_text: "[FILTERED]"}, cable.first.payload)
     assert_equal [{"text" => "hello", "password" => nil}], transmissions
   end
 

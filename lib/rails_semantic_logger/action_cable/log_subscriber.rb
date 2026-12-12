@@ -74,13 +74,13 @@ module RailsSemanticLogger
       end
 
       # A channel confirmed a subscription, named by its identifier, filtered and bounded (see
-      # LoggedData).
+      # LoggedData.subscription_identifier_payload).
       def transmit_subscription_confirmation(event)
         log_subscription(event, "confirmation")
       end
 
       # A channel rejected a subscription, named by its identifier, filtered and bounded (see
-      # LoggedData).
+      # LoggedData.subscription_identifier_payload).
       def transmit_subscription_rejection(event)
         log_subscription(event, "rejection")
       end
@@ -113,7 +113,7 @@ module RailsSemanticLogger
           message:   "#{payload[:channel_class]} transmitted the subscription #{kind}",
           payload:   {
             channel_class: payload[:channel_class],
-            **LoggedData.identifier_payload(payload[:identifier], filter)
+            **LoggedData.subscription_identifier_payload(payload[:identifier], filter)
           }.compact,
           duration:  event.duration,
           call_site: call_site

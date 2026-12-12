@@ -14,7 +14,8 @@ module RailsSemanticLogger
     #   end
     config.semantic_logger = ::SemanticLogger
 
-    # The one logger that the engine gives Bugsnag, which it assigns twice (see the hooks below).
+    # The one logger that the engine gives Bugsnag, which it assigns twice: from its before_initialize
+    # hook, and from an initializer that runs after Bugsnag's own (see below).
     def self.bugsnag_logger
       @bugsnag_logger ||= SemanticLogger[::Bugsnag]
     end
@@ -146,6 +147,16 @@ module RailsSemanticLogger
       app.config.active_storage.logger ||= SemanticLogger["ActiveStorage"] if defined?(::ActiveStorage::Engine)
     end
 
+    # Bugsnag's railtie gives Bugsnag Rails.logger from a before_initialize hook, which runs after the
+    # engine's when Bugsnag is listed after this gem. Give it the engine's instance again once every
+    # before_initialize hook has run, and before the application's initializers, so that what they set
+    # on Bugsnag's logger, such as its level, or another logger that they give Bugsnag, is kept.
+    initializer "rails_semantic_logger.bugsnag_logger", before: :load_config_initializers do
+      if defined?(::Bugsnag)
+        ::Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = RailsSemanticLogger::Engine.bugsnag_logger }
+      end
+    end
+
     # After Rails' bootstrap initializers, this gem's :initialize_logger included, and the
     # environment's configuration, and before the initializers of the railties and the application's
     # config/initializers.
@@ -222,7 +233,8 @@ module RailsSemanticLogger
       end
 
       # Replace the Bugsnag logger now, as Bugsnag logs during boot, such as about its API key from its
-      # own after_initialize hook, and the application's config/initializers may configure it.
+      # own after_initialize hook. Bugsnag's railtie may give it Rails.logger after this hook, so the
+      # initializer above assigns it again.
       if defined?(Bugsnag)
         Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = RailsSemanticLogger::Engine.bugsnag_logger }
       end
@@ -301,14 +313,6 @@ module RailsSemanticLogger
     # application code behind it rather than the subscriber's frame.
     config.after_initialize do
       require "rails_semantic_logger/extensions/active_support/log_subscriber"
-    end
-
-    # Assign the Bugsnag logger again, the same instance: Bugsnag's railtie assigns Rails.logger from a
-    # before_initialize hook, which may run after ours.
-    config.after_initialize do
-      if defined?(Bugsnag)
-        Bugsnag.configure(false) { |bugsnag_config| bugsnag_config.logger = RailsSemanticLogger::Engine.bugsnag_logger }
-      end
     end
 
     # Once every initializer, config/initializers included, has run.

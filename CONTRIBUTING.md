@@ -135,8 +135,8 @@ This is the heart of the gem and the most important file to understand. The `Eng
   itself) and `config.rails_semantic_logger` (a `RailsSemanticLogger::Options` instance).
 - **Deletes** Rails' built-in `:initialize_logger` initializer and replaces it with its own. The replacement
   sets `SemanticLogger.default_level` from `config.log_level`, swaps the `Rails::Rack::Logger` middleware for
-  `RailsSemanticLogger::Rack::Logger`, creates the declared appenders (or, when none are declared, the default
-  file appender, `log/<env>.log`), and assigns `Rails.logger`. If a log file cannot be opened or written, it
+  `RailsSemanticLogger::Rack::Logger` while `semantic` is true, creates the declared appenders (or, when none
+  are declared, the default file appender, `log/<env>.log`), and assigns `Rails.logger`. If a log file cannot be opened or written, it
   degrades gracefully to STDERR at `:warn`; any other error, such as an invalid appender option, stops the boot.
 - Uses `ActiveSupport.on_load(...)` hooks to mix `SemanticLogger::Loggable` into `active_record`,
   `action_controller`, `action_mailer`, and `action_view`, and sets the ActionCable logger.
@@ -149,7 +149,7 @@ This is the heart of the gem and the most important file to understand. The `Eng
 Each Rails component subscriber (action_controller, action_dispatch, action_view, active_record, active_job,
 action_mailer, active_storage, solid_queue) is a custom `ActiveSupport::LogSubscriber` that translates `ActiveSupport::Notifications` events
 into semantic log entries with payloads instead of formatted strings. The engine installs these via
-`RailsSemanticLogger.swap_subscriber(old_class, new_class, notifier)` in `lib/rails_semantic_logger.rb`, which
+`RailsSemanticLogger.swap_subscriber(old_class, new_class, namespace)` in `lib/rails_semantic_logger.rb`, which
 detaches Rails' default subscribers (handling the Rails-version differences in the notifier listener API, and
 on Rails 8.2 also unsubscribing them from `ActiveSupport.event_reporter`) before attaching ours. Action Cable
 has no log subscriber of its own to swap: `action_cable/log_subscriber.rb` is attached to the events it
@@ -190,12 +190,13 @@ The design and the points to keep in mind when changing it:
 
 - **Each method names the _context_ in which the appender is created; the destination is an ordinary
   `SemanticLogger.add_appender` argument.** `add` is always created; `add_server` is created only in serving
-  contexts (`rails server`, Sidekiq in server mode, a Delayed Job worker that prints to stdout) and defaults to `$stdout`; `add_console` is
-  created only inside a `rails console` session and defaults to `$stderr`. `add_server` and `add_console`
-  accept any appender arguments, and the context's default stream is applied only when no destination
-  (`io` / `file_name` / `appender` / `logger` / `metric`, listed in `Appenders::DESTINATIONS`) was supplied.
-  A context may therefore declare several appenders (for example a server-only stdout *and* a server-only
-  file).
+  contexts (`rails server` where Rails logs to stdout, Sidekiq in server mode, a Delayed Job worker that prints
+  to stdout, or a server whose `config.ru` calls `RailsSemanticLogger.add_server_appenders`) and defaults to
+  `$stdout`; `add_console` is created only inside a `rails console` session and defaults to `$stderr`.
+  `add_server` and `add_console` accept any appender arguments, and the context's default stream is applied
+  only when no destination (`io` / `file_name` / `appender` / `logger` / `metric`, listed in
+  `Appenders::DESTINATIONS`) was supplied. A context may therefore declare several appenders (for example a
+  server-only stdout *and* a server-only file).
 - Once anything is declared, `Options#appenders?` is true and the engine **skips the default file appender**
   (`log/<env>.log`, in color unless `config.colorize_logging` is false).
 - **Materialization.** `add` appenders are created at init by `RailsSemanticLogger.add_appenders`.
@@ -220,8 +221,8 @@ The design and the points to keep in mind when changing it:
 
 Monkey-patches and overrides of third-party and Rails internals, each loaded conditionally on the relevant
 constant being defined (for example `extensions/mongoid/config.rb`, `extensions/action_cable/logging.rb`,
-`extensions/active_support/tagged_logging.rb`, `extensions/action_dispatch/debug_exceptions.rb`). These keep
-integrations isolated and only activated when the host app uses that library.
+`extensions/action_dispatch/debug_exceptions.rb`). These keep integrations isolated and only activated when the
+host app uses that library.
 
 ### Integration loaders (Sidekiq, Delayed Job, SolidQueue)
 

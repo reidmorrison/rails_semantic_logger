@@ -220,13 +220,14 @@ module RailsSemanticLogger
       end
 
       def warn_left(path, result)
-        result.left.each do |setting|
-          say_status :warn, "#{path}: left in place, move it into the appenders: #{setting.lines.first.strip}", :yellow
+        result.left.each do |left|
+          say_status :warn, "#{path}: left in place, #{left.advice}: #{left.setting.lines.first.strip}", :yellow
         end
       end
 
-      # The deprecated appender options and the added appenders cannot be carried into appenders that the application
-      # declares itself.
+      # The deprecated appender options and the added appenders that the environment's appenders block
+      # would have carried, had it been able to take one, for the application to carry into its
+      # appenders itself.
       def warn_unconverted(path, options, appenders)
         return if options.empty? && appenders.empty?
 

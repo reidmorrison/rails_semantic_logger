@@ -1,8 +1,7 @@
 require "ripper"
 require_relative "arguments"
-require_relative "file_load"
 require_relative "removal"
-require_relative "text_lines"
+require_relative "settings_file"
 
 module RailsSemanticLogger
   module Generators
@@ -11,9 +10,9 @@ module RailsSemanticLogger
     # Knows which of them Rails Semantic Logger ignores or refuses, and removes them:
     # - `config.logger = ...`, which Rails Semantic Logger replaces, including the multi-line form
     #   of Rails 7.2 (`ActiveSupport::Logger.new(STDOUT).tap { ... }.then { ... }`), and each call on
-    #   it, such as `config.logger.level = :info`, which would fail, as `config.logger` is nil while
-    #   the settings run;
-    # - `config.log_formatter = ...`, which it never reads;
+    #   it, such as `config.logger.level = :info`, which would fail without it, as `config.logger` is
+    #   nil while the settings run;
+    # - `config.log_formatter = ...`, which it never reads, and each call on it;
     # - the `if ENV["RAILS_LOG_TO_STDOUT"].present?` block of Rails 6 and 7.0, when it does nothing else;
     # - commented-out examples of another Rails logger, such as Syslog::Logger, and the comments
     #   directly above each removed setting;
@@ -22,24 +21,54 @@ module RailsSemanticLogger
     #   the value of each, since an application that lists its appenders lists those too.
     #
     # It keeps `config.log_level` and `config.log_tags`, which Rails Semantic Logger reads. It removes
-    # only the settings of the file's top level: one inside a condition, or with a condition of its
-    # own, applies only sometimes, so it is left in place for the application to move, and reported.
-    # It works on the text line by line, and asks Ripper where each statement ends.
-    class LoggerSettings
+    # only the settings of the file's top level, each a statement of its own: one inside a condition, or
+    # with a condition of its own, applies only sometimes, and one that shares its line with another
+    # statement cannot be removed alone, so each is left in place, and reported with what the
+    # application should do about it. It also keeps `config.logger` and `config.log_formatter` while a
+    # line that stays reads them, such as `config.logger.level = :debug if ENV["DEBUG"]`, which would
+    # fail without them. Rails Semantic Logger ignores both, so keeping them is harmless.
+    # It reads the file through SettingsFile.
+    class LoggerSettings < SettingsFile
       # text:      [String] the text without the settings it removed.
       # removed:   [Array<String>] each line it removed.
       # options:   [Hash] the value of each deprecated appender option, by name, as Ruby source.
       # appenders: [Array<String>] the arguments of each `config.semantic_logger.add_appender` it removed.
-      # left:      [Array<String>] each setting it left in place, for the application to move.
+      # left:      [Array<Left>] each setting it left in place, in the order of the file.
       # unmoved:   [Array<String>] those of them that an appenders block would override or repeat: a
       #            deprecated appender option, which the engine ignores once appenders are declared, or
       #            an appender that writes to the screen, as the block's screen lines do.
       Result = Struct.new(:text, :removed, :options, :appenders, :left, :unmoved, keyword_init: true)
 
+      # A setting that it left in place, and what the application should do about it.
+      Left = Struct.new(:setting, :advice)
+
+      # What the application should do about each setting that it leaves in place, by what it sets.
+      MOVE           = "move it into config.rails_semantic_logger.appenders".freeze
+      MOVE_OPTION    = "move it into config.rails_semantic_logger.appenders, as v6 removed this option".freeze
+      SET_LOGGER     = "remove it, as Rails Semantic Logger ignores config.logger, and declare where the logs go " \
+                       "in config.rails_semantic_logger.appenders".freeze
+      CALL_LOGGER    = "remove it, as Rails Semantic Logger replaces config.logger".freeze
+      SET_LEVEL      = "set config.log_level instead, as Rails Semantic Logger replaces config.logger".freeze
+      SET_FORMATTER  = "remove it, as Rails Semantic Logger ignores config.log_formatter, and give the appenders " \
+                       "their formatter in config.rails_semantic_logger.appenders".freeze
+      CALL_FORMATTER = "remove it, as Rails Semantic Logger ignores config.log_formatter".freeze
+      READ           = "change the lines that read what it sets, then remove it, as Rails Semantic Logger " \
+                       "ignores it".freeze
+      COLORS         = "choose the log file's formatter in config.rails_semantic_logger.appenders instead".freeze
+      STDOUT_BLOCK   = "declare where it sends the logs in config.rails_semantic_logger.appenders, and remove " \
+                       "the logger settings inside it".freeze
+      SHARED_LINE    = "give each statement of its line a line of its own, then run the generator again".freeze
+
       # The options that turn an appender on or off, converted only when set to a literal true or false.
       SWITCHES = %i[add_file_appender console_logger].freeze
 
-      IGNORED = /\A\s*config\.(?:(?:logger|log_formatter)\s*(?:\|\|)?=(?![=~])|logger\s*&?\.)/
+      IGNORED = /\A\s*config\.(?:logger|log_formatter)\s*(?:(?:\|\|)?=(?![=~])|&?\.)/
+      # The assignment of a setting that Rails Semantic Logger ignores, and the name of the setting.
+      ASSIGNS = /\A\s*config\.(?<name>logger|log_formatter)\s*(?:\|\|)?=(?![=~])/
+      # A use of one of them other than its assignment, anywhere on a line of code: a call on it, such as
+      # `config.logger.level = :info`, or a read of it, such as `MyGem.logger = config.logger`.
+      READS = /\bconfig\s*&?\.\s*(?<name>logger|log_formatter)\b(?!\s*(?:\|\|)?=(?![=~]))/
+      SETS_LEVEL = /\A\s*config\.logger\s*&?\.\s*level\s*=(?![=~])/
       DEPRECATED_OPTION =
         /\A\s*config\.rails_semantic_logger\.(#{Options::DEPRECATED_APPENDER_OPTIONS.join('|')})\s*=\s*(.*)\z/m
       ADD_APPENDER     = /\A\s*config\.semantic_logger\.add_appender\b/
@@ -68,14 +97,6 @@ module RailsSemanticLogger
       # `Rails.configuration.assets.paths`, which are not the application's paths, so cannot set where
       # the log file goes.
       CONFIG_NAMESPACE_PATHS = /\bconfig(?:uration)?\s*&?\.\s*(?!paths\b)\w+\s*&?\.\s*paths\b/
-      # The start of an environment's settings, `Rails.application.configure do` or
-      # `MyApp::Application.configure do`, with the comment that Rails writes first, if any.
-      CONFIGURE = /
-        ^[ \t]*(?:Rails\.application|[\w:]+::Application)\.configure\ do(?:[ \t]*\|\w+\|)?[ \t]*(?:\#.*)?\r?\n
-        (?<comment>[ \t]*\#\ Settings\ specified\ here\ will\ take\ precedence.*\r?\n)?
-      /x
-      # The start of the settings of config/application.rb.
-      APPLICATION_CLASS = /\A\s*class\s+\S+\s*<\s*(?:::)?Rails::Application\b/
       SCREEN = /\bio:\s*(?:\$stdout|\$stderr|STDOUT|STDERR)\b/
 
       # What the RAILS_LOG_TO_STDOUT block of Rails 6 and 7.0 holds. A block that holds anything else,
@@ -84,15 +105,6 @@ module RailsSemanticLogger
         \A\s*(?:\#|end\b|config\.(?:logger|log_formatter)\s*=|config\.logger\.|logger(?:\.formatter)?\s*=|
           (?:\$stdout|STDOUT)\.sync\s*=)
       /x
-
-      def initialize(text)
-        @lines = text.lines
-      end
-
-      # Whether the file holds the settings of an environment: a `.configure do` block, such as
-      # `Rails.application.configure do`. A helper in config/environments, such as a module that the
-      # environments require, does not.
-      def environment? = !configure_start.nil?
 
       # Whether the file declares appenders through `config.rails_semantic_logger.appenders`.
       def declares_appenders?
@@ -114,36 +126,6 @@ module RailsSemanticLogger
 
           statement = without_comments(@lines[index..statement_end(index)].join)
           !conditional?(statement) && self.class.screen_appender?(statement)
-        end
-      end
-
-      # Returns [String|nil] the text with the block added at the start of the environment's
-      # settings, after the comment that Rails writes there first and the blank line after it, in the
-      # file's line endings, or nil when the file has no `.configure do` block.
-      def with_block(block)
-        text  = @lines.join
-        start = configure_start
-        return unless start
-
-        position = start.end(0)
-        if start[:comment]
-          blank = text[position..][/\A[ \t]*\r?\n/]
-          blank ? position += blank.size : block = "\n#{block}"
-        end
-        block = block.gsub(/\r?\n/, "\r\n") if start[0].end_with?("\r\n")
-        text.insert(position, block)
-      end
-
-      # Whether the file loads the settings of one of the environments, such as a staging.rb that
-      # starts with `require_relative "production"`, and so gets that environment's appenders too.
-      # A `require`, `require_relative` or `load` counts, and an `eval` or `instance_eval` of the file
-      # read, when what it loads is an environment's file (see FileLoad).
-      def loads_environment?(environments)
-        @lines.each_index.any? do |index|
-          next false unless FileLoad.line?(code_lines[index])
-
-          load = FileLoad.new(without_comments(@lines[index..statement_end(index)].join))
-          environments.include?(load.environment)
         end
       end
 
@@ -176,17 +158,22 @@ module RailsSemanticLogger
       #
       # convert: [true|false] whether the file's appenders will be listed, so that it removes each
       # deprecated appender option and `config.semantic_logger.add_appender`, keeping their values for
-      # the list. Otherwise it leaves the options in place, and reports them, since they still apply.
+      # the list. Otherwise it leaves the options in place, and reports them, for the application to
+      # carry into its appenders, as v6 refuses them.
       def clean(convert: false)
-        @removed = Array.new(@lines.size, false)
-        @result  = Result.new(removed: [], options: {}, appenders: [], left: [], unmoved: [])
-        @convert = convert
-        index    = 0
-        index    = visit(index) + 1 while index < @lines.size
+        @removed     = Array.new(@lines.size, false)
+        @result      = Result.new(removed: [], options: {}, appenders: [], unmoved: [])
+        @left        = {}
+        @assignments = []
+        @convert     = convert
+        index        = 0
+        index        = visit(index) + 1 while index < @lines.size
+        keep_read_assignments
 
         removal         = Removal.new(@lines, @removed)
         @result.text    = removal.text
         @result.removed = @lines.select.with_index { |_, i| removal.include?(i) }
+        @result.left    = @left.sort.map(&:last)
         @result
       end
 
@@ -199,7 +186,7 @@ module RailsSemanticLogger
 
         if (match = line.match(LOG_TO_STDOUT))
           log_to_stdout(index, match[1])
-        elsif line.match?(IGNORED) || line.match?(DEPRECATED_OPTION) || (@convert && line.match?(ADD_APPENDER))
+        elsif setting?(line)
           setting(index)
         elsif line.match?(COLORIZE)
           colorize(index)
@@ -209,32 +196,80 @@ module RailsSemanticLogger
         end
       end
 
+      # Whether the line starts a setting that it removes, when it can.
+      def setting?(line)
+        line.match?(IGNORED) || line.match?(DEPRECATED_OPTION) || (@convert && line.match?(ADD_APPENDER))
+      end
+
+      # Removes a block that only sets the Rails logger, and leaves one that holds another setting that
+      # it removes, which it cannot remove alone. A block that holds none, such as one that declares
+      # appenders, is read as any other: line by line.
       def log_to_stdout(index, indent)
         last = ((index + 1)...@lines.size).find { |i| @lines[i].match?(/\A#{indent}end\b/) }
         return index unless last
 
-        only_logger = @lines[(index + 1)..last].all? { |line| blank?(line) || line.match?(LOG_TO_STDOUT_LINE) }
-        top_level?(index) && only_logger ? remove(index, last) : leave(index, last)
+        body = (index + 1)..last
+        if top_level?(index) && body.all? { |i| blank?(@lines[i]) || @lines[i].match?(LOG_TO_STDOUT_LINE) }
+          names = body.filter_map { |i| @lines[i][ASSIGNS, :name] }.uniq
+          @assignments << [index, last, names] if names.any?
+          return remove(index, last)
+        end
+        return index unless body.any? { |i| setting?(code_lines[i]) }
+
+        leave(index, last, STDOUT_BLOCK)
       end
 
       def setting(index)
         last      = statement_end(index)
         statement = without_comments(@lines[index..last].join)
-        return leave(index, last) if !top_level?(index) || conditional?(statement)
+        return leave(index, last, advice(statement)) unless top_level?(index)
+        return leave(index, last, SHARED_LINE) if several_statements?(statement)
+        return leave(index, last, advice(statement)) if conditional?(statement)
 
         if (option = statement.match(DEPRECATED_OPTION))
           name  = option[1].to_sym
           value = option[2].strip
-          return leave(index, last) unless @convert && convertible?(name, value)
+          return leave(index, last, MOVE_OPTION) unless @convert && convertible?(name, value)
 
           @result.options[name] = value
         elsif statement.match?(ADD_APPENDER)
           args = statement.match(APPENDER_ARGS)&.[](:args)
-          return leave(index, last) unless args && Arguments.new(args).movable?
+          return leave(index, last, MOVE) unless args && Arguments.new(args).movable?
 
           @result.appenders << args.strip
+        elsif (assignment = statement.match(ASSIGNS))
+          @assignments << [index, last, [assignment[:name]]]
         end
         remove(index, last)
+      end
+
+      # What the application should do about a setting that it leaves in place.
+      def advice(statement)
+        case statement
+        when DEPRECATED_OPTION       then MOVE_OPTION
+        when ADD_APPENDER            then MOVE
+        when ASSIGNS                 then Regexp.last_match(:name) == "logger" ? SET_LOGGER : SET_FORMATTER
+        when SETS_LEVEL              then SET_LEVEL
+        when /\A\s*config\.logger\b/ then CALL_LOGGER
+        else CALL_FORMATTER
+        end
+      end
+
+      # Puts back each assignment of `config.logger` or `config.log_formatter` that it removed, and that
+      # a line of code that stays reads, such as `config.logger.level = :debug if ENV["DEBUG"]`, which
+      # would fail without it, and leaves it in place. A block that it puts back may read another.
+      def keep_read_assignments
+        loop do
+          read = @lines.each_index.reject { |i| @removed[i] }.flat_map { |i| code_lines[i].scan(READS).flatten }
+          kept = @assignments.select { |(_, _, names)| names.intersect?(read) }
+          return if kept.empty?
+
+          kept.each do |(first, last, _)|
+            (first..last).each { |i| @removed[i] = false }
+            leave(first, last, READ)
+          end
+          @assignments -= kept
+        end
       end
 
       # Leaves `config.colorize_logging` in place. One that does not plainly turn colors on or off
@@ -246,8 +281,8 @@ module RailsSemanticLogger
         literal   = statement.match?(/\Aconfig\.colorize_logging\s*=\s*(?:true|false)\z/)
         return last if top_level?(index) && !conditional?(statement) && literal
 
-        leave(index, last)
-        @result.unmoved << @result.left.last
+        leave(index, last, COLORS)
+        @result.unmoved << @left[index].setting
         last
       end
 
@@ -256,9 +291,9 @@ module RailsSemanticLogger
         last
       end
 
-      def leave(first, last)
-        setting = @lines[first..last].join.strip
-        @result.left << setting
+      def leave(first, last, advice)
+        setting      = @lines[first..last].join.strip
+        @left[first] = Left.new(setting, advice)
         @result.unmoved << setting if (first..last).any? { |index| appender_setting?(index) }
         last
       end
@@ -280,88 +315,6 @@ module RailsSemanticLogger
 
         Arguments.new(value).movable?
       end
-
-      # The last line of the statement that starts at the line: the first one at which the lines so far
-      # parse as Ruby, unless the next line, after any comment lines, continues it with a method call
-      # (`.tap` or `&.tap`). Ruby lets comment lines, not blank ones, come between the calls of a chain.
-      def statement_end(index)
-        (index...@lines.size).each do |last|
-          next unless Ripper.sexp(@lines[index..last].join)
-
-          following = @lines[(last + 1)..].find { |line| !comment?(line) }
-          return last unless following&.lstrip&.start_with?(".", "&.")
-        end
-        index
-      end
-
-      def text_lines = @text_lines ||= TextLines.new(@lines)
-
-      # Whether the line is text rather than code (see TextLines), such as the body of a heredoc.
-      def text?(index) = text_lines.include?(index)
-
-      # Each line of code, without its comments, and empty where the line is text (see TextLines).
-      def code_lines = text_lines.code_lines
-
-      # The start of the environment's settings (see CONFIGURE), on a line of code, or nil.
-      def configure_start
-        text = @lines.join
-        text.to_enum(:scan, CONFIGURE).map { Regexp.last_match }.find do |match|
-          !text?(text[0...match.begin(0)].count("\n"))
-        end
-      end
-
-      # Whether the statement has a condition of its own, such as `... if ENV["JSON"]`.
-      def conditional?(statement)
-        %i[if_mod unless_mod].include?(Ripper.sexp(statement)&.dig(1, 0, 0))
-      end
-
-      # Returns [Array<String>] the statements of the source, such as the body of a one-line block, as
-      # its top-level semicolons separate them. A semicolon inside a nested block or a string
-      # interpolation does not end one: the text up to it does not parse, so it is joined to what
-      # follows until it does. What still does not parse at the end is the last statement, as for a
-      # heredoc opened before a top-level semicolon, whose body Ripper reads after the rest of its line.
-      def statements(source)
-        pieces = [+""]
-        Ripper.lex(source).each { |(_, type, token)| type == :on_semicolon ? pieces << +"" : pieces.last << token }
-        found   = []
-        pending = nil
-        pieces.each do |piece|
-          pending = pending ? "#{pending};#{piece}" : piece
-          next unless Ripper.sexp(pending)
-
-          found << pending
-          pending = nil
-        end
-        found << pending if pending
-        found.map(&:strip).reject(&:empty?)
-      end
-
-      # Whether the line is at the top level of the file's settings: as indented as the first line of
-      # code inside its `.configure do` block, or its `class Application < Rails::Application`.
-      def top_level?(index)
-        indentation(@lines[index]) <= top_indentation
-      end
-
-      def top_indentation
-        @top_indentation ||= begin
-          opener = code_lines.index { |line| line.match?(CONFIGURE) || line.match?(APPLICATION_CLASS) }
-          first  = opener && ((opener + 1)...@lines.size).find { |index| !blank?(code_lines[index]) }
-          code   = @lines.each_index.select { |index| code_lines[index].match?(/\A\s*config\./) }
-          first ? indentation(@lines[first]) : (code.map { |index| indentation(@lines[index]) }.min || 0)
-        end
-      end
-
-      def indentation(line) = line[/\A[ \t]*/].size
-
-      # The source of a statement, without its comments.
-      def without_comments(source)
-        tokens = Ripper.lex(source).reject { |token| TextLines::COMMENT_TOKENS.include?(token[1]) }
-        tokens.map { |token| token[2] }.join.strip
-      end
-
-      def blank?(line) = line.strip.empty?
-
-      def comment?(line) = line.lstrip.start_with?("#")
     end
   end
 end

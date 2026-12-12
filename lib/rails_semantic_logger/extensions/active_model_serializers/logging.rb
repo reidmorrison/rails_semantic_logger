@@ -9,6 +9,7 @@ module ActiveModelSerializers
 
     private
 
+    undef_method :tag_logger
     def tag_logger(*tags, &)
       logger.tagged(*tags, &)
     end

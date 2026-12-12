@@ -6,8 +6,8 @@ module RailsSemanticLogger
     # observability generator asks about them: whether they already send to OTLP or name the
     # application, and where the OTLP appenders can go.
     #
-    # It adds these questions to LoggerSettings, which owns how a settings file is read: its top level,
-    # its statements, and their conditions.
+    # It adds these questions to LoggerSettings, which reads the file through SettingsFile: its top
+    # level, its statements, and their conditions.
     class ObservabilitySettings < LoggerSettings
       # The start of an appenders block that more appenders can be added to.
       APPENDERS_DO = /

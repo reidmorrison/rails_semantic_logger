@@ -287,9 +287,33 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     output = run_generator
 
-    assert_includes output, "left in place"
+    assert_includes output, "production.rb: left in place, declare where it sends the logs in " \
+                            "config.rails_semantic_logger.appenders, and remove the logger settings inside it: " \
+                            "if ENV[\"RAILS_LOG_TO_STDOUT\"].present?"
     assert_includes output, "config/environments/production.rb: left unchanged: an appenders block would override"
     assert_file "config/environments/production.rb", container
+  end
+
+  test "leaves without a word a RAILS_LOG_TO_STDOUT block that holds no setting that it removes" do
+    application = <<~RUBY
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+          if ENV["RAILS_LOG_TO_STDOUT"].present?
+            config.rails_semantic_logger.appenders do |appenders|
+              appenders.add(io: $stdout, formatter: :json)
+            end
+          end
+        end
+      end
+    RUBY
+    write("config/application.rb", application)
+
+    output = run_generator
+
+    assert_file "config/application.rb", application
+    refute_includes output, "left in place"
+    assert_includes output, "production.rb: its appenders are declared in config/application.rb"
   end
 
   test "leaves a setting that has a condition of its own, or is inside one" do
@@ -787,7 +811,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     output = run_generator
 
-    assert_includes output, "left in place, move it into the appenders: #{computed}"
+    assert_includes output, "left in place, move it into config.rails_semantic_logger.appenders, as v6 removed " \
+                            "this option: #{computed}"
     assert_file "config/environments/production.rb", production
   end
 
@@ -888,25 +913,126 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     configured.each { |path, text| assert_file "config/#{path}", text }
   end
 
-  test "removes each call on config.logger with it, and leaves one with a condition" do
+  test "removes each call on config.logger with it" do
     write("config/environments/production.rb", <<~RUBY)
       Rails.application.configure do
         config.logger = ActiveSupport::Logger.new(STDOUT)
         config.logger.level = :info
         config.logger.formatter = ::Logger::Formatter.new
-        config.logger.level = :debug if ENV["DEBUG"]
+        config.log_formatter = ::Logger::Formatter.new
+        config.log_formatter.datetime_format = "%H:%M:%S"
       end
     RUBY
 
     output = run_generator
 
     assert_file "config/environments/production.rb" do |config|
-      refute_includes config, "config.logger.level = :info"
-      refute_includes config, "config.logger.formatter"
-      assert_includes config, "config.logger.level = :debug if ENV[\"DEBUG\"]"
+      refute_match(/config\.log(?:ger|_formatter)\b/, config)
+      assert_valid_ruby config
     end
     assert_includes output, "remove  config/environments/production.rb: config.logger.level = :info"
-    assert_includes output, "left in place, move it into the appenders: config.logger.level = :debug"
+    assert_includes output, "remove  config/environments/production.rb: config.log_formatter.datetime_format"
+    refute_includes output, "left in place"
+  end
+
+  # Removing config.logger while a call on it stays would make that call fail on nil, as
+  # config.logger is nil while the settings run.
+  test "keeps config.logger while a line with a condition calls it, and says what to do with each" do
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.logger = ActiveSupport::Logger.new(STDOUT)
+        config.logger.level = :info
+        config.logger.level = :debug if ENV["DEBUG"]
+        if ENV["QUIET"]
+          config.logger.silence!
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      assert_includes config, "  config.logger = ActiveSupport::Logger.new(STDOUT)\n"
+      refute_includes config, "config.logger.level = :info"
+      assert_match(/:debug if ENV\["DEBUG"\]\n  if ENV\["QUIET"\]\n    config\.logger\.silence!/, config)
+      assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
+    end
+
+    path = "config/environments/production.rb"
+
+    assert_includes output, "remove  #{path}: config.logger.level = :info"
+    assert_includes output, "#{path}: left in place, change the lines that read what it sets, then remove it, as " \
+                            "Rails Semantic Logger ignores it: config.logger = ActiveSupport::Logger.new(STDOUT)"
+    assert_includes output, "#{path}: left in place, set config.log_level instead, as Rails Semantic Logger " \
+                            "replaces config.logger: config.logger.level = :debug if ENV[\"DEBUG\"]"
+    assert_includes output, "#{path}: left in place, remove it, as Rails Semantic Logger replaces config.logger: " \
+                            "config.logger.silence!"
+  end
+
+  test "says what to do with a config.logger or config.log_formatter that has a condition" do
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.logger = ActiveSupport::Logger.new(STDOUT) if ENV["STDOUT"]
+        config.log_formatter = ::Logger::Formatter.new unless ENV["JSON"]
+      end
+    RUBY
+
+    output = run_generator
+    path   = "config/environments/production.rb"
+
+    assert_includes output, "#{path}: left in place, remove it, as Rails Semantic Logger ignores config.logger, " \
+                            "and declare where the logs go in config.rails_semantic_logger.appenders: config.logger = "
+    assert_includes output, "#{path}: left in place, remove it, as Rails Semantic Logger ignores " \
+                            "config.log_formatter, and give the appenders their formatter in " \
+                            "config.rails_semantic_logger.appenders: config.log_formatter = "
+  end
+
+  test "leaves unchanged an environment whose file would not be valid Ruby without its logger settings" do
+    production = <<~RUBY
+      Rails.application.configure do
+        config.x.loggers = [config.x.audit_logger,
+        config.logger = Logger.new(STDOUT)]
+      end
+    RUBY
+    write("config/environments/production.rb", production)
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb", production
+    assert_includes output, "production.rb: left unchanged: removing the logger settings that Rails Semantic Logger " \
+                            "ignores would not leave valid Ruby: remove them by hand"
+  end
+
+  test "leaves a setting that shares its line with another statement, which it cannot remove alone" do
+    production = <<~RUBY
+      Rails.application.configure do
+        config.logger = ActiveSupport::Logger.new(STDOUT); config.x.audit = true
+      end
+    RUBY
+    write("config/environments/production.rb", production)
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      assert_includes config, "config.logger = ActiveSupport::Logger.new(STDOUT); config.x.audit = true"
+    end
+    assert_includes output, "production.rb: left in place, give each statement of its line a line of its own, " \
+                            "then run the generator again: config.logger = "
+  end
+
+  test "leaves unchanged an environment whose deprecated option shares its line with another statement" do
+    production = <<~RUBY
+      Rails.application.configure do
+        config.rails_semantic_logger.format = :json; config.x.audit = true
+      end
+    RUBY
+    write("config/environments/production.rb", production)
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb", production
+    assert_includes output, "production.rb: left unchanged: an appenders block would override or repeat"
+    assert_includes output, "production.rb: left in place, give each statement of its line a line of its own"
   end
 
   test "removes the multi-line config.logger of Rails 7.2 with a comment inside its chain" do
@@ -988,7 +1114,8 @@ class InstallGeneratorTest < Rails::Generators::TestCase
       output = run_generator
 
       assert_file "config/environments/production.rb", /^  config\.semantic_logger\.add_appender/
-      assert_includes output, "left in place, move it into the appenders: config.semantic_logger.add_appender"
+      assert_includes output, "left in place, move it into config.rails_semantic_logger.appenders: " \
+                              "config.semantic_logger.add_appender"
     end
   end
 
@@ -1096,12 +1223,11 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     end
   end
 
-  test "removes a config.logger chain whose calls start with &., and leaves a comparison with it" do
+  test "removes a config.logger chain whose calls start with &." do
     write("config/environments/production.rb", <<~RUBY)
       Rails.application.configure do
         config.logger = ActiveSupport::Logger.new(STDOUT)
           &.tap { |logger| logger.level = :info }
-        config.x.quiet = config.logger == nil
       end
     RUBY
 
@@ -1109,11 +1235,29 @@ class InstallGeneratorTest < Rails::Generators::TestCase
 
     assert_file "config/environments/production.rb" do |config|
       refute_includes config, "&.tap"
-      assert_includes config, "config.x.quiet = config.logger == nil"
+      refute_includes config, "config.logger"
       assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
       assert_valid_ruby config
     end
-    refute_includes output, "left unchanged"
+    refute_includes output, "left"
+  end
+
+  test "leaves a comparison with config.logger, and the config.logger that it reads" do
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.logger = ActiveSupport::Logger.new(STDOUT)
+        config.x.quiet = config.logger == nil
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_file "config/environments/production.rb" do |config|
+      assert_includes config, "  config.logger = ActiveSupport::Logger.new(STDOUT)\n"
+      assert_includes config, "config.x.quiet = config.logger == nil"
+      assert_includes config, "config.rails_semantic_logger.appenders do |appenders|"
+    end
+    assert_includes output, "left in place, change the lines that read what it sets, then remove it"
   end
 
   # The block's screen lines declare exactly the appenders that the engine adds by default, so that a

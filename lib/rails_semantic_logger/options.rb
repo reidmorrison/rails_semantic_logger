@@ -155,17 +155,19 @@ module RailsSemanticLogger
   #
   #     config.rails_semantic_logger.redact_filter_parameters = false
   class Options
-    # Settings read in this gem's `:initialize_logger` initializer, or in the engine's
-    # `before_initialize` hook that follows it, both before `config/initializers/*` is loaded.
-    # Changing them after that (e.g. from `config/initializers/*`) has no effect.
+    # Settings that take effect in this gem's `:initialize_logger` initializer, before
+    # `config/initializers/*` is loaded, and that the engine's hooks read again later in the boot, some
+    # of them after `config/initializers/*`. So that every hook acts on the value that took effect, each
+    # keeps the value it had when the logger was initialized: a change after that, such as from
+    # `config/initializers/*`, warns and is ignored.
     LOGGER_INIT_SETTINGS = %i[
       semantic metrics replace_sidekiq_logger replace_solid_queue_logger replace_delayed_job_logger
       solid_queue_queue_depth sidekiq_queue_depth
     ].freeze
 
-    # Settings consumed as Rails finishes initializing (`config.after_initialize`),
-    # which runs *after* `config/initializers/*`. They may still be set there, but
-    # changing them after the application has booted has no effect.
+    # Settings that take effect as Rails finishes initializing (`config.after_initialize`), after
+    # `config/initializers/*`, which may still set them. Each keeps the value it had then: a change
+    # after the application has booted warns and is ignored.
     POST_INIT_SETTINGS = %i[
       started processing rendered quiet_assets action_message_format redact_filter_parameters
       slow_query_duration slow_query_log_level
@@ -175,15 +177,21 @@ module RailsSemanticLogger
 
     LOGGER_INIT_SETTINGS.each do |setting|
       define_method("#{setting}=") do |value|
-        warn_if_logger_initialized(setting)
-        instance_variable_set(:"@#{setting}", value)
+        if logger_initialized?
+          RailsSemanticLogger.warn_initialized_too_late(setting)
+        else
+          instance_variable_set(:"@#{setting}", value)
+        end
       end
     end
 
     POST_INIT_SETTINGS.each do |setting|
       define_method("#{setting}=") do |value|
-        warn_if_fully_initialized(setting)
-        instance_variable_set(:"@#{setting}", value)
+        if fully_initialized?
+          RailsSemanticLogger.warn_initialized_too_late(setting, config_initializers_too_late: false)
+        else
+          instance_variable_set(:"@#{setting}", value)
+        end
       end
     end
 
@@ -227,6 +235,8 @@ module RailsSemanticLogger
       @redact_filter_parameters   = true
       @slow_query_duration        = nil
       @slow_query_log_level       = nil
+      @logger_initialized         = false
+      @fully_initialized          = false
     end
 
     # Declare the appenders for Rails Semantic Logger to create, replacing the
@@ -257,11 +267,18 @@ module RailsSemanticLogger
     # Returns the underlying RailsSemanticLogger::Appenders collection. When at
     # least one appender has been declared, the default file appender and the default
     # screen appenders of `rails server` and `rails console` are no longer created.
+    #
+    # Once the logger is initialized, which creates the `add` appenders, the block is not called: a
+    # declaration from `config/initializers/*` warns and is ignored, so that the appenders created are
+    # always those declared in time.
     def appenders
       @appenders ||= RailsSemanticLogger::Appenders.new
       if block_given?
-        warn_if_logger_initialized(:appenders)
-        yield @appenders
+        if logger_initialized?
+          RailsSemanticLogger.warn_initialized_too_late(:appenders)
+        else
+          yield @appenders
+        end
       end
       @appenders
     end
@@ -271,41 +288,31 @@ module RailsSemanticLogger
       defined?(@appenders) && @appenders.any?
     end
 
-    # Marks that Rails Semantic Logger has already built its logger and the
-    # init-time appenders. Called by the engine at the end of the
-    # `:initialize_logger` initializer. After this point, settings that are only
-    # read while building those appenders no longer have any effect, so changing
-    # them emits a warning (see #warn_if_logger_initialized).
+    # Marks that Rails Semantic Logger has built its logger and the `add` appenders. Called by the
+    # engine at the end of the `:initialize_logger` initializer. From now on, the LOGGER_INIT_SETTINGS
+    # and the appenders keep their values: a change warns and is ignored. This is the classic mistake of
+    # configuring the logger in `config/initializers/*`, which Rails loads *after* the logger is
+    # initialized.
     def logger_initialized!
       @logger_initialized = true
     end
 
     # Marks that Rails has finished initializing the application (the engine's
-    # `config.after_initialize` has run). Called by the engine. After this point,
-    # the POST_INIT_SETTINGS have already been consumed, so changing them warns.
+    # `config.after_initialize` has run). Called by the engine. From now on, the POST_INIT_SETTINGS keep
+    # their values too: a change warns and is ignored. The warning does not tell the application to avoid
+    # `config/initializers/*`, where these still take effect.
     def fully_initialized!
       @fully_initialized = true
     end
 
     private
 
-    # Warn when an init-time setting is changed after the logger and its
-    # appenders have already been built. This is the classic footgun of putting
-    # logger configuration in `config/initializers/*`, which Rails loads *after*
-    # the logger is initialized, so the change silently has no effect.
-    def warn_if_logger_initialized(setting)
-      return unless defined?(@logger_initialized) && @logger_initialized
-
-      RailsSemanticLogger.warn_initialized_too_late(setting)
+    def logger_initialized?
+      @logger_initialized
     end
 
-    # Warn when a setting consumed at the end of Rails initialization is changed
-    # after the application has already booted. Unlike #warn_if_logger_initialized,
-    # `config/initializers/*` is *not* too late for these, so it is not suggested.
-    def warn_if_fully_initialized(setting)
-      return unless defined?(@fully_initialized) && @fully_initialized
-
-      RailsSemanticLogger.warn_initialized_too_late(setting, config_initializers_too_late: false)
+    def fully_initialized?
+      @fully_initialized
     end
   end
 end

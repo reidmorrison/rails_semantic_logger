@@ -162,12 +162,12 @@ module RailsSemanticLogger
     SemanticLogger.sensitive_keys = ActiveSupport::ParameterFilter.new(filters)
   end
 
-  # Warn that a setting was changed too late to take effect, so the change has no
-  # effect. When `config_initializers_too_late` is true (the default), the setting
-  # is consumed while the logger is built, *before* `config/initializers/*` is
-  # loaded, so that location is called out as too late. When false, the setting is
-  # consumed at the end of initialization (`config/initializers/*` still works) and
-  # only a change after the application has booted is too late.
+  # Warn that a setting was changed too late to take effect, so the change is ignored: the setting keeps
+  # the value that took effect (see RailsSemanticLogger::Options). When `config_initializers_too_late`
+  # is true (the default), the setting took effect while the logger was built, *before*
+  # `config/initializers/*` is loaded, so that location is called out as too late. When false, the
+  # setting took effect at the end of initialization (`config/initializers/*` still works) and only a
+  # change after the application has booted is too late.
   def self.warn_initialized_too_late(setting, config_initializers_too_late: true)
     env       = defined?(Rails) && Rails.respond_to?(:env) ? Rails.env : "<env>"
     locations = "`config/application.rb` or `config/environments/#{env}.rb`"
@@ -175,7 +175,7 @@ module RailsSemanticLogger
     suffix    = config_initializers_too_late ? "; `config/initializers/*` is loaded too late." : "."
     warn(
       "[rails_semantic_logger] `config.rails_semantic_logger.#{setting}` was set too late to take " \
-      "effect, so it has no effect. Set it in #{locations}#{suffix}"
+      "effect, so it is ignored. Set it in #{locations}#{suffix}"
     )
   end
 

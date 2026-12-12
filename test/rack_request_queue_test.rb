@@ -8,9 +8,9 @@ class RackRequestQueueTest < Minitest::Test
 
     def request_start(value) = duration_ms("HTTP_X_REQUEST_START" => value)
 
-    it "reads seconds, milliseconds and microseconds, with or without t=" do
+    it "reads seconds, milliseconds, microseconds and nanoseconds, with or without t=" do
       ["1796002794.25", "t=1796002794.250", "1796002794250", "t=1796002794250", "t=1796002794250000",
-       "1796002794250000", " t=1796002794.25 "].each do |value|
+       "1796002794250000", "1796002794250000000", "t=1796002794250000000", " t=1796002794.25 "].each do |value|
         assert_in_delta 250, request_start(value), 0.01, value
       end
     end
@@ -35,7 +35,16 @@ class RackRequestQueueTest < Minitest::Test
 
     it "is nil for a time that is not valid" do
       ["", "t=", "now", "-1796002794", "1796002794.25s", "t=1796002794.2, t=1796002794.3", "1.2.3", "1e9",
-       "9" * 400, "0"].each { |value| assert_nil request_start(value), value }
+       "9" * 400, "0", "1#{'0' * 20}", "1796002794.#{'2' * 21}"].each { |value| assert_nil request_start(value), value }
+    end
+
+    it "builds no Float of a number of hundreds of digits, which Ruby warns is out of range" do
+      verbose  = $VERBOSE
+      $VERBOSE = true
+
+      assert_silent { request_start("9" * 400) }
+    ensure
+      $VERBOSE = verbose
     end
 
     it "reads X-Queue-Start when X-Request-Start is not valid UTF-8" do
@@ -57,17 +66,27 @@ class RackRequestQueueTest < Minitest::Test
     end
 
     it "ignores an implausible time however long Puma waited for the body" do
-      %w[1796002795 1795999194].each do |value|
+      %w[1796002855 1795999194].each do |value|
         assert_nil duration_ms("HTTP_X_REQUEST_START" => value, "puma.request_body_wait" => 5_000.0), value
       end
     end
 
-    it "is nil for a time in the future" do
-      %w[1796002795 1796002794501 1796002794500100].each { |value| assert_nil request_start(value), value }
+    it "is zero for a time up to a minute in the future, as from a proxy whose clock is ahead, in any unit" do
+      %w[1796002795 1796002794501 1796002794500100 1796002794500000001 1796002854.5 t=1796002854500].each do |value|
+        assert_in_delta 0.0, request_start(value), 0.0, value
+      end
+    end
+
+    it "is nil for a time over a minute in the future, in any unit" do
+      %w[1796002855 1796002854501 1796002854500001 1796002855000000000].each do |value|
+        assert_nil request_start(value), value
+      end
     end
 
     it "is nil for a wait of over an hour, in any unit" do
-      %w[1795999194 1795999194000 1795999194000000].each { |value| assert_nil request_start(value), value }
+      %w[1795999194 1795999194000 1795999194000000 1795999194000000000].each do |value|
+        assert_nil request_start(value), value
+      end
     end
 
     it "reads a wait of up to an hour" do

@@ -17,19 +17,24 @@ module RailsSemanticLogger
       # zeros, so its unit is ambiguous.
       #
       # A time since the epoch, such as "1796002794194" or, as NGINX and Apache write it, "t=1796002794.194".
-      TIME = /\A\s*(?:t=)?(\d+(?:\.\d+)?)\s*\z/
+      # At most 20 digits before the point, enough for nanoseconds since the epoch, which have 19 until
+      # the year 2286, and 20 after it, so that no number is too large or too small for a Float.
+      TIME = /\A\s*(?:t=)?(\d{1,20}(?:\.\d{1,20})?)\s*\z/
 
       # How long Puma waited for the request's body, in milliseconds. No header can set it: their names
       # start with HTTP_.
       BODY_WAIT = "puma.request_body_wait".freeze
 
-      # How many of each unit that proxies use are in a second: seconds, milliseconds and microseconds.
-      UNITS = [1, 1_000, 1_000_000].freeze
+      # How many of each unit that proxies use are in a second: seconds, milliseconds, microseconds and
+      # nanoseconds.
+      UNITS = [1, 1_000, 1_000_000, 1_000_000_000].freeze
 
-      # The waits that are plausible, in seconds. A time in the future or a longer wait, such as that of
-      # a clock that is wrong, is ignored. It is far shorter than the time between the same number read
-      # in two units, so it also tells the unit.
-      PLAUSIBLE = (0..3600)
+      # The waits that are plausible, in seconds: up to an hour, and down to a minute below zero, for a
+      # time that a proxy whose clock is ahead of this one's put in the future. Such a wait is counted as
+      # none, as Judoscale and New Relic count it, since leaving out the shortest waits would raise every
+      # percentile. Any other wait, such as from a clock that is wrong, is ignored. The window is far
+      # shorter than the time between the same number read in two units, so it also tells the unit.
+      PLAUSIBLE = (-60..3600)
 
       # now: the time that the request reached the application, in seconds since the epoch.
       def initialize(env, now: ::Process.clock_gettime(::Process::CLOCK_REALTIME))
@@ -37,8 +42,8 @@ module RailsSemanticLogger
         @now = now
       end
 
-      # Returns [Float] how long the request waited, in milliseconds, or nil when no header has a valid
-      # and plausible time.
+      # Returns [Float] how long the request waited, in milliseconds, never less than zero, or nil when no
+      # header has a valid and plausible time.
       def duration_ms
         wait = HEADERS.lazy.filter_map { |header| wait(@env[header]) }.first
         [(wait * 1000) - body_wait_ms, 0.0].max if wait
@@ -46,7 +51,8 @@ module RailsSemanticLogger
 
       private
 
-      # The wait since the time in the header, in seconds, in whichever unit makes it plausible.
+      # The wait since the time in the header, in seconds, in whichever unit makes it plausible: less
+      # than zero for a time in the future.
       def wait(value)
         # A server may give a header that is not valid UTF-8 as UTF-8, which a Regexp refuses.
         time = value[TIME, 1] if value&.valid_encoding?

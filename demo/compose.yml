@@ -7,6 +7,7 @@
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:spike
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:errors
 #   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:connections
+#   docker compose -f demo/compose.yml run --rm traffic bin/rails demo:cable
 #
 # Each start of the app is a new release, versioned by when it started, which the dashboards mark:
 #

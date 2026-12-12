@@ -67,7 +67,8 @@ entries there.
 
 ## End-to-end test
 
-CI's "Demo end to end" job starts the demo, sends traffic, then runs two checks:
+CI's "Demo end to end" job starts the demo, sends traffic, restarts the app to release a second version,
+then runs two checks:
 
 * `check_values.rb` sends a few log entries and metrics of known values through Semantic Logger's
   OTLP appenders, as a service of its own, and fails unless ClickHouse holds exactly those values: the
@@ -75,11 +76,17 @@ CI's "Demo end to end" job starts the demo, sends traffic, then runs two checks:
   dashboards' percentile query.
 * `check_dashboards.rb` runs the query of every dashboard panel through Grafana, and fails when any
   returns an error or no rows. It also follows the links of each panel, trying each with up to 100
-  of the panel's rows, and fails when none of the rows tried finds anything.
+  of the panel's rows, and fails when none of the rows tried finds anything. And it fails when a
+  dashboard's Releases annotation marks nothing, when its process menu lists no process, or when a
+  panel has no rows for any process that it lists.
 
-To run them locally against a running demo:
+To run them locally against a running demo, first release a new version, as CI does, unless you
+released one in the last 30 minutes (`SINCE`, which `check_dashboards.rb` reads), and wait until the
+app serves again:
 
 ```sh
+docker compose -f demo/compose.yml restart app
+docker compose -f demo/compose.yml up --detach --wait app
 bundle exec ruby demo/check_values.rb
 ruby demo/check_dashboards.rb lib/generators/rails_semantic_logger/observability/templates/observability/grafana/dashboards demo
 ```

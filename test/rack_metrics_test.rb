@@ -112,6 +112,41 @@ class RackMetricsTest < Minitest::Test
       assert_equal "_OTHER", metric.dimensions["http.request.method"]
     end
 
+    describe "the known methods" do
+      # Builds the middleware while OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS is `value`.
+      def built_with(value)
+        saved = ENV.fetch("OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS", nil)
+        ENV["OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS"] = value
+        RailsSemanticLogger::Rack::Metrics.new(app)
+      ensure
+        ENV["OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS"] = saved
+      end
+
+      # The http.request.method recorded for a request whose method is `method`, exactly as given.
+      def recorded_method(through, method)
+        env                   = ::Rack::MockRequest.env_for("http://example.com/articles/1")
+        env["REQUEST_METHOD"] = method
+        metrics               = semantic_logger_metrics { through.call(env)[2].close }
+        assert_metric(metrics, name: "http.server.request.duration").dimensions["http.request.method"]
+      end
+
+      it "are replaced by those of OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS, read as the middleware is built" do
+        built = built_with(" GET, PROPFIND ,,")
+
+        assert_equal "PROPFIND", recorded_method(built, "PROPFIND")
+        assert_equal "GET", recorded_method(built, "GET")
+        assert_equal "_OTHER", recorded_method(built, "POST"), "not in addition to OpenTelemetry's"
+        assert_equal "_OTHER", recorded_method(built, "propfind"), "case-sensitive"
+      end
+
+      it "are OpenTelemetry's while OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS is empty" do
+        built = built_with(" ")
+
+        assert_equal "QUERY", recorded_method(built, "QUERY")
+        assert_equal "_OTHER", recorded_method(built, "PROPFIND")
+      end
+    end
+
     describe "when the route that matched passed the request on" do
       let(:app) do
         lambda { |env|

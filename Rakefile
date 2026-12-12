@@ -10,13 +10,21 @@ task :gem do
   sh "gem build rails_semantic_logger.gemspec"
 end
 
-# Each step stops the release when it fails, so that a gem that did not build is never tagged, and
-# only the new tag is pushed.
+# The gem packs the files in the working tree, so refuse to build it from uncommitted changes.
+desc "Check that the files the gem packs have no uncommitted changes"
+task :clean_tree do
+  changes = `git status --porcelain -- lib LICENSE.txt Rakefile README.md rails_semantic_logger.gemspec`
+  abort "Commit or remove these changes first, as the gem would include them:\n#{changes}" unless changes.empty?
+end
+
+# Each step stops the release when it fails, so that a gem that did not build or was not pushed is
+# never tagged, and only the new tag is pushed. When the tag fails after the gem was pushed, tag and
+# push it by hand rather than run this task again.
 desc "Build and publish the gem, and tag the release"
-task publish: :gem do
+task publish: %i[clean_tree gem] do
+  sh "gem push rails_semantic_logger-#{RailsSemanticLogger::VERSION}.gem"
   sh "git tag -a v#{RailsSemanticLogger::VERSION} -m 'Tagging #{RailsSemanticLogger::VERSION}'"
   sh "git push origin v#{RailsSemanticLogger::VERSION}"
-  sh "gem push rails_semantic_logger-#{RailsSemanticLogger::VERSION}.gem"
   rm "rails_semantic_logger-#{RailsSemanticLogger::VERSION}.gem"
 end
 

@@ -25,9 +25,11 @@ module RailsSemanticLogger
     #
     # The worker pool is reported only while the server has connections: it runs no work without one, and
     # asking a server for its pool creates one, threads included, in a process that serves no WebSocket,
-    # such as a job worker. A server with a connection already has its pool, which it builds under its own
-    # lock: Rails 7.2 to 8.1's connection asks the server for it as it is built, and Rails 8.2's socket
-    # as it is built, before it adds its connection.
+    # such as a job worker. A server with a connection usually has its pool already, which it builds under
+    # its own lock: Rails 7.2 to 8.1's connection asks the server for it as it is built, and Rails 8.2's
+    # socket as it is built, before it adds its connection. One without a pool, as on Rails 7.2 to 8.1
+    # after `ActionCable.server.restart`, which keeps listing the connections that it closed, builds a
+    # new one as it is read, under that lock.
     class ActionCableServer
       CONNECTIONS = "rails.action_cable.connection.count".freeze
       PENDING     = "rails.action_cable.worker_pool.pending_tasks".freeze

@@ -12,7 +12,11 @@ module RailsSemanticLogger
     # The pool's name, `db.client.connection.pool.name`, is that of its database configuration, such as
     # `primary`. Pools of the same name, such as two that were connected with a Hash, are added together.
     #
-    # Reading a pool takes its lock for a moment, and checks out no connection.
+    # Reading a pool takes its lock for a moment, and checks out no connection. Listing the pools builds,
+    # from the thread that collects the metrics, the pool of each database configuration that this
+    # process has yet to use, as Active Record builds each on first use: in a process just forked, such
+    # as a Puma worker, every pool, since Active Record discards them as it forks. Building one opens no
+    # connection, though the first can start Active Record's reaper thread.
     class ConnectionPools
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
       DIMENSION_KEYS = %w[db.client.connection.pool.name db.client.connection.state].freeze
@@ -22,6 +26,7 @@ module RailsSemanticLogger
       def self.attach
         ActiveSupport.on_load(:active_record) do
           ::ActiveRecord::Base.logger.observe_metrics do |metrics|
+            # Builds the pools that this process has yet to use (see the class comment).
             ConnectionPools.new(::ActiveRecord::Base.connection_handler.connection_pool_list(:all)).report(metrics)
           end
         end

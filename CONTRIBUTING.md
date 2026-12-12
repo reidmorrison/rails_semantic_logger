@@ -211,7 +211,7 @@ The design and the points to keep in mind when changing it:
   Passenger, Unicorn) are deliberately not auto-detected: there is no `$PROGRAM_NAME` matching and no
   `Puma::Launcher` monkey-patch, because a detection that only "sometimes works" is a support burden. Users of
   those servers call `RailsSemanticLogger.add_server_appenders` from the server's own definitive boot hook,
-  for example `on_booted { RailsSemanticLogger.add_server_appenders }` in `config/puma.rb`. Do not reintroduce
+  for example `after_booted { RailsSemanticLogger.add_server_appenders }` (`on_booted` before Puma 7) in `config/puma.rb`. Do not reintroduce
   heuristic detection without a definitive hook.
 - Tests live in `test/appenders_test.rb`.
 

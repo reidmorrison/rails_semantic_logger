@@ -142,9 +142,8 @@ module RailsSemanticLogger
   #     the `concurrency_key` of Solid Queue's entries.
   #   * Rails' default filters do not match `Authorization` or `Cookie`; add them to
   #     `config.filter_parameters` to redact those, e.g. `config.filter_parameters += [:authorization]`.
-  #   * Active Job `arguments` and Action Mailer `args` are logged as JSON text, which is not
-  #     redacted. For a job that takes a secret, leave its arguments out of the log with
-  #     `self.log_arguments = false`.
+  #   * Active Job `arguments` are logged as JSON text, which is not redacted. For a job that
+  #     takes a secret, leave its arguments out of the log with `self.log_arguments = false`.
   #   * Proc filters are not applied, since they change values rather than match keys.
   #   * A dotted filter, such as "credit_card.code", only matches a key named that, not a `code` key
   #     nested in `credit_card`, including the "model.attribute" filters that Rails adds for Active
@@ -251,9 +250,9 @@ module RailsSemanticLogger
     # `--log-to-stdout`), by Sidekiq in server mode, and by a Delayed Job worker that is
     # not quiet. App servers without a first-party hook (bare puma, rackup, Passenger,
     # Unicorn) are not detected; create them from the server's own boot hook instead,
-    # e.g. in `config/puma.rb`:
+    # e.g. in `config/puma.rb` (`on_booted` before Puma 7):
     #
-    #   on_booted { RailsSemanticLogger.add_server_appenders }
+    #   after_booted { RailsSemanticLogger.add_server_appenders }
     #
     # Returns the underlying RailsSemanticLogger::Appenders collection. When at
     # least one appender has been declared, the default file appender and the default

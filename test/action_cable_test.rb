@@ -290,6 +290,33 @@ class ActionCableTest < Minitest::Test
       end
     end
 
+    # Up to Rails 8.1 ActionCable::Connection::MessageBuffer, from Rails 8.2 ActionCable::Server::Socket::
+    # MessageBuffer, of the connection or the socket.
+    describe "a message that the WebSocket received" do
+      let(:buffer) { request_handler.send(:message_buffer) }
+
+      # Such as a binary frame, which any client can send.
+      it "logs one that is not a String with its class in the payload, and no call site" do
+        events = with_call_sites(:error) { cable_events { buffer.append([104, 105]) } }
+
+        assert_equal 1, events.size, events.map(&:message)
+        assert_semantic_logger_event(
+          events.first,
+          level:   :error,
+          message: "Couldn't handle non-string message",
+          payload: {message_class: "Array"}
+        )
+        assert_nil events.first.call_site
+      end
+
+      it "buffers a String, as Action Cable does, without logging it" do
+        events = cable_events { buffer.append("hello") }
+
+        assert_empty events
+        assert_equal ["hello"], buffer.send(:buffered_messages)
+      end
+    end
+
     describe "a message after the WebSocket closed" do
       it "logs its command and subscription, not its data" do
         conn    = connection

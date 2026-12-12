@@ -142,6 +142,24 @@ module RailsSemanticLogger
         end
       end
 
+      # ActionCable::Connection::MessageBuffer up to Rails 8.1, and ActionCable::Server::Socket::
+      # MessageBuffer from Rails 8.2, the same class moved, which buffers what the WebSocket receives
+      # until the connection is ready for it.
+      module MessageBuffer
+        # Wraps Action Cable's, so that whether a message is valid stays Action Cable's own decision, and
+        # logs one that is not, such as a binary frame, which any client can send, with its class in the
+        # payload rather than in the message.
+        def append(message)
+          return super if valid?(message)
+
+          connection.logger.error(
+            message:   "Couldn't handle non-string message",
+            payload:   {message_class: message.class.name},
+            call_site: false
+          )
+        end
+      end
+
       # ActionCable::Connection::Base up to Rails 8.1.
       module Connection
         # Logs nothing, for #allow_request_origin?.
@@ -486,7 +504,11 @@ ActiveSupport.on_load(:action_cable, run_once: true) do
   logging = RailsSemanticLogger::ActionCable::Logging
   ActionCable::Server::Broadcasting::Broadcaster.prepend(logging::Broadcaster)
   ActionCable::Server::Worker.prepend(logging::Worker)
-  ActionCable::Server::Socket.prepend(logging::Request, logging::Socket) unless logging.connection_owns_socket?
+
+  unless logging.connection_owns_socket?
+    ActionCable::Server::Socket.prepend(logging::Request, logging::Socket)
+    ActionCable::Server::Socket::MessageBuffer.prepend(logging::MessageBuffer)
+  end
 end
 
 ActiveSupport.on_load(:action_cable_connection, run_once: true) do
@@ -496,6 +518,7 @@ ActiveSupport.on_load(:action_cable_connection, run_once: true) do
   if logging.connection_owns_socket?
     prepend(logging::Request, logging::Connection)
     ActionCable::Connection::Subscriptions.prepend(logging::Subscriptions)
+    ActionCable::Connection::MessageBuffer.prepend(logging::MessageBuffer)
   end
 end
 

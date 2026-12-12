@@ -78,9 +78,11 @@ class ActiveJobTest < Minitest::Test
           print ActiveJob::Base.logger.name
         RUBY
         # The dummy app's boot.rb points BUNDLE_GEMFILE at the root Gemfile, which this process
-        # passes on, so give the child the Gemfile of the lockfile that this process runs with, such as
-        # an appraisal's, or Bundler resolves the root Gemfile again into that lockfile.
-        gemfile        = Bundler.default_lockfile.to_s.delete_suffix(".lock")
+        # passes on, so give the child the Gemfile that this process was set up with, such as an
+        # appraisal's. Bundler's definition holds it from setup, before boot.rb changed the variable:
+        # Bundler 2 works default_lockfile out from BUNDLE_GEMFILE on each call, so it would answer
+        # the root Gemfile's lockfile, which CI does not install.
+        gemfile        = Bundler.definition.lockfile.to_s.delete_suffix(".lock")
         output, status = Open3.capture2e({"BUNDLE_GEMFILE" => gemfile}, RbConfig.ruby, "-e", script)
 
         assert_predicate status, :success?, output

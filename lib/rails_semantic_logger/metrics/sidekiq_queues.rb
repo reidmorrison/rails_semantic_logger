@@ -11,12 +11,12 @@ module RailsSemanticLogger
     # Each queue that Sidekiq lists is reported, 0 when it is empty, so that one whose jobs run as soon
     # as they are pushed is shown too.
     #
-    # They read Redis, with two commands for each queue, through Sidekiq's API, so they are turned off
-    # unless `config.rails_semantic_logger.sidekiq_queue_depth` is true. Read only in Sidekiq's server
-    # processes, rather than in every process that pushes jobs, such as each web process: Sidekiq has no
-    # process that supervises the others, as Solid Queue has, so each Sidekiq process reads them. Every
-    # process reads the same queues: add a gauge's readings of several processes together, and the jobs
-    # are counted once for each of them.
+    # They read Redis through Sidekiq's API, with a command that lists the queues and two for each
+    # queue, so they are turned off unless `config.rails_semantic_logger.sidekiq_queue_depth` is true.
+    # Read only in Sidekiq's server processes, rather than in every process that pushes jobs, such as
+    # each web process: Sidekiq has no process that supervises the others, as Solid Queue has, so each
+    # Sidekiq process reads them. Every process reads the same queues: add a gauge's readings of
+    # several processes together, and the jobs are counted once for each of them.
     class SidekiqQueues
       DEPTH   = "sidekiq.queue.depth".freeze
       LATENCY = "sidekiq.queue.latency".freeze

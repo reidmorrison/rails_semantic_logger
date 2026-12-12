@@ -20,9 +20,9 @@ module RailsSemanticLogger
     #
     # Enabled by Puma's plugin, `plugin :rails_semantic_logger` in config/puma.rb (see
     # lib/puma/plugin/rails_semantic_logger.rb), which attaches it once Puma has booted, in Puma's own
-    # process: the single process, or in cluster mode the master, which holds each worker's last
-    # reading, which a worker sends it every few seconds (its `worker_check_interval`). The master
-    # reports each worker's by its `puma.worker.index`, and a worker none, as its own stats are those
+    # process: the single process, or in cluster mode the master. The master keeps the last reading of
+    # each worker, which the worker sends every `worker_check_interval` (5 seconds by default), and
+    # reports each one by its `puma.worker.index`. A worker reports nothing, as its own stats are those
     # of the master that forked it.
     class Puma
       THREADS = "puma.thread_pool.thread.count".freeze

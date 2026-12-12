@@ -4,9 +4,8 @@ module RailsSemanticLogger
     # subscriber: when Rails adds or changes one, follow it here too. See the upstream source links at
     # the top of lib/rails_semantic_logger/action_controller/log_subscriber.rb.
     #
-    # No OpenTelemetry convention covers them (the request
-    # itself is http.server.request.duration, see RailsSemanticLogger::Rack::Metrics), so they are
-    # named under `rails.action_controller`.
+    # No OpenTelemetry convention covers them (the request itself is http.server.request.duration,
+    # see RailsSemanticLogger::Rack::Metrics), so they are named under `rails.action_controller`.
     class ActionController < Subscriber
       # The logger of Action Controller, whose name is the meter of its metrics.
       def self.logger

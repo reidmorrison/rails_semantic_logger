@@ -45,8 +45,9 @@ module RailsSemanticLogger
       # Active Support raises a subscriber's exception in the code that it instruments, so a metric
       # that fails would fail the request, the query, or the job. It is reported once instead.
       #
-      # Records nothing, without reading the event, while no metric appender collects the metrics: one
-      # that started before the last metric appender was removed.
+      # Records nothing, and does not read the event, while no metric appender collects the metrics.
+      # This happens for an event that started (and so was not silenced) before the last metric
+      # appender was removed.
       def call(event)
         super if self.class.logger.collecting_metrics?
       rescue StandardError => e

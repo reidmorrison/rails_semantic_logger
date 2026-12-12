@@ -6,13 +6,12 @@ module RailsSemanticLogger
     # * `solid_queue.queue.depth`: the jobs ready to run, by `messaging.destination.name`, the queue.
     # * `solid_queue.queue.latency`: how long, in seconds, the oldest of them has been ready.
     #
-    # A job that is scheduled, blocked by a concurrency limit, or running is not ready. Each queue that
-    # Solid Queue lists, those of the jobs it keeps, and each that has had ready jobs since the listing
-    # before the last one, reports 0 when it has none, rather than nothing, so that a queue whose jobs
-    # run as soon as they are ready is shown, and its last reading does not stay. The queues are listed
-    # again every LIST_INTERVAL seconds, so that a queue that is no longer used stops reporting at the
-    # first listing after it has neither ready jobs nor any that Solid Queue keeps, such as once its
-    # finished jobs are cleared.
+    # A job that is scheduled, blocked by a concurrency limit, or running is not ready. A queue reports
+    # 0, rather than nothing, when it has no ready jobs, as long as Solid Queue still keeps jobs in it
+    # or it had ready jobs since the last listing. That way a queue whose jobs run as soon as they are
+    # ready still shows, and its last reading does not linger. The queues are listed again every
+    # LIST_INTERVAL seconds. A queue that has neither ready jobs nor kept jobs, such as once its
+    # finished jobs are cleared, stops reporting at a later listing.
     #
     # They read the database, with one query grouped by queue that reads every job ready to run, so a
     # large backlog makes it slower, and every LIST_INTERVAL seconds, the queue names of every job that
@@ -50,8 +49,8 @@ module RailsSemanticLogger
       # Reports the current state of the queues to `metrics`, as Semantic Logger's observe_metrics yields.
       #
       # Logs no query, as Solid Queue logs none of its polling: one each time the metrics are collected
-      # would drown the debug log. Silencing leaves an Active Record logger that has a level of its own
-      # unchanged.
+      # would drown the debug log. Silencing does not apply to an Active Record logger that was given a
+      # level of its own: that logger still logs these queries.
       def report(metrics, now: Time.current)
         ready = ::ActiveRecord::Base.logger.silence do
           list(now) if listing_due?(now)

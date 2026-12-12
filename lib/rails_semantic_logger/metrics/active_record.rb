@@ -45,10 +45,10 @@ module RailsSemanticLogger
         "OracleEnhanced" => "oracle.db"
       }.freeze
 
-      # The operations that Rails ends the name of a model's query with, such as "Article Load". Rails
-      # names the query that loads the records of eager_load "Eager Load" from 8.1, and "SQL" before, as
-      # it always names the one that first finds their ids for a limit. It names that of ids "Ids" until
-      # 8.1, and "Pluck" after.
+      # The operations that end the name Rails gives a model's query, such as "Article Load". Rails
+      # names the query that loads the records of eager_load "Eager Load" from 8.1, and "SQL" before.
+      # On every version it names "SQL" the query that first finds those records' ids when there is a
+      # limit. It names the query of `ids` "Ids" through 8.1, and "Pluck" from 8.2.
       QUERY_OPERATIONS = [
         "Load", "Eager Load", "Create", "Update", "Update All", "Destroy", "Delete All",
         "Insert", "Bulk Insert", "Upsert", "Bulk Upsert", "Pluck", "Ids", "Exists?",

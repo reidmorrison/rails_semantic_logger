@@ -304,9 +304,10 @@ module RailsSemanticLogger
 
         # Copied.
         def remove(data)
+          filter = LoggedData.filter(connection.config)
           logger.info(
             message:   "Unsubscribing from channel",
-            payload:   LoggedData.identifier_payload(data["identifier"], LoggedData.filter(connection.config)),
+            payload:   LoggedData.subscription_identifier_payload(data["identifier"], filter),
             call_site: false
           )
           remove_subscription find(data)

@@ -6,6 +6,10 @@
 ActiveSupport.on_load(:action_controller, run_once: true) do
   ActionController::Live.module_eval do
     undef_method :log_error
+
+    # Private, as Rails' own is, so that it is not an action of the controllers that include Live.
+    private
+
     def log_error(exception)
       logger.fatal(
         exception: exception,

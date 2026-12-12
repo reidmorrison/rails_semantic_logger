@@ -7,14 +7,12 @@ module ActionDispatch
 
     undef_method :log_error
     def log_error(request, wrapper)
-      Rails.application.deprecators.silence do
-        return if !log_rescued_responses?(request) && wrapper.rescue_response?
+      return if !log_rescued_responses?(request) && wrapper.rescue_response?
 
-        level     = request.get_header("action_dispatch.debug_exception_log_level")
-        logger    = ActionController::Base.logger
-        call_site = semantic_logger_call_site(wrapper, logger, level)
-        logger.log(level, **semantic_logger_arguments(wrapper), call_site: call_site)
-      end
+      level     = request.get_header("action_dispatch.debug_exception_log_level")
+      logger    = ActionController::Base.logger
+      call_site = semantic_logger_call_site(wrapper, logger, level)
+      logger.log(level, **semantic_logger_arguments(wrapper), call_site: call_site)
     end
 
     # Returns the entry's call site, or nil when it records none: where the application raised the
@@ -28,10 +26,9 @@ module ActionDispatch
 
     # Returns the arguments of the entry that logs the exception.
     #
-    # When Rails' own log shows no backtrace for the exception, the entry has only its class and
-    # message, and the exceptions that caused it, which Rails lists as "Caused by", with
-    # Semantic Logger's `log_exception: :partial`, after the response's status, such as
-    # "404 Not Found". The causes' backtraces, which Rails 8.0 and later also log, are left out too.
+    # When Rails' own log shows no backtrace for the exception, the entry's message is the response's
+    # status, such as "404 Not Found", and it logs the exception with `log_exception: :partial`: its
+    # class and message and those of its causes (Rails' "Caused by" lines), without any backtrace.
     # Otherwise a request for a missing route, such as /apple-touch-icon.png, would log dozens of
     # middleware frames that say nothing about the application.
     #

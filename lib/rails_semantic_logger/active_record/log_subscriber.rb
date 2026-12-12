@@ -3,6 +3,7 @@
 # subscriber, those changes must be brought across here. Compare against the upstream source for
 # each supported Rails version:
 #
+#   Rails 8.2: https://github.com/rails/rails/blob/main/activerecord/lib/active_record/log_subscriber.rb
 #   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/activerecord/lib/active_record/log_subscriber.rb
 #   Rails 8.0: https://github.com/rails/rails/blob/8-0-stable/activerecord/lib/active_record/log_subscriber.rb
 #   Rails 7.2: https://github.com/rails/rails/blob/7-2-stable/activerecord/lib/active_record/log_subscriber.rb
@@ -19,8 +20,9 @@
 #
 # As of Rails 8.1 there is also a parallel ActiveRecord::StructuredEventSubscriber (it emits
 # structured events to Rails.event rather than text to Rails.logger). It is the authoritative,
-# Rails-maintained reference for field names and payload shape; the fields below (e.g. :lock_wait
-# and the strict_loading_violation payload) follow it. We do not use it (see CLAUDE.md), but diff
+# Rails-maintained reference for field names and payload shape; the fields below (e.g. :lock_wait,
+# and the strict_loading_violation payload's :owner, :class and :name) follow it, though the binds
+# are a Hash keyed by column here rather than its Array. We do not use it (see CLAUDE.md), but diff
 # against it when adding fields:
 #
 #   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/activerecord/lib/active_record/structured_event_subscriber.rb
@@ -91,7 +93,7 @@ module RailsSemanticLogger
         owner      = payload[:owner]
         reflection = payload[:reflection]
 
-        log_payload = {owner: owner.name, association: reflection.name}
+        log_payload = {owner: owner.name, name: reflection.name}
         log_payload[:class] = reflection.klass.name unless reflection.polymorphic?
 
         logger.warn(
@@ -207,10 +209,20 @@ module RailsSemanticLogger
       def filter(name, value)
         return value if name.nil?
 
-        filtered = ::ActiveRecord::Base.inspection_filter.filter_param(name.to_s, value)
-        # filter_param returns the same object when nothing was filtered, otherwise a mask object
-        # (a String delegate). Coerce the mask to a plain String for clean structured output.
-        filtered.equal?(value) ? value : filtered.to_s
+        plain_mask(::ActiveRecord::Base.inspection_filter.filter_param(name.to_s, value))
+      end
+
+      # Returns the filtered value with Active Record's mask, a delegator to the String "[FILTERED]",
+      # as a plain String for clean structured output, wherever it is in the value. Anything else is
+      # returned as the filter returned it: a copy, even when nothing was filtered, for an Array, or
+      # with a Proc in the filter parameters.
+      def plain_mask(value)
+        case value
+        when Delegator then value.to_s
+        when Hash      then value.transform_values { |nested| plain_mask(nested) }
+        when Array     then value.map { |nested| plain_mask(nested) }
+        else value
+        end
       end
 
       def type_casted_binds(casted_binds)

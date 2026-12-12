@@ -62,7 +62,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
           name:    "ActionView::Base",
           level:   :debug,
           payload: {
-            template: "text template"
+            identifier: "text template"
           }
         )
 
@@ -212,24 +212,39 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         assert_kind_of String, completed.payload[:params]["file"]
       end
 
-      it "derives the status from the exception when status is nil" do
+      it "converts a nested uploaded file param to a string" do
+        file = Rack::Test::UploadedFile.new(
+          Rails.root.join("public", "favicon.ico").to_s, "image/x-icon"
+        )
+
         messages = semantic_logger_events do
-          old_show = Rails.application.env_config["action_dispatch.show_exceptions"]
-          begin
-            Rails.application.env_config["action_dispatch.show_exceptions"] = :all
-            get article_url(:show)
-          rescue ActiveRecord::RecordNotFound
-            # expected
-          ensure
-            Rails.application.env_config["action_dispatch.show_exceptions"] = old_show
-          end
+          post upload_articles_url, params: {article: {title: "Title1", images: [file]}}
         end
 
         completed = messages.find { |m| m.message&.start_with?("Completed") }
 
         assert completed, messages
-        assert_equal 404, completed.payload[:status]
-        assert_equal "Not Found", completed.payload[:status_message]
+        article = completed.payload[:params]["article"]
+
+        assert_equal "Title1", article["title"]
+        assert_kind_of String, article["images"].first
+        assert_includes article["images"].first, "ActionDispatch::Http::UploadedFile"
+      end
+
+      # Rails sets the status itself whenever the action raises, so only another instrumenter of the
+      # event leaves it out.
+      it "derives the status from the exception when status is nil" do
+        subscriber = RailsSemanticLogger::ActionController::LogSubscriber.new
+        event      = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
+          {controller: "ArticlesController", action: "show", exception: ["ActiveRecord::RecordNotFound", "x"]}
+        )
+
+        messages = semantic_logger_events { subscriber.process_action(event) }
+
+        assert_equal 1, messages.count, messages
+        assert_equal 404, messages[0].payload[:status]
+        assert_equal "Not Found", messages[0].payload[:status_message]
       end
     end
 
@@ -253,6 +268,24 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
         assert_equal ActionController::Base.logger, subscriber.send(:controller_logger, event)
       end
+
+      def event(name, payload = {})
+        ActiveSupport::Notifications::Event.new("#{name}.action_controller", Time.now, Time.now, "id", payload)
+      end
+
+      it "logs an event that names no controller through the controller processing the action" do
+        processing = {controller: "ArticlesController", action: "halted"}
+        messages   = semantic_logger_events do
+          subscriber.start_processing(event("start_processing", processing))
+          subscriber.halted_callback(event("halted_callback", filter: :halt_chain))
+          subscriber.process_action(event("process_action", processing))
+          subscriber.halted_callback(event("halted_callback", filter: :halt_chain))
+        end
+
+        halted = messages.select { |m| m.message.start_with?("Filter chain halted") }
+
+        assert_equal %w[ArticlesController ActionController::Base], halted.map(&:name), messages
+      end
     end
 
     describe "#halted" do
@@ -268,6 +301,19 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         assert_equal "Filter chain halted as a callback rendered or redirected", halted.message
         assert_equal "halt_chain", halted.payload[:filter]
       end
+
+      # The event names no controller, so it is logged through the logger of the controller that
+      # processes the action, as the request's other entries are.
+      it "logs through the controller's logger" do
+        messages = semantic_logger_events do
+          get halted_articles_url
+        end
+
+        halted = messages.find { |m| m.message&.start_with?("Filter chain halted") }
+
+        assert halted, messages
+        assert_equal "ArticlesController", halted.name
+      end
     end
 
     describe "#download_data" do
@@ -280,6 +326,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
         assert sent, messages
         assert_equal "greeting.txt", sent.payload[:filename]
+        assert_equal "ArticlesController", sent.name
       end
     end
 
@@ -293,6 +340,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
 
         assert sent, messages
         assert sent.payload[:path].to_s.end_with?("favicon.ico"), sent.payload
+        assert_equal "ArticlesController", sent.name
       end
     end
 
@@ -401,6 +449,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
             unsafe_redirect,
             level:   :warn,
             message: "Path relative URL redirect detected",
+            name:    "ArticlesController",
             payload: {url: "landing"}
           )
           refute_empty unsafe_redirect.backtrace.to_a, "expected the redirect's stack trace as the backtrace"
@@ -421,6 +470,7 @@ class ArticlesControllerTest < ActionDispatch::IntegrationTest
         rescued = messages.find { |m| m.message == "rescue_from handled exception" }
 
         assert rescued, messages
+        assert_equal "ArticlesController", rescued.name
         assert_equal "ArticlesController::Handled", rescued.payload[:exception_class]
         assert_equal "boom", rescued.payload[:exception_message]
         assert_kind_of String, rescued.payload[:exception_backtrace]

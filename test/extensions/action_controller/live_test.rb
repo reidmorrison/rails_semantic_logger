@@ -12,6 +12,12 @@ class LiveTest < Minitest::Test
     assert_match(%r{lib/rails_semantic_logger/extensions/action_controller/live\.rb\z}, file)
   end
 
+  # Private, as Rails' own is, so that it is no action of a controller that includes Live.
+  def test_log_error_is_private
+    assert ActionController::Live.private_method_defined?(:log_error)
+    refute_includes StreamingController.action_methods, "log_error"
+  end
+
   def test_log_error_logs_the_exception_itself
     exception = RuntimeError.new("boom")
 

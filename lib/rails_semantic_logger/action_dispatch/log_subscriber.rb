@@ -5,6 +5,7 @@ require "active_support/log_subscriber"
 # subscriber, those changes must be brought across here. Compare against the upstream source for
 # each supported Rails version:
 #
+#   Rails 8.2: https://github.com/rails/rails/blob/main/actionpack/lib/action_dispatch/log_subscriber.rb
 #   Rails 8.1: https://github.com/rails/rails/blob/8-1-stable/actionpack/lib/action_dispatch/log_subscriber.rb
 #   Rails 8.0: https://github.com/rails/rails/blob/8-0-stable/actionpack/lib/action_dispatch/log_subscriber.rb
 #   Rails 7.2: https://github.com/rails/rails/blob/7-2-stable/actionpack/lib/action_dispatch/log_subscriber.rb

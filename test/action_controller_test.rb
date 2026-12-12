@@ -7,12 +7,12 @@ class ActionControllerTest < Minitest::Test
     describe "#process_action" do
       it "does not fail if params is not a Hash nor an instance of ActionController::Parameters" do
         event = ActiveSupport::Notifications::Event.new(
-          "start_processing.action_controller",
+          "process_action.action_controller",
           5.seconds.ago,
           Time.zone.now,
           SecureRandom.uuid,
           {
-            payload: "{}"
+            params: "{}"
           }
         )
 
@@ -21,6 +21,47 @@ class ActionControllerTest < Minitest::Test
         end
 
         assert_equal 1, messages.count, messages
+        assert_equal "{}", messages[0].payload[:params]
+      end
+
+      it "logs ActionController::Parameters as a Hash, without the internal parameters" do
+        params = ActionController::Parameters.new(
+          "controller" => "articles", "action" => "create", "article" => {"title" => "Title1"}
+        )
+        event = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {controller: "ArticlesController", action: "create", params: params}
+        )
+
+        messages = semantic_logger_events do
+          subscriber.process_action(event)
+        end
+
+        assert_equal 1, messages.count, messages
+        logged = messages[0].payload[:params]
+
+        assert_kind_of Hash, logged
+        assert_equal({"article" => {"title" => "Title1"}}, logged.to_h)
+      end
+
+      it "leaves out params with only internal parameters" do
+        params = ActionController::Parameters.new("controller" => "articles", "action" => "index")
+        event = ActiveSupport::Notifications::Event.new(
+          "process_action.action_controller",
+          5.seconds.ago,
+          Time.zone.now,
+          SecureRandom.uuid,
+          {controller: "ArticlesController", action: "index", params: params}
+        )
+
+        messages = semantic_logger_events do
+          subscriber.process_action(event)
+        end
+
+        refute messages[0].payload.key?(:params), messages[0].payload
       end
 
       it "includes cpu_time and idle_time in the payload" do
@@ -521,6 +562,8 @@ class ActionControllerTest < Minitest::Test
       after do
         # Restore the default so the option does not leak into other tests.
         RailsSemanticLogger::ActionController::LogSubscriber.processing_log_level = :debug
+        # Forget the controller that start_processing remembers, as no process_action follows it here.
+        ActiveSupport::IsolatedExecutionState.delete(RailsSemanticLogger::ActionController::LogSubscriber::CONTROLLER_KEY)
       end
 
       it "logs the Processing message at :debug by default" do

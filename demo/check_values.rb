@@ -18,6 +18,7 @@ require "bundler/setup"
 require "json"
 require "net/http"
 require "securerandom"
+require "semantic_logger"
 require "uri"
 
 class ValueCheck
@@ -50,30 +51,25 @@ class ValueCheck
 
   private
 
-  # Sends from a child process, as Semantic Logger sends the entries and metrics still waiting when the
-  # process exits, metrics included, which a flush would not.
+  # Sends them, then flushes Semantic Logger, which writes the entries, and gives the metric appender the
+  # metrics recorded so far, which it sends as it is flushed.
   def send_values
-    pid = fork do
-      require "semantic_logger"
+    # Given to each appender, so that an OTEL_SERVICE_NAME of the shell does not name another service.
+    resource = {"value_check.run" => @run}
+    SemanticLogger.add_appender(appender: :otlp, application: SERVICE, resource_attributes: resource)
+    SemanticLogger.add_appender(metric: :otlp, interval: 10, application: SERVICE, resource_attributes: resource)
 
-      # Given to each appender, so that an OTEL_SERVICE_NAME of the shell does not name another service.
-      resource = {"value_check.run" => @run}
-      SemanticLogger.add_appender(appender: :otlp, application: SERVICE, resource_attributes: resource)
-      SemanticLogger.add_appender(metric: :otlp, interval: 10, application: SERVICE, resource_attributes: resource)
-
-      logger = SemanticLogger["Orders"]
-      SemanticLogger.named_tagged(request_id: "req-1", trace_id: TRACE_ID) do
-        logger.info("Created order", order_id: 42, total: 19.99)
-        logger.increment("orders.created", dimensions: {plan: "pro"})
-        logger.time("orders.charge", duration: 20, dimensions: {gateway: "stripe"})
-      end
-      # Most charges need no retry: the percentiles of this histogram must count its zeros.
-      [0, 0, 0, 2].each { |retries| logger.record("orders.charge.retries", retries, unit: "{retry}") }
-      logger.warn("Payment retried", attempt: 2)
-      logger.error(ArgumentError.new("no route matches [GET] /missing"))
+    logger = SemanticLogger["Orders"]
+    SemanticLogger.named_tagged(request_id: "req-1", trace_id: TRACE_ID) do
+      logger.info("Created order", order_id: 42, total: 19.99)
+      logger.increment("orders.created", dimensions: {plan: "pro"})
+      logger.time("orders.charge", duration: 20, dimensions: {gateway: "stripe"})
     end
-    _, status = Process.wait2(pid)
-    raise "the process that sends the values failed: #{status}" unless status.success?
+    # Most charges need no retry: the percentiles of this histogram must count its zeros.
+    [0, 0, 0, 2].each { |retries| logger.record("orders.charge.retries", retries, unit: "{retry}") }
+    logger.warn("Payment retried", attempt: 2)
+    logger.error(ArgumentError.new("no route matches [GET] /missing"))
+    SemanticLogger.flush
   end
 
   def run_filter = "ServiceName = '#{SERVICE}' AND ResourceAttributes['value_check.run'] = '#{@run}'"

@@ -245,6 +245,9 @@ class ActiveJobTest < Minitest::Test
 
       describe "when the logger would not log the entry" do
         it "does not build the payload of an enqueue, a perform or an enqueue_all" do
+          perform = ActiveSupport::Notifications::Event.new(
+            "perform.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid, payload
+          )
           enqueue_all = ActiveSupport::Notifications::Event.new(
             "enqueue_all.active_job", 5.seconds.ago, Time.zone.now, SecureRandom.uuid,
             {adapter: ActiveJob::QueueAdapters::InlineAdapter.new, jobs: [job], enqueued_count: 1}
@@ -254,6 +257,7 @@ class ActiveJobTest < Minitest::Test
               ActiveJob::Base.logger.stub(:info?, false) do
                 messages = semantic_logger_events do
                   subscriber.enqueue(event)
+                  subscriber.perform(perform)
                   subscriber.enqueue_all(enqueue_all)
                 end
 

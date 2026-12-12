@@ -7,8 +7,9 @@ module RailsSemanticLogger
     # never under OpenTelemetry's `messaging`. So are the job's class and adapter, as the conventions
     # require of an attribute specific to one system.
     #
-    # A job that Active Job runs on Sidekiq is also recorded by Sidekiq's job logger, under the
-    # messaging system `sidekiq`: sum one system or the other, never both.
+    # A job that Active Job runs on Sidekiq or Delayed Job is also recorded by that system's job
+    # logger, under the messaging system `sidekiq` or `delayed_job`: sum one system or the other,
+    # never both.
     class ActiveJob < Subscriber
       # The logger of Active Job, whose name is the meter of its metrics.
       def self.logger

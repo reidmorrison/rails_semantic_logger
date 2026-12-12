@@ -20,7 +20,7 @@ module RailsSemanticLogger
     class Metrics
       NAME = "http.server.request.duration".freeze
 
-      # Outside `http.server`, which is OpenTelemetry's.
+      # Named under `rack`, not `http.server`, a namespace that OpenTelemetry owns.
       QUEUE_DURATION = "rack.request.queue.duration".freeze
 
       # The dimensions it records, which no sensitive key redacts (see Metrics.declare_dimension_keys).
@@ -46,17 +46,21 @@ module RailsSemanticLogger
         timed_call(env)
       end
 
-      # Returns the routes that it keeps for the application's routes (see Arrival), so that each is
-      # searched for once, as long as Rails has not drawn them again. Rails draws the routes again as it
-      # reloads them, as in development or through `Rails.application.reload_routes!`, into the same
-      # route sets, one route at a time, as new routes: so the application's last route is another one
-      # once it has drawn any, and those kept while it was drawing them are dropped once it has drawn
-      # them all.
+      # Returns the cache of routes that Arrival searched for in the application's routes `routes`, so
+      # that each is searched for only once. The cache is kept while the application's last route stays
+      # the same.
       #
-      # Asked for as a request's route is recorded, once the request, which may have reloaded the
-      # routes, has been served: a request that the routes served before another request reloaded them
-      # is recorded with the new routes, and its route left out when they no longer have it. On Rails
-      # 8, while another request reloads the routes, it waits until they are drawn, as in development.
+      # Rails draws the routes again when it reloads them, as in development or through
+      # `Rails.application.reload_routes!`. It draws them into the same route sets, one route at a time,
+      # as new route objects, so the last route changes as soon as it draws any. The cache is then
+      # replaced by an empty one, and anything cached while Rails was still drawing is dropped again
+      # once it has drawn them all.
+      #
+      # Asked for when a request's route is recorded, after the request has been served (and it may have
+      # reloaded the routes itself). So a request served before another request reloaded the routes is
+      # recorded against the new routes, and without a route when they no longer have its route. On
+      # Rails 8, while another request reloads the routes, this one waits until they are drawn, as in
+      # development.
       def mounts_for(routes)
         drawn        = Arrival.last_route(routes)
         kept, mounts = @mounts

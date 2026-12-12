@@ -47,8 +47,9 @@ module RailsSemanticLogger
       @mutex = Mutex.new
 
       # Reports `server` each time that the metrics are collected, through its logger, in place of the
-      # server registered before it, so that only the latest of several servers, as in tests, reports: an
-      # application that builds a second server, beside `ActionCable.server`, reports only the latest.
+      # server registered before it: only the most recently built server reports, as in tests. So an
+      # application that builds a second server beside `ActionCable.server` stops reporting
+      # `ActionCable.server`.
       # Called by the server as it is built, in the thread that builds it. Semantic Logger asks for them
       # only while a metric appender collects the metrics.
       #

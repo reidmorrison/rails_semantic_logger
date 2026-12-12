@@ -262,6 +262,104 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     end
   end
 
+  # The engine ignored the deprecated appender options once appenders were declared, and v6 refuses them.
+  test "removes the deprecated options of an environment that declares its appenders, as they had no effect" do
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders { |appenders| appenders.add(io: $stdout) }
+        config.rails_semantic_logger.add_file_appender = false
+        config.rails_semantic_logger.ap_options = {multiline: true} if ENV["MULTILINE"]
+        if ENV["JSON"]
+          config.rails_semantic_logger.format = :json
+        end
+      end
+    RUBY
+
+    output = run_generator
+    path   = "config/environments/production.rb"
+
+    assert_file path do |config|
+      refute_includes config, "add_file_appender"
+      refute_includes config, "ap_options"
+      assert_includes config, "    config.rails_semantic_logger.format = :json\n"
+    end
+    assert_includes output, "remove  #{path}: config.rails_semantic_logger.add_file_appender = false " \
+                            "(it had no effect, since appenders are declared)"
+    assert_includes output, "remove  #{path}: config.rails_semantic_logger.ap_options = {multiline: true} if " \
+                            "ENV[\"MULTILINE\"] (it had no effect, since appenders are declared)"
+    assert_includes output, "#{path}: left in place, remove it: v6 removed this option, which had no effect since " \
+                            "appenders are declared: config.rails_semantic_logger.format = :json"
+  end
+
+  test "removes the deprecated options of every file when config/application.rb declares the appenders" do
+    write("config/application.rb", <<~RUBY)
+      module Shop
+        class Application < Rails::Application
+          config.rails_semantic_logger.appenders { |appenders| appenders.add(io: $stdout) }
+          config.rails_semantic_logger.format = :json
+        end
+      end
+    RUBY
+    write("config/environments/production.rb", <<~RUBY)
+      Rails.application.configure do
+        config.rails_semantic_logger.console_logger = false
+        config.semantic_logger.add_appender(file_name: "log/extra.log")
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_file "config/application.rb" do |config|
+      refute_includes config, "format"
+    end
+    assert_file "config/environments/production.rb" do |config|
+      refute_includes config, "console_logger"
+      assert_includes config, "config.semantic_logger.add_appender(file_name: \"log/extra.log\")"
+    end
+    assert_includes output, "remove  config/application.rb: config.rails_semantic_logger.format = :json " \
+                            "(it had no effect, since appenders are declared)"
+    assert_includes output, "remove  config/environments/production.rb: config.rails_semantic_logger.console_logger " \
+                            "= false (it had no effect, since appenders are declared)"
+  end
+
+  test "leaves the deprecated options while the appenders are declared only under a condition" do
+    application = <<~RUBY
+      module Shop
+        class Application < Rails::Application
+          if ENV["JSON_LOGS"]
+            config.rails_semantic_logger.appenders { |appenders| appenders.add(io: $stdout, formatter: :json) }
+          end
+          config.rails_semantic_logger.format = :json
+        end
+      end
+    RUBY
+    write("config/application.rb", application)
+
+    output = run_generator
+
+    assert_file "config/application.rb", application
+    assert_includes output, "config/application.rb: left in place, move it into " \
+                            "config.rails_semantic_logger.appenders, as v6 removed this option: " \
+                            "config.rails_semantic_logger.format = :json"
+  end
+
+  test "leaves the deprecated options of an environment that loads another, even when it declares its appenders" do
+    staging = <<~RUBY
+      require_relative "production"
+
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders { |appenders| appenders.add(io: $stdout) }
+        config.rails_semantic_logger.format = :json
+      end
+    RUBY
+    write("config/environments/staging.rb", staging)
+
+    output = run_generator
+
+    assert_file "config/environments/staging.rb", staging
+    assert_includes output, "staging.rb: left in place, move it into config.rails_semantic_logger.appenders"
+  end
+
   test "changes nothing when run again" do
     run_generator
     before = %w[development test production].to_h do |environment|

@@ -18,7 +18,9 @@ module RailsSemanticLogger
     #   directly above each removed setting;
     # - and, when asked to convert them, the deprecated appender options
     #   (Options::DEPRECATED_APPENDER_OPTIONS) and `config.semantic_logger.add_appender(...)`, keeping
-    #   the value of each, since an application that lists its appenders lists those too.
+    #   the value of each, since an application that lists its appenders lists those too;
+    # - and, when told that the appenders are always declared, the deprecated appender options, which
+    #   then had no effect, saying so.
     #
     # It keeps `config.log_level` and `config.log_tags`, which Rails Semantic Logger reads. It removes
     # only the settings of the file's top level, each a statement of its own: one inside a condition, or
@@ -30,7 +32,7 @@ module RailsSemanticLogger
     # It reads the file through SettingsFile.
     class LoggerSettings < SettingsFile
       # text:      [String] the text without the settings it removed.
-      # removed:   [Array<String>] each line it removed.
+      # removed:   [Array<Removed>] each line it removed.
       # options:   [Hash] the value of each deprecated appender option, by name, as Ruby source.
       # appenders: [Array<String>] the arguments of each `config.semantic_logger.add_appender` it removed.
       # left:      [Array<Left>] each setting it left in place, in the order of the file.
@@ -38,6 +40,11 @@ module RailsSemanticLogger
       #            deprecated appender option, which the engine ignores once appenders are declared, or
       #            an appender that writes to the screen, as the block's screen lines do.
       Result = Struct.new(:text, :removed, :options, :appenders, :left, :unmoved, keyword_init: true)
+
+      # A line that it removed, and why, when the setting it starts did something before it was removed:
+      # reason is nil for a setting that Rails Semantic Logger ignores, or that the appenders block
+      # carries, and the comments around them.
+      Removed = Struct.new(:line, :reason)
 
       # A setting that it left in place, and what the application should do about it.
       Left = Struct.new(:setting, :advice)
@@ -58,6 +65,10 @@ module RailsSemanticLogger
       STDOUT_BLOCK   = "declare where it sends the logs in config.rails_semantic_logger.appenders, and remove " \
                        "the logger settings inside it".freeze
       SHARED_LINE    = "give each statement of its line a line of its own, then run the generator again".freeze
+      NO_EFFECT      = "remove it: v6 removed this option, which had no effect since appenders are declared".freeze
+
+      # Why it removed a deprecated appender option while the appenders are always declared.
+      IGNORED_OPTION = "it had no effect, since appenders are declared".freeze
 
       # The options that turn an appender on or off, converted only when set to a literal true or false.
       SWITCHES = %i[add_file_appender console_logger].freeze
@@ -111,6 +122,17 @@ module RailsSemanticLogger
         code_lines.any? { |line| line.match?(APPENDERS) }
       end
 
+      # Whether the file always declares appenders: at the top level of its settings, without a
+      # condition. Then the deprecated appender options have no effect where it applies, and more
+      # appenders declared in a block of their own add to its own, rather than turn off the default
+      # appenders where a condition does not hold.
+      def always_declares_appenders?
+        @lines.each_index.any? do |index|
+          code_lines[index].match?(APPENDERS) && top_level?(index) &&
+            !conditional?(without_comments(@lines[index..statement_end(index)].join))
+        end
+      end
+
       # Whether the arguments of an appender write to the screen: stdout or stderr.
       def self.screen_appender?(args)
         args.match?(SCREEN)
@@ -156,24 +178,31 @@ module RailsSemanticLogger
 
       # Returns [Result] the text without the settings that Rails Semantic Logger ignores or refuses.
       #
-      # convert: [true|false] whether the file's appenders will be listed, so that it removes each
-      # deprecated appender option and `config.semantic_logger.add_appender`, keeping their values for
-      # the list. Otherwise it leaves the options in place, and reports them, for the application to
-      # carry into its appenders, as v6 refuses them.
-      def clean(convert: false)
+      # convert:  [true|false] whether the file's appenders will be listed, so that it removes each
+      #           deprecated appender option and `config.semantic_logger.add_appender`, keeping their
+      #           values for the list. Otherwise it leaves the options in place, and reports them, for
+      #           the application to carry into its appenders, as v6 refuses them.
+      # declared: [true|false] whether appenders are always declared wherever the file applies (see
+      #           #always_declares_appenders?), so that its deprecated appender options had no effect,
+      #           and it removes them, with or without a condition of their own.
+      def clean(convert: false, declared: false)
         @removed     = Array.new(@lines.size, false)
-        @result      = Result.new(removed: [], options: {}, appenders: [], unmoved: [])
+        @result      = Result.new(options: {}, appenders: [], unmoved: [])
         @left        = {}
+        @reasons     = {}
         @assignments = []
         @convert     = convert
+        @declared    = declared
         index        = 0
         index        = visit(index) + 1 while index < @lines.size
         keep_read_assignments
 
         removal         = Removal.new(@lines, @removed)
         @result.text    = removal.text
-        @result.removed = @lines.select.with_index { |_, i| removal.include?(i) }
         @result.left    = @left.sort.map(&:last)
+        @result.removed = @lines.each_index.select { |i| removal.include?(i) }.map do |i|
+          Removed.new(@lines[i], @reasons[i])
+        end
         @result
       end
 
@@ -224,6 +253,7 @@ module RailsSemanticLogger
         statement = without_comments(@lines[index..last].join)
         return leave(index, last, advice(statement)) unless top_level?(index)
         return leave(index, last, SHARED_LINE) if several_statements?(statement)
+        return ignored_option(index, last) if @declared && statement.match?(DEPRECATED_OPTION)
         return leave(index, last, advice(statement)) if conditional?(statement)
 
         if (option = statement.match(DEPRECATED_OPTION))
@@ -243,10 +273,16 @@ module RailsSemanticLogger
         remove(index, last)
       end
 
+      # Removes a deprecated appender option, which had no effect, since the appenders are declared.
+      def ignored_option(index, last)
+        @reasons[index] = IGNORED_OPTION
+        remove(index, last)
+      end
+
       # What the application should do about a setting that it leaves in place.
       def advice(statement)
         case statement
-        when DEPRECATED_OPTION       then MOVE_OPTION
+        when DEPRECATED_OPTION       then @declared ? NO_EFFECT : MOVE_OPTION
         when ADD_APPENDER            then MOVE
         when ASSIGNS                 then Regexp.last_match(:name) == "logger" ? SET_LOGGER : SET_FORMATTER
         when SETS_LEVEL              then SET_LEVEL

@@ -606,6 +606,20 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   statements, until the action returns, so not those of a body streamed after it, and without those
   served from the query cache. A high count for an action points to an N+1 query, across all of its
   requests.
+- No entry logs `allocations` any more: Action Controller's `Completed`, Action View's `Rendered`
+  and `Rendered layout`, and each Active Record query no longer have it in their payload. The count
+  was the whole process's, so in a process that runs several threads, such as Puma or a job worker,
+  it included what the other threads allocated meanwhile. Rails took it out of its own log for this
+  reason in 7.2 ([rails/rails#51770](https://github.com/rails/rails/pull/51770)), and logs the time
+  spent in garbage collection instead, which this gem logs as `gc_time`. **Log output change.**
+- Log `gc_time`, the milliseconds that the process spent in garbage collection while the work ran, on
+  the entries that time a run of application code, as Action Controller's `Completed` and Action
+  View's `Rendered` already do: Active Job's `Performed`, `Error performing` and each Continuation
+  step entry, Action Cable's `Performed` and `Failed to perform`, Action Mailer's
+  `processed outbound mail`, Sidekiq's `Completed #perform`, `Interrupted #perform` and
+  `Skipped #perform`, and Delayed Job's `Completed #perform`. Like the count of
+  allocations, it is the whole process's, but it is in the same unit as the entry's duration, so it
+  shows when a garbage collection pause made the work slow.
 
 ## [5.4.0] - 2026-11-29
 

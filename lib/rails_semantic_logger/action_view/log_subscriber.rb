@@ -64,9 +64,8 @@ module RailsSemanticLogger
         payload = {
           template: from_rails_root(event.payload[:identifier])
         }
-        payload[:within]      = from_rails_root(event.payload[:layout]) if event.payload[:layout]
-        payload[:allocations] = event.allocations
-        payload[:gc_time]     = event.gc_time.round(2) if event.respond_to?(:gc_time)
+        payload[:within] = from_rails_root(event.payload[:layout]) if event.payload[:layout]
+        payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -85,8 +84,7 @@ module RailsSemanticLogger
         }
         payload[:within]      = from_rails_root(event.payload[:layout]) if event.payload[:layout]
         payload[:cache]       = event.payload[:cache_hit] unless event.payload[:cache_hit].nil?
-        payload[:allocations] = event.allocations
-        payload[:gc_time]     = event.gc_time.round(2) if event.respond_to?(:gc_time)
+        payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -103,8 +101,7 @@ module RailsSemanticLogger
         payload = {
           template: from_rails_root(event.payload[:identifier])
         }
-        payload[:allocations] = event.allocations
-        payload[:gc_time]     = event.gc_time.round(2) if event.respond_to?(:gc_time)
+        payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,
@@ -124,9 +121,8 @@ module RailsSemanticLogger
           template: from_rails_root(identifier),
           count:    event.payload[:count]
         }
-        payload[:cache_hits]  = event.payload[:cache_hits] if event.payload[:cache_hits]
-        payload[:allocations] = event.allocations
-        payload[:gc_time]     = event.gc_time.round(2) if event.respond_to?(:gc_time)
+        payload[:cache_hits] = event.payload[:cache_hits] if event.payload[:cache_hits]
+        payload[:gc_time] = event.gc_time.round(2)
 
         logger.measure(
           self.class.rendered_log_level,

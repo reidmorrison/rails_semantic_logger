@@ -51,7 +51,11 @@ module RailsSemanticLogger
         mailer = event.payload[:mailer]
         action = event.payload[:action]
         log_with_formatter event: event, level: :debug do |_fmt|
-          {message: "#{mailer}##{action}: processed outbound mail", duration: event.duration}
+          {
+            message:  "#{mailer}##{action}: processed outbound mail",
+            duration: event.duration,
+            payload:  {gc_time: event.gc_time.round(2)}
+          }
         end
       end
 
@@ -109,10 +113,13 @@ module RailsSemanticLogger
         end
       end
 
+      # The block returns the entry's :message, an optional :exception and :duration, and an optional
+      # :payload of fields of its own, merged on top of the event's fields.
       def log_with_formatter(event:, level: :info)
-        fmt = EventFormatter.new(event: event)
-        msg = yield fmt
-        logger.public_send(level, **msg, payload: fmt.payload, call_site: call_site(event, level))
+        fmt   = EventFormatter.new(event: event)
+        msg   = yield fmt
+        extra = msg.delete(:payload) || {}
+        logger.public_send(level, **msg, payload: fmt.payload.merge(extra), call_site: call_site(event, level))
       end
 
       # Returns the call site of an entry about the event logged at the level, or nil when it records

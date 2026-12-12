@@ -37,7 +37,7 @@ class ActiveRecordTest < Minitest::Test
             binds: {limit: 1}
           }
         )
-        assert_instance_of Integer, messages[0].payload[:allocations]
+        refute messages[0].payload.key?(:allocations), messages[0].payload
       end
 
       it "records no backtrace by default" do
@@ -61,7 +61,6 @@ class ActiveRecordTest < Minitest::Test
             binds: {name: "foo", limit: 1}
           }
         )
-        assert_instance_of Integer, messages[0].payload[:allocations]
 
         assert_semantic_logger_event(
           messages[1],
@@ -74,7 +73,6 @@ class ActiveRecordTest < Minitest::Test
             cached: true
           }
         )
-        assert_instance_of Integer, messages[0].payload[:allocations]
       end
 
       it "single bind value" do
@@ -94,7 +92,6 @@ class ActiveRecordTest < Minitest::Test
             binds: {name: "Jack", limit: 1}
           }
         )
-        assert_instance_of Integer, messages[0].payload[:allocations]
       end
 
       it "filtered bind value" do
@@ -115,7 +112,6 @@ class ActiveRecordTest < Minitest::Test
               binds: {name: "[FILTERED]", limit: 1}
             }
           )
-          assert_instance_of Integer, messages[0].payload[:allocations]
         end
       end
 
@@ -137,7 +133,6 @@ class ActiveRecordTest < Minitest::Test
               binds: {name: "[FILTERED]", limit: 1}
             }
           )
-          assert_instance_of Integer, messages[0].payload[:allocations]
         end
       end
 
@@ -161,7 +156,6 @@ class ActiveRecordTest < Minitest::Test
             binds: {age: [2, 21], limit: 1}
           }
         )
-        assert_instance_of Integer, messages[0].payload[:allocations]
       end
 
       it "works with an IN clause" do

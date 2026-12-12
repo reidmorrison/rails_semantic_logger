@@ -124,7 +124,8 @@ module RailsSemanticLogger
       end
 
       # Runs the job, logging it unless perform messages are turned off: "Completed #perform" at :info,
-      # with how long it ran as the entry's duration, or at :error with the exception that the job
+      # with how long it ran as the entry's duration, and the time that the process spent in garbage
+      # collection meanwhile as its `gc_time`, or at :error with the exception that the job
       # raised, not Sidekiq::JobRetry::Handled, which Sidekiq raises in its place when it will retry the
       # job. A job that Sidekiq skipped, or stopped as it shut down, did not fail, and Sidekiq reports
       # neither to its error handlers: it is logged at :info, without an exception, as
@@ -135,29 +136,32 @@ module RailsSemanticLogger
       def perform(logger)
         return (yield if block_given?) unless perform_messages_enabled?
 
-        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        stopwatch = RailsSemanticLogger::Stopwatch.new
         begin
           result = yield if block_given?
         rescue Exception => e # rubocop:disable Lint/RescueException -- raised again, as Sidekiq does
-          log_failure(logger, e, elapsed_ms(start))
+          log_failure(logger, e, stopwatch)
           raise
         end
-        logger.info(message: "Completed #perform", duration: elapsed_ms(start), call_site: false)
+        logger.info(message: "Completed #perform", **timing(stopwatch))
         result
       end
 
-      def log_failure(logger, error, duration)
+      def log_failure(logger, error, stopwatch)
         if interruption?(error)
-          logger.info(message: "Interrupted #perform", duration: duration, call_site: false)
+          logger.info(message: "Interrupted #perform", **timing(stopwatch))
         elsif skipped?(error)
-          logger.info(message: "Skipped #perform", duration: duration, call_site: false)
+          logger.info(message: "Skipped #perform", **timing(stopwatch))
         else
-          logger.error(message: "Completed #perform", exception: job_error(error), duration: duration, call_site: false)
+          logger.error(message: "Completed #perform", exception: job_error(error), **timing(stopwatch))
         end
       end
 
-      def elapsed_ms(start)
-        (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
+      # The fields of an entry about the job's end: how long it ran as its duration, the time that the
+      # process spent in garbage collection meanwhile in its payload, and no call site, as no application
+      # code is on the stack.
+      def timing(stopwatch)
+        {duration: stopwatch.duration, payload: {gc_time: stopwatch.gc_time}, call_site: false}
       end
 
       # The job's class is in Sidekiq's own namespace, as OpenTelemetry's messaging conventions require

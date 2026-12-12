@@ -50,6 +50,7 @@ class SidekiqTest < Minitest::Test
           named_tags: {jid: nil, class: "SimpleJob", queue: "default"}
         )
         assert_kind_of Float, messages[1].duration
+        assert_kind_of Float, messages[1].payload[:gc_time]
       end
 
       it "a simple job with Sidekiq 8+ timestamp (milliseconds)" do
@@ -461,6 +462,7 @@ class SidekiqTest < Minitest::Test
 exception: ArgumentError)
           assert_equal "boom", messages[1].exception.message
           assert_kind_of Float, messages[1].duration
+          assert_kind_of Float, messages[1].payload[:gc_time]
         end
 
         it "logs an iterable job that Sidekiq interrupted and re-queued as interrupted, not as an error" do
@@ -479,6 +481,7 @@ exception: ArgumentError)
           assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
           assert_semantic_logger_event(messages[1], level: :info, message: "Interrupted #perform", exception: :nil)
           assert_kind_of Float, messages[1].duration
+          assert_kind_of Float, messages[1].payload[:gc_time]
         end
 
         it "does not log a job that completed as failed when logging its completion raises" do
@@ -511,6 +514,7 @@ exception: ArgumentError)
           assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
           assert_semantic_logger_event(messages[1], level: :info, message: "Skipped #perform", exception: :nil)
           assert_kind_of Float, messages[1].duration
+          assert_kind_of Float, messages[1].payload[:gc_time]
         end
 
         it "logs the error of a job that Sidekiq before 7.3 will retry, which it raises Skip in place of" do

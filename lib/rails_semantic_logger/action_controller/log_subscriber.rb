@@ -84,10 +84,9 @@ module RailsSemanticLogger
             payload[key] = payload[key].to_f.round(2) if key.to_s =~ /(.*)_runtime/
           end
 
-          payload[:allocations] = event.allocations
-          payload[:cpu_time]    = event.cpu_time.round(2)
-          payload[:idle_time]   = event.idle_time.round(2)
-          payload[:gc_time]     = event.gc_time.round(2) if event.respond_to?(:gc_time)
+          payload[:cpu_time]  = event.cpu_time.round(2)
+          payload[:idle_time] = event.idle_time.round(2)
+          payload[:gc_time]   = event.gc_time.round(2)
 
           payload[:status_message] = ::Rack::Utils::HTTP_STATUS_CODES[payload[:status]] if payload[:status].present?
 

@@ -113,10 +113,9 @@ module RailsSemanticLogger
         name    = payload[:name]
         return if IGNORE_PAYLOAD_NAMES.include?(name)
 
-        log_payload               = {sql: payload[:sql]}
-        log_payload[:binds]       = bind_values(payload) unless (payload[:binds] || []).empty?
-        log_payload[:allocations] = event.allocations
-        log_payload[:cached]      = true if payload[:cached]
+        log_payload          = {sql: payload[:sql]}
+        log_payload[:binds]  = bind_values(payload) unless (payload[:binds] || []).empty?
+        log_payload[:cached] = true if payload[:cached]
         if payload[:async]
           log_payload[:async]     = true
           log_payload[:lock_wait] = payload[:lock_wait] if payload[:lock_wait]

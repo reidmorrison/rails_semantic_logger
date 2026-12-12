@@ -153,6 +153,7 @@ class ActionMailerTest < Minitest::Test
             message: "MyMailer#some_email: processed outbound mail"
           )
           assert_in_delta 5000, events.first.duration, 100
+          assert_kind_of Float, events.first.payload[:gc_time]
           # No Action Mailer log entry carries a metric: Metrics::ActionMailer records them.
           assert_nil events.first.metric
         end

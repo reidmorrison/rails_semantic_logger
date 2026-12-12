@@ -5,7 +5,8 @@ module RailsSemanticLogger
     # ("Job <name> (id=<id>) (queue=<queue>) RUNNING", "COMPLETED after <seconds>", "FAILED (<n> prior
     # attempts) with <class>: <message>", "FAILED permanently because of <n> consecutive failures" and
     # "FAILED permanently with <class>: <message>"), entries with fixed messages: `Start #perform`,
-    # `Completed #perform` with the job's duration, or at :error with the exception that the job raised,
+    # `Completed #perform` with the job's duration and, as its `gc_time`, the time that the process spent
+    # in garbage collection meanwhile, or at :error with the exception that the job raised,
     # and `Failed permanently` when Delayed Job gives up on the job.
     #
     # Every entry logged while the job runs, its own and those that the job logs itself, has the named
@@ -101,14 +102,14 @@ module RailsSemanticLogger
         SemanticLogger.tagged(tags) do
           record_wait
           logger.public_send(info_level, message: "Start #perform", call_site: false)
-          start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          stopwatch = RailsSemanticLogger::Stopwatch.new
           begin
             result = yield
           rescue Exception => e # rubocop:disable Lint/RescueException -- raised again
-            log_end(elapsed_ms(start), e)
+            log_end(stopwatch, e)
             raise
           end
-          log_end(elapsed_ms(start))
+          log_end(stopwatch)
           result
         end
       end
@@ -117,17 +118,25 @@ module RailsSemanticLogger
 
       attr_reader :worker, :job
 
-      def log_end(duration, raised = nil)
-        error = job.error || raised
+      def log_end(stopwatch, raised = nil)
+        error    = job.error || raised
+        duration = stopwatch.duration
+        gc_time  = stopwatch.gc_time
         record_process(duration, error)
         unless error
-          logger.public_send(info_level, message: "Completed #perform", duration: duration, call_site: false)
+          logger.public_send(
+            info_level,
+            message:   "Completed #perform",
+            payload:   {gc_time: gc_time},
+            duration:  duration,
+            call_site: false
+          )
           return
         end
 
         logger.error(
           message:   "Completed #perform",
-          payload:   {attempts: job.attempts},
+          payload:   {attempts: job.attempts, gc_time: gc_time},
           exception: error,
           duration:  duration,
           call_site: false
@@ -203,10 +212,6 @@ module RailsSemanticLogger
       # the application changed it.
       def info_level
         SemanticLogger.normalize_level(worker.default_log_level)
-      end
-
-      def elapsed_ms(start)
-        (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) * 1000
       end
 
       # Records how long the job waited, never negative, as the clock of the host that enqueued it can be

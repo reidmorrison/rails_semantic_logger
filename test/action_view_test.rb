@@ -21,7 +21,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
     end
 
     describe "#render_partial" do
-      it "strips the identifier and records allocations and gc_time" do
+      it "strips the identifier and records gc_time, not allocations" do
         events = instrument("render_partial", identifier: view_path("articles/_form.html.erb"))
 
         assert_equal 1, events.count, events
@@ -32,7 +32,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_equal :debug, rendered.level
         assert_nil rendered.metric
         assert_equal "articles/_form.html.erb", rendered.payload[:partial]
-        assert_kind_of Integer, rendered.payload[:allocations]
+        refute rendered.payload.key?(:allocations), rendered.payload
         assert_kind_of Float, rendered.payload[:gc_time]
       end
 
@@ -90,7 +90,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_equal "articles/_article.html.erb", rendered.payload[:template]
         assert_equal 3, rendered.payload[:count]
         assert_equal 2, rendered.payload[:cache_hits]
-        assert_kind_of Integer, rendered.payload[:allocations]
+        refute rendered.payload.key?(:allocations), rendered.payload
         assert_kind_of Float, rendered.payload[:gc_time]
       end
 
@@ -110,7 +110,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
     end
 
     describe "#render_template" do
-      it "records the template, layout, allocations, and gc_time" do
+      it "records the template, layout, and gc_time, not allocations" do
         # render_template.action_view also drives the Start subscriber, which emits a "Rendering"
         # event before the "Rendered" completion handled here.
         events = instrument("render_template",
@@ -123,7 +123,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_nil rendered.metric
         assert_equal "welcome/index.html.erb", rendered.payload[:template]
         assert_equal "layouts/application.html.erb", rendered.payload[:within]
-        assert_kind_of Integer, rendered.payload[:allocations]
+        refute rendered.payload.key?(:allocations), rendered.payload
         assert_kind_of Float, rendered.payload[:gc_time]
       end
     end
@@ -197,7 +197,7 @@ class ActionViewTest < ActionDispatch::IntegrationTest
         assert_equal "layouts/application.html.erb", rendered_layout.payload[:template]
       end
 
-      it "includes allocations and gc_time on completed renders" do
+      it "includes gc_time, not allocations, on completed renders" do
         messages = semantic_logger_events do
           get "/welcome/index"
         end
@@ -206,14 +206,14 @@ class ActionViewTest < ActionDispatch::IntegrationTest
           event = action_view_events(messages).find { |m| m.message == message }
 
           assert event, messages
-          assert event.payload.key?(:allocations), event.payload
+          refute event.payload.key?(:allocations), event.payload
           assert event.payload.key?(:gc_time), event.payload
         end
 
         rendered_layout = action_view_events(messages).find { |m| m.message == "Rendered layout" }
 
         assert rendered_layout, messages
-        assert rendered_layout.payload.key?(:allocations), rendered_layout.payload
+        refute rendered_layout.payload.key?(:allocations), rendered_layout.payload
         assert rendered_layout.payload.key?(:gc_time), rendered_layout.payload
       end
     end

@@ -816,7 +816,7 @@
         "overrides": []
       },
       "options": {},
-      "description": "Mail delivered per second, those that failed included, from rails.action_mailer.delivery.duration, by mailer. Rails Semantic Logger logs each delivery only while Action Mailer's logger logs debug.",
+      "description": "Mail delivered per second, those that failed included, from rails.action_mailer.delivery.duration, by mailer. Its link finds the entries Delivered mail, which Rails Semantic Logger logs, as Rails does, only while Action Mailer's logger logs debug. A delivery that failed is logged as an error, Error delivering mail, whatever the level, and the link of Mail delivery errors by type finds it.",
       "id": 22
     },
     {

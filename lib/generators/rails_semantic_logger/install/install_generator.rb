@@ -177,10 +177,18 @@ module RailsSemanticLogger
           environment:   File.basename(plan.path, ".rb"),
           options:       app_result.options.merge(result.options),
           appenders:     app_result.appenders + result.appenders,
-          colorize:      !(@application.colorize_logging_off? || settings.colorize_logging_off?),
+          colorize:      colorize_logging?(settings),
           screen:        screen || LoggerSettings.new(result.text).adds_screen_appender?,
           observability: options[:observability_hint]
         )
+      end
+
+      # Whether colorized logging is on in the environment: as its file sets it, which runs after
+      # config/application.rb, or else as config/application.rb does, and on unless one sets it to false.
+      def colorize_logging?(settings)
+        colorize = settings.colorize_logging
+        colorize = @application.colorize_logging if colorize.nil?
+        colorize != false
       end
 
       def apply(plan, app_result)

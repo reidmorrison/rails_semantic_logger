@@ -87,8 +87,8 @@ module RailsSemanticLogger
       LOG_TO_STDOUT    = /\A(\s*)(?:if|unless)\b.*RAILS_LOG_TO_STDOUT/
       COMMENTED_LOGGER = %r{\A\s*#\s*(?:config\.logger\s*=|require\s+["']syslog/logger["'])}
       APPENDERS        = /config\.rails_semantic_logger\.appenders\b/
-      COLORIZE_OFF     = /\A\s*config\.colorize_logging\s*=\s*false\b/
       COLORIZE         = /\A\s*config\.colorize_logging\s*=/
+      COLORIZE_LITERAL = /\Aconfig\.colorize_logging\s*=\s*(true|false)\z/
       # What may set where the log file goes: any use of `paths` (`config.paths`, or `paths`, which the
       # application delegates to its config, on any receiver), such as `paths["log"] = ...`, `.unshift`,
       # `.add("log")`, `send(:paths)`, or `paths` given to a block or a variable, except a read of
@@ -168,12 +168,17 @@ module RailsSemanticLogger
         code_lines.join.gsub(CONFIG_NAMESPACE_PATHS, "config").match?(LOG_PATH)
       end
 
-      # Whether the file turns colorized logging off, which makes the default log file plain text.
-      def colorize_logging_off?
-        @lines.each_index.any? do |index|
-          code_lines[index].match?(COLORIZE_OFF) && top_level?(index) &&
-            !conditional?(without_comments(@lines[index..statement_end(index)].join))
+      # Returns [true|false|nil] what the file sets `config.colorize_logging` to: the last literal true
+      # or false at the top level of its settings, without a condition, or nil when it sets none.
+      # Colorized logging is on unless it is false, and when off makes the default log file plain text.
+      def colorize_logging
+        @lines.each_index.reverse_each do |index|
+          next unless code_lines[index].match?(COLORIZE) && top_level?(index)
+
+          value = without_comments(@lines[index..statement_end(index)].join)[COLORIZE_LITERAL, 1]
+          return value == "true" if value
         end
+        nil
       end
 
       # Returns [Result] the text without the settings that Rails Semantic Logger ignores or refuses.
@@ -314,7 +319,7 @@ module RailsSemanticLogger
       def colorize(index)
         last      = statement_end(index)
         statement = without_comments(@lines[index..last].join)
-        literal   = statement.match?(/\Aconfig\.colorize_logging\s*=\s*(?:true|false)\z/)
+        literal   = statement.match?(COLORIZE_LITERAL)
         return last if top_level?(index) && !conditional?(statement) && literal
 
         leave(index, last, COLORS)

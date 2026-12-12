@@ -85,7 +85,8 @@ module RailsSemanticLogger
         csrf("javascript_blocked")
       end
 
-      # Rails instruments the fragment cache only while enable_fragment_cache_logging is on.
+      # Rails instruments the fragment cache whenever caching is on; only its log subscriber checks
+      # enable_fragment_cache_logging, so these are recorded either way.
       %w[write_fragment read_fragment exist_fragment? expire_fragment expire_page write_page].each do |operation|
         define_method(operation) do |event|
           time(

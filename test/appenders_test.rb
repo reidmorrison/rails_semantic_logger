@@ -245,24 +245,44 @@ class AppendersTest < Minitest::Test
     end
 
     describe "configured after the logger is initialized" do
+      # The value of each of the settings, by name.
+      def values_of(settings)
+        settings.to_h { |setting| [setting, options.public_send(setting)] }
+      end
+
       it "does not warn before the logger is initialized" do
         _out, err = capture_io do
           options.appenders { |appenders| appenders.add(file_name: "log/test.log") }
         end
 
-        refute_match(/too late|no effect/, err)
+        refute_match(/too late|ignored/, err)
       end
 
-      it "warns when an appender is declared too late but still records it" do
+      # As from config/initializers, where a late `add` would never be created, while a late `add_server`
+      # would replace the default screen appender.
+      it "warns when appenders are declared too late, and ignores them" do
         options.logger_initialized!
+        called = false
 
         _out, err = capture_io do
-          options.appenders { |appenders| appenders.add(file_name: "log/test.log") }
+          options.appenders do |appenders|
+            called = true
+            appenders.add_server(io: $stdout)
+          end
         end
 
-        assert_match(/no effect/, err)
+        assert_match(/`config.rails_semantic_logger.appenders` was set too late to take effect, so it is ignored/, err)
         assert_match(%r{config/initializers}, err)
-        assert_predicate options, :appenders?
+        refute called, "the block was called"
+        refute_predicate options, :appenders?
+      end
+
+      it "keeps the appenders declared in time" do
+        options.appenders { |appenders| appenders.add(file_name: "log/test.log") }
+        options.logger_initialized!
+        capture_io { options.appenders { |appenders| appenders.add(io: $stdout) } }
+
+        assert_equal [{file_name: "log/test.log"}], options.appenders.map(&:first)
       end
 
       it "does not warn when reading appenders without a block after initialization" do
@@ -273,14 +293,27 @@ class AppendersTest < Minitest::Test
         assert_empty err
       end
 
-      it "warns when a logger-init setting (semantic) is set after logger initialization" do
+      # A late `semantic = false` would leave this gem's Rack logger, which the logger's initialization
+      # put in place, with Rails' text log subscribers, which the engine's later hooks would keep.
+      it "warns when a logger-init setting (semantic) is set too late, and keeps its value" do
         options.logger_initialized!
 
         _out, err = capture_io { options.semantic = false }
 
-        assert_match(/semantic.*no effect/m, err)
+        assert_match(/`config.rails_semantic_logger.semantic` was set too late to take effect, so it is ignored/, err)
         assert_match(%r{config/initializers}, err)
-        refute options.semantic
+        assert options.semantic
+      end
+
+      it "keeps the value of every logger-init setting once the logger is initialized" do
+        settings = RailsSemanticLogger::Options::LOGGER_INIT_SETTINGS
+        before   = values_of(settings)
+        options.logger_initialized!
+
+        _out, err = capture_io { before.each { |setting, value| options.public_send(:"#{setting}=", !value) } }
+
+        assert_equal before, values_of(settings)
+        assert_equal settings.size, err.scan("was set too late").size
       end
 
       it "does not warn for a post-init setting (started) merely after logger initialization" do
@@ -292,13 +325,24 @@ class AppendersTest < Minitest::Test
         assert options.started
       end
 
-      it "warns for a post-init setting (started) once the app is fully initialized" do
+      it "warns when a post-init setting (started) is set once the app is fully initialized, and keeps its value" do
         options.fully_initialized!
 
         _out, err = capture_io { options.started = true }
 
-        assert_match(/started.*no effect/m, err)
-        assert options.started
+        assert_match(/`config.rails_semantic_logger.started` was set too late to take effect, so it is ignored/, err)
+        refute options.started
+      end
+
+      it "keeps the value of every post-init setting once the app is fully initialized" do
+        settings = RailsSemanticLogger::Options::POST_INIT_SETTINGS
+        before   = values_of(settings)
+        options.fully_initialized!
+
+        _out, err = capture_io { before.each { |setting, value| options.public_send(:"#{setting}=", !value) } }
+
+        assert_equal before, values_of(settings)
+        assert_equal settings.size, err.scan("was set too late").size
       end
 
       it "does not tell post-init settings to avoid config/initializers" do

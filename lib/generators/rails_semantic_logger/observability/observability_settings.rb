@@ -18,6 +18,9 @@ module RailsSemanticLogger
       ADDS_APPENDER = /\A\s*(?:config\.semantic_logger|(?:::)?SemanticLogger)\.add_appender\b/
       # A block that every process runs as the application boots.
       INITIALIZE_BLOCK = /\A\s*config\.(?:before|after)_initialize\s+do\b/
+      # The start of a statement that can hold the settings around them, such as the `module` and the
+      # `class Application` of config/application.rb, or a `module` around an environment's settings.
+      HOLDER = /\A\s*(?:module|class)\s/
       # The statements that apply under a condition, by the value of the condition under which they do
       # not apply: an `if`, `... if` or `cond && a` when it is false, an `unless`, `... unless` or
       # `cond || a` when it is true.
@@ -27,10 +30,11 @@ module RailsSemanticLogger
 
       # Returns [Array<Symbol>] what the file always sends to OTLP, of :logs (an OTLP log appender) and
       # :metrics (an OTLP metric appender): one that `config.semantic_logger.add_appender` or
-      # `SemanticLogger.add_appender` adds, at the top level of the settings or of a
-      # `config.after_initialize do` block there, or `add` in an appenders block (not `add_server` or
-      # `add_console`, which apply only sometimes), each at the top level of the settings and of its
-      # block, with no condition of its own.
+      # `SemanticLogger.add_appender` adds, in a statement at the top level of the settings or outside
+      # the class that holds them (see #top_statements), or at the top level of a
+      # `config.before_initialize do` or `config.after_initialize do` block there, or `add` in an
+      # appenders block (not `add_server` or `add_console`, which apply only sometimes), with no
+      # condition of its own.
       def sends_to_otlp = always_added.flat_map { |statement| otlp_kinds(statement) }.uniq
 
       # Returns [Array<Symbol>] what the file sends to OTLP at all, of :logs and :metrics, including
@@ -41,23 +45,17 @@ module RailsSemanticLogger
       end
 
       # Returns [Array<Symbol>] what the file may send to OTLP in development, of :logs and :metrics:
-      # what the statements at the top level of its settings send at all, including through an
-      # appender that applies only sometimes, such as `add_server(metric: :otlp)`, except a statement
-      # that plainly applies only in other environments (see #other_environments_only?).
-      # For config/application.rb, whose settings apply to every environment.
+      # what the statements at the top level of its settings send at all, and those outside the
+      # `module` and `class Application` that hold them, such as a `SemanticLogger.add_appender` before
+      # `module Shop`, including through an appender that applies only sometimes, such as
+      # `add_server(metric: :otlp)`, except a statement that plainly applies only in other environments
+      # (see #other_environments_only?). For config/application.rb, whose settings apply to every
+      # environment.
       def mentions_otlp_in_development
         kinds = []
-        index = 0
-        while index < @lines.size
-          # At the top level itself, not the `class Application` or `.configure do` that holds it.
-          if blank?(code_lines[index]) || indentation(@lines[index]) != top_indentation
-            index += 1
-            next
-          end
-
+        top_statements.each do |index|
           last   = statement_end(index)
           kinds |= otlp_kinds(code_lines[index..last].join) unless other_environments_only?(@lines[index..last].join)
-          index  = last + 1
         end
         kinds
       end
@@ -113,10 +111,8 @@ module RailsSemanticLogger
       # Returns [Array<String>] the statements, without comments, of each appender that the file always
       # adds (see #sends_to_otlp).
       def always_added
-        @always_added ||= @lines.each_index.flat_map do |index|
+        @always_added ||= top_statements.flat_map do |index|
           line = code_lines[index]
-          next [] if blank?(line) || !top_level?(index)
-
           if line.match?(ADDS_APPENDER)
             unconditional(index)
           elsif line.match?(APPENDERS)
@@ -129,14 +125,55 @@ module RailsSemanticLogger
         end
       end
 
+      # Returns [Array<Integer>] the first line of each statement at the top level of the settings, in
+      # every `.configure do` block of the file that has no condition of its own (see #holds_settings?),
+      # and of each statement outside the `class Application` that holds them and the `module` around
+      # it, such as a `SemanticLogger.add_appender` before `module Shop`: never a line inside another
+      # statement, such as the body of an `if` outside the class, nor one that opens or closes a block
+      # that holds the settings, whose statement is all of them.
+      def top_statements
+        @top_statements ||= begin
+          starts = []
+          index  = 0
+          while index < @lines.size
+            line = code_lines[index]
+            if blank?(line) || line.strip == "end" || indentation(@lines[index]) > top_indentation ||
+               holds_settings?(index)
+              index += 1
+              next
+            end
+
+            starts << index
+            index = statement_end(index) + 1
+          end
+          starts
+        end
+      end
+
+      # Whether the statement that starts at the line holds settings, with no condition of its own: a
+      # `.configure do` block, such as a second one after the first in an environment's file, or one
+      # after the `class Application` of config/application.rb, or a `module` or `class` around the
+      # settings, such as the `module` and the `class Application` of config/application.rb. A
+      # statement with a condition, such as `Rails.application.configure do ... end if
+      # Rails.env.production?` or `module Shop ... end if ENV["OTLP"]`, or an `if` around the settings,
+      # applies only sometimes: it is one statement, with all that it holds.
+      def holds_settings?(index)
+        line   = code_lines[index]
+        opener = settings_opener
+        holder = line.match?(CONFIGURE) ||
+                 (line.match?(HOLDER) && !opener.nil? && index <= opener && statement_end(index) >= opener)
+        holder && !conditional?(without_comments(@lines[index..statement_end(index)].join))
+      end
+
       # The statement that starts at the line, without comments, unless it has a condition of its own.
       def unconditional(index)
         statement = without_comments(@lines[index..statement_end(index)].join)
         conditional?(statement) ? [] : [statement]
       end
 
-      # The appenders that the `config.after_initialize do` block that starts at the line adds at the top
-      # level of its body, each with no condition of its own, or none when the block has a condition.
+      # The appenders that the `config.before_initialize do` or `config.after_initialize do` block that
+      # starts at the line adds at the top level of its body, each with no condition of its own, or none
+      # when the block has a condition.
       def initialize_adds(index)
         last = statement_end(index)
         return [] if conditional?(without_comments(@lines[index..last].join))

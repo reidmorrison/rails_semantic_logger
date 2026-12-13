@@ -18,7 +18,8 @@ module RailsSemanticLogger
     # job that Active Job wraps, `job_class` is the class of the Active Job job and `job_id` its Active
     # Job id, which Active Job's own tags inside the job repeat, and `provider_job_id` the id of the
     # Delayed Job job, which Active Job's enqueue entry names the same way: either id finds every entry
-    # about the job.
+    # about the job. A Delayed Job id is tagged as a String, as Active Job's and Sidekiq's ids are, so
+    # that a store that maps the fields of every entry to one type each accepts all of them.
     #
     # Delayed::Plugin wires one instance to each job that a worker runs (see Plugin), from the worker's
     # `perform` callback, which wraps the whole run, until the job has been rescheduled, destroyed or
@@ -155,9 +156,9 @@ module RailsSemanticLogger
         tags = {job_class: job_class}
         if active_job_data
           tags[:job_id]          = active_job_data["job_id"]
-          tags[:provider_job_id] = job.id
+          tags[:provider_job_id] = job.id&.to_s
         else
-          tags[:job_id] = job.id
+          tags[:job_id] = job.id&.to_s
         end
         tags[:queue] = job.queue if job.queue
         tags.compact

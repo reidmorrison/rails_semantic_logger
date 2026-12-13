@@ -86,11 +86,11 @@ module RailsSemanticLogger
       end
 
       def discard_all(event)
-        log_event(event, :debug, "Discard jobs", **event.payload.slice(:jobs_size, :size, :status))
+        log_event(event, :debug, "Discard jobs", **event.payload.slice(:jobs_size, :size), **job_status(event.payload))
       end
 
       def discard(event)
-        log_event(event, :debug, "Discard job", **event.payload.slice(:job_id, :status))
+        log_event(event, :debug, "Discard job", **event.payload.slice(:job_id), **job_status(event.payload))
       end
 
       def release_many_blocked(event)
@@ -194,13 +194,15 @@ module RailsSemanticLogger
       def replace_fork(event)
         supervisor_pid = event.payload[:supervisor_pid]
         status         = event.payload[:status]
+        # The exit status, an Integer, under "exit_status" rather than "status", which a request's
+        # entries log as its HTTP status, and left out, as are the signals, when the process has none.
         attributes     = event.payload.slice(:pid).merge(
-          status:          status.exitstatus || "no exit status set",
+          exit_status:     status.exitstatus,
           pid_from_status: status.pid,
           signaled:        status.signaled?,
           stopsig:         status.stopsig,
           termsig:         status.termsig
-        )
+        ).compact
 
         if (replaced_fork = event.payload[:fork])
           log_event(event, :info, "Replaced terminated #{replaced_fork.kind}",
@@ -235,12 +237,22 @@ module RailsSemanticLogger
 
       # Solid Queue's own processes log these events, with no application code on the stack, so they
       # record no call site rather than one inside Solid Queue.
+      # Solid Queue's own id of a job is logged as a String, as Active Job's entries log their job id
+      # under the same name, so that a store that maps the fields of every entry to one type each
+      # accepts both.
       def log_event(event, level, action, exception: nil, **attributes)
+        attributes[:job_id] = attributes[:job_id].to_s unless attributes[:job_id].nil?
         logger.public_send(level, call_site: false) do
           msg = {message: action, payload: attributes, duration: event.duration}
           msg[:exception] = exception if exception
           msg
         end
+      end
+
+      # The status of the jobs that Solid Queue discards, their kind of execution, such as `ready`,
+      # under "job_status": not "status", which a request's entries log as its HTTP status, an Integer.
+      def job_status(payload)
+        payload.key?(:status) ? {job_status: payload[:status]} : {}
       end
 
       # Solid Queue's logger, which the engine makes a Semantic Logger one, so that the level that an

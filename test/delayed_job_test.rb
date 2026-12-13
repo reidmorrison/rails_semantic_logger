@@ -105,7 +105,7 @@ class DelayedJobTest < Minitest::Test
         messages = work_off
 
         assert_equal 3, messages.count, -> { messages.collect(&:to_h).ai }
-        named_tags = {job_class: "DelayedSimpleJob", job_id: job.id, queue: "default"}
+        named_tags = {job_class: "DelayedSimpleJob", job_id: job.id.to_s, queue: "default"}
 
         assert_semantic_logger_event(
           messages[0],
@@ -140,7 +140,7 @@ class DelayedJobTest < Minitest::Test
         job      = Delayed::Job.enqueue(DelayedSimpleJob.new)
         messages = work_off
 
-        assert_equal({job_class: "DelayedSimpleJob", job_id: job.id}, messages.first.named_tags)
+        assert_equal({job_class: "DelayedSimpleJob", job_id: job.id.to_s}, messages.first.named_tags)
       end
 
       it "logs at the worker's default log level" do
@@ -167,7 +167,7 @@ class DelayedJobTest < Minitest::Test
 
         assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
         assert_equal "DelayedRecordWithJobData#process", messages[0].named_tags[:job_class]
-        assert_equal job.id, messages[0].named_tags[:job_id]
+        assert_equal job.id.to_s, messages[0].named_tags[:job_id]
         refute messages[0].named_tags.key?(:provider_job_id)
       end
 
@@ -176,7 +176,7 @@ class DelayedJobTest < Minitest::Test
         job_logger = RailsSemanticLogger::DelayedJob::JobLogger.new(worker, job)
 
         job.stub(:payload_object, -> { raise ActiveRecord::ConnectionNotEstablished, "lost" }) do
-          assert_equal({job_id: job.id}, job_logger.send(:tags))
+          assert_equal({job_id: job.id.to_s}, job_logger.send(:tags))
         end
       end
 
@@ -195,7 +195,7 @@ class DelayedJobTest < Minitest::Test
         messages = work_off
 
         assert_equal 2, messages.count, -> { messages.collect(&:to_h).ai }
-        named_tags = {job_class: "DelayedBadJob", job_id: job.id, queue: "default"}
+        named_tags = {job_class: "DelayedBadJob", job_id: job.id.to_s, queue: "default"}
 
         assert_semantic_logger_event(messages[0], message: "Start #perform", named_tags: named_tags)
         assert_semantic_logger_event(
@@ -236,7 +236,7 @@ class DelayedJobTest < Minitest::Test
         messages = work_off
 
         assert_equal 3, messages.count, -> { messages.collect(&:to_h).ai }
-        named_tags = {job_class: "DelayedHopelessJob", job_id: job.id}
+        named_tags = {job_class: "DelayedHopelessJob", job_id: job.id.to_s}
 
         assert_semantic_logger_event(
           messages[1],
@@ -271,7 +271,7 @@ class DelayedJobTest < Minitest::Test
           name:               "Delayed::Worker",
           message:            "Error when running failure callback",
           payload:            {worker: worker.name},
-          named_tags:         {job_class: "DelayedFailureHookJob", job_id: job.id},
+          named_tags:         {job_class: "DelayedFailureHookJob", job_id: job.id.to_s},
           exception:          RuntimeError,
           exception_includes: {message: "The failure hook failed"}
         )
@@ -283,7 +283,7 @@ class DelayedJobTest < Minitest::Test
         messages = work_off
 
         assert_equal 3, messages.count, -> { messages.collect(&:to_h).ai }
-        named_tags = {job_class: "DelayedMissingJob", job_id: job.id}
+        named_tags = {job_class: "DelayedMissingJob", job_id: job.id.to_s}
 
         assert_semantic_logger_event(messages[0], message: "Start #perform", named_tags: named_tags)
         assert_semantic_logger_event(
@@ -313,7 +313,7 @@ class DelayedJobTest < Minitest::Test
         named_tags = {
           job_class:       "DelayedActiveJob",
           job_id:          active_job.job_id,
-          provider_job_id: active_job.provider_job_id,
+          provider_job_id: active_job.provider_job_id.to_s,
           queue:           "default"
         }
 
@@ -325,6 +325,15 @@ class DelayedJobTest < Minitest::Test
                       "Performed DelayedActiveJob from DelayedJob(default)", "Completed #perform"],
                      messages.map(&:message), -> { messages.collect(&:to_h).ai }
         messages.each { |message| assert_equal named_tags, message.named_tags.slice(*named_tags.keys) }
+      end
+
+      it "names the Delayed Job id in Active Job's enqueue entry as a String, as it names Sidekiq's" do
+        active_job = nil
+        messages   = semantic_logger_events { active_job = DelayedActiveJob.perform_later }
+        enqueued   = messages.find { |message| message.message.start_with?("Enqueued DelayedActiveJob") }
+
+        assert_kind_of Integer, active_job.provider_job_id
+        assert_equal active_job.provider_job_id.to_s, enqueued.payload[:provider_job_id]
       end
     end
 
@@ -358,7 +367,7 @@ class DelayedJobTest < Minitest::Test
           messages[0],
           level:   :info,
           message: "Jobs processed",
-          payload: {worker: worker.name, processed: 2, failed: 1}
+          payload: {worker: worker.name, processed_jobs: 2, failed_jobs: 1}
         )
         assert_kind_of Float, messages[0].duration
       end
@@ -375,7 +384,7 @@ class DelayedJobTest < Minitest::Test
            "No more jobs available. Exiting"],
           messages.map(&:message)
         )
-        assert_equal({worker: worker.name, processed: 1, failed: 0}, messages[3].payload)
+        assert_equal({worker: worker.name, processed_jobs: 1, failed_jobs: 0}, messages[3].payload)
       ensure
         Delayed::Worker.exit_on_complete = nil
         trap("TERM", term)

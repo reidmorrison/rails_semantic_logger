@@ -32,16 +32,17 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   silences it keeps working.
 - `rails generate rails_semantic_logger:install`, added in 5.4: where the environment's
   `config.logger` wrote to standard output, as `config/environments/production.rb` does from Rails
-  7.1, the appenders block that it writes now logs to standard output, with the formatter that the
-  environment's deprecated `format` names, or else `:default`, and its `filter`, rather than to its
-  log file, such as `log/production.log`, as 5.4's block did, and as Rails Semantic Logger does
-  without a block. The block lists the log file and the screen appenders commented out: uncomment
-  the log file to keep writing it. An application that ran 5.4's generator should delete any call on
-  `config.logger` that 5.4 left, such as `config.logger.level = :info`, which fails, as
-  `config.logger` is nil while the settings run (running the generator again removes it), and the
-  block that 5.4 wrote into an environment that loads another one with `load` or `eval`, or by a
-  path such as `Rails.root.join("config/environments/production")`: both blocks apply, so each entry
-  is written twice.
+  7.1, and no appender that the application added already writes to the screen, the appenders block
+  that it writes now logs to standard output, with the formatter that the environment's deprecated
+  `format` names, or else `:default`, and its `filter`, rather than to its log file, such as
+  `log/production.log`, as 5.4's block did, and as Rails Semantic Logger does without a block. The
+  block lists the log file and the screen appenders commented out: uncomment the log file to keep
+  writing it. An application that ran 5.4's generator should delete any call on `config.logger` that
+  5.4 left, such as `config.logger.level = :info`, which fails, as `config.logger` is nil while the
+  settings run (running the generator again removes it), and the block that 5.4 wrote into an
+  environment that loads another one with `load` or `eval`, or by a path such as
+  `Rails.root.join("config/environments/production")`: both blocks apply, so each entry is written
+  twice.
 - A declared appender option that Semantic Logger refuses, such as a misspelled one or one of the
   wrong type, raises and stops the boot, as does one that the internal logger refuses: a
   configuration error is fatal. Rails Semantic Logger used to rescue it, raise the log level to
@@ -91,12 +92,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   spent in garbage collection instead, which this gem logs as `gc_time`.
 - Log `gc_time`, the milliseconds that the process spent in garbage collection while the work ran,
   on the entries that time a run of application code, as Action Controller's `Completed` and Action
-  View's `Rendered` already do: Active Job's `Performed`, `Error performing` and each Continuation
-  step entry, Action Cable's `Performed` and `Failed to perform`, Action Mailer's
+  View's `Rendered` already do: Action Cable's `Performed` and `Failed to perform`, Action Mailer's
   `processed outbound mail`, Sidekiq's `Completed #perform`, `Interrupted #perform` and
-  `Skipped #perform`, and Delayed Job's `Completed #perform`. Like the count of allocations, it is
-  the whole process's, but it is in the same unit as the entry's duration, so it shows when a
-  garbage collection pause made the work slow.
+  `Skipped #perform`, Delayed Job's `Completed #perform`, and Active Job's `Performed` and
+  `Error performing`, as well as the entry of an Active Job Continuation step that completed, was
+  interrupted or raised. Like the count of allocations, it is the whole process's, but it is in the
+  same unit as the entry's duration, so it shows when a garbage collection pause made the work slow.
 - `config.active_record.verbose_query_logs`, `config.active_job.verbose_enqueue_logs` and, on Rails
   8.1+, `ActionDispatch.verbose_redirect_logs` record each entry's call site, at any level, instead
   of adding `source` to its payload, now that Semantic Logger v6 records a call site that a log call
@@ -256,40 +257,42 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   message transmitted or broadcast, a connection that finished), and an exception as the entry's
   exception, in one entry rather than its message and its backtrace in two. The data that a channel
   transmits, that is broadcast, or that an action receives is logged at `:debug`, where Rails logs
-  it, filtered by `config.filter_parameters` before anything else: as a Hash (`data`, `message`)
-  only while it is a small Hash (plain values, and an `inspect` of at most 300 characters), and
-  otherwise as text (`data_text`, `message_text`), cut short at 300 characters as Rails cut short
-  the whole message, with the length of the whole text (`data_length`, `message_length`): an Array,
-  a number or another value alone, or a large or other Hash as its `inspect`, and a String alone
-  (such as a Turbo Stream's HTML), which cannot be filtered, as it is. So a field always holds one
-  type, whatever the data. A subscription's identifier is bounded the same way, as
-  `subscription_identifier` (or `subscription_identifier_text` and
-  `subscription_identifier_length`), not `identifier`, which Action View logs as a String; one that
-  is not the JSON of a Hash is logged only as `subscription_identifier_text` `[FILTERED]`. An action
-  that raised is logged as `Failed to perform ChatChannel#speak`, with its `exception_class`, rather
-  than as performed; the exception itself is logged once, by `Could not execute command`, or on
-  Rails 8.2 in Rails' own text line about the message. A command or a message that a client sent is
-  no longer logged in an error entry, as it may hold a secret: only its command (`command` while it
-  is a String of at most 300 characters, otherwise `command_text` and `command_length`) and the
-  subscription that it names. The names that a client sends, the channel of a subscription class not
-  found and an action that a channel cannot process, are bounded the same way (`channel_class` or
-  `channel_class_text`, `action` or `action_text`, with their `_length`). The actions,
-  transmissions, subscription confirmations and rejections, and broadcasts are logged from the
-  events that Action Cable instruments, so they are not built at all below `:debug`, and carry the
-  connection's log tags (`config.action_cable.log_tags`, and those that `connect` adds), as Rails'
-  lines did, wherever they happen; a broadcast, made by the server, carries none. Rails 8.2 moved
-  the WebSocket to `ActionCable::Server::Socket` and changed how it handles commands and streams:
-  its request's start, upgrade, end and WebSocket errors are structured, but it still logs as text a
-  message that it could not handle (`dispatch_websocket_message`), a refused origin, a registered
-  connection, what its subscriptions log, and the streams that `stream_from` starts and
-  `stop_stream_from` stops (the streams that a channel stops when it unsubscribes are structured). A
-  WebSocket message that is not a String is logged as `Couldn't handle non-string message`, with its
-  `message_class`, on every Rails version. Each entry records the application code behind it as its
-  call site, or none: for `Performed` and `Failed to perform`, the channel's action; for a message
-  transmitted, a subscription confirmed or rejected, a broadcast and a stream, the code that made
-  it; for an error entry, where the exception was raised; and for an entry about a connection, such
-  as `Started`, none. Code that only wraps a command, such as a connection's `around_command`, is
-  never taken as the call site of an entry logged while the command runs.
+  it, filtered by `config.filter_parameters` before anything else: as a Hash (`data`, a broadcast's
+  message included, as Action Controller's CSRF entries log `message` as a String) only while it is
+  a small Hash (plain values, and an `inspect` of at most 300 characters), and otherwise as text
+  (`data_text`), cut short at 300 characters as Rails cut short the whole message, with the length
+  of the whole text (`data_length`): an Array, a number or another value alone, or a large or other
+  Hash as its `inspect`, and a String alone (such as a Turbo Stream's HTML), which cannot be
+  filtered, as it is. So a field always holds one type, whatever the data. A subscription's
+  identifier is bounded the same way, as `subscription_identifier` (or
+  `subscription_identifier_text` and `subscription_identifier_length`), not `identifier`, which
+  Action View logs as a String; one that is not the JSON of a Hash is logged only as
+  `subscription_identifier_text` `[FILTERED]`. An action that raised is logged as
+  `Failed to perform ChatChannel#speak`, with its `exception_class`, rather than as performed; the
+  exception itself is logged once, by `Could not execute command`, or on Rails 8.2 in Rails' own
+  text line about the message. A command or a message that a client sent is no longer logged in an
+  error entry, as it may hold a secret: only its command's name (`command_name` while it is a String
+  of at most 300 characters, otherwise `command_name_text` and `command_name_length`, not `command`,
+  which MongoDB's entries log as a Hash) and the subscription that it names. The names that a client
+  sends, the channel of a subscription class not found and an action that a channel cannot process,
+  are bounded the same way (`channel_class` or `channel_class_text`, `action` or `action_text`, with
+  their `_length`). The actions, transmissions, subscription confirmations and rejections, and
+  broadcasts are logged from the events that Action Cable instruments, so they are not built at all
+  below `:debug`, and carry the connection's log tags (`config.action_cable.log_tags`, and those
+  that `connect` adds), as Rails' lines did, wherever they happen; a broadcast, made by the server,
+  carries none. Rails 8.2 moved the WebSocket to `ActionCable::Server::Socket` and changed how it
+  handles commands and streams: its request's start, upgrade, end and WebSocket errors are
+  structured, but it still logs as text a message that it could not handle
+  (`dispatch_websocket_message`), a refused origin, a registered connection, what its subscriptions
+  log, and the streams that `stream_from` starts and `stop_stream_from` stops (the streams that a
+  channel stops when it unsubscribes are structured). A WebSocket message that is not a String is
+  logged as `Couldn't handle non-string message`, with its `message_class`, on every Rails version.
+  Each entry records the application code behind it as its call site, or none: for `Performed` and
+  `Failed to perform`, the channel's action; for a message transmitted, a subscription confirmed or
+  rejected, a broadcast and a stream, the code that made it; for an error entry, where the exception
+  was raised; and for an entry about a connection, such as `Started`, none. Code that only wraps a
+  command, such as a connection's `around_command`, is never taken as the call site of an entry
+  logged while the command runs.
 - Active Storage: log its service operations (upload, download, delete, delete by prefix, exist,
   URL, mirror) and previews as structured entries, at the levels Rails logs them at, rather than as
   text. Rails wrote the service, the key, the prefix, the checksum, whether the file exists and the
@@ -312,11 +315,12 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `find failed`, and the payload has the `database`, the `collection` (only for a command about a
   collection, such as `find`, `insert` or `getMore`), `command_name`, `command` (without the `$db`,
   `lsid`, `$clusterTime`, `txnNumber` and `signature` that the driver adds, and with each BSON
-  number as its value and each BSON timestamp as its `t` and `i`), `server`, `request_id`,
-  `operation_id`, `connection_generation`, `connection_id` and `server_connection_id`, and for a
-  failure, its message as `failure`; the entry's `duration` is in milliseconds. The command keeps
-  its shape (its filter, sort, pipeline, projection and options), but the documents of an `insert`,
-  the updates of an `update` and the deletes of a `delete` are logged as their number,
+  number as its value and each BSON timestamp as its `t` and `i`), `server`, `command_request_id`
+  (the driver's id of the command's message, not `request_id`, which a request's named tag holds as
+  a String), `operation_id`, `connection_generation`, `connection_id` and `server_connection_id`,
+  and for a failure, its message as `failure`; the entry's `duration` is in milliseconds. The
+  command keeps its shape (its filter, sort, pipeline, projection and options), but the documents of
+  an `insert`, the updates of an `update` and the deletes of a `delete` are logged as their number,
   `documents_count`, `updates_count` and `deletes_count`, and a binary value anywhere in it as its
   size, such as `<binary 262144 bytes>`. Rather than cutting the whole text at 250 characters as the
   driver does, while the client truncates its logs (`truncate_logs`, on by default) each String in
@@ -361,6 +365,18 @@ This project adheres to [Semantic Versioning](http://semver.org/).
 - Sidekiq: the error handler names its logger after the job's class, or the class that Active Job
   wraps, as the job logger does, no longer its `display_class`, and leaves the `error_backtrace` of
   a previous failure out of the logged job.
+- Active Job: `provider_job_id`, the id that the queue adapter gives a job, is logged as a String
+  whatever the adapter, as Sidekiq gives it, where Solid Queue and Delayed Job give an Integer, so
+  that the field holds one type in every entry.
+- Solid Queue: each field holds one type in every entry, as a store that maps the fields of every
+  entry to one type each, such as Elasticsearch, rejected the entries whose field had another.
+  `job_id`, Solid Queue's own id of a job, is logged as a String, as Active Job's entries log their
+  job id. The kind of execution of the jobs that it discards, such as `ready`, is `job_status` on
+  `Discard job` and `Discard jobs`, and the exit status of a process that it replaces is
+  `exit_status`, an Integer, rather than `status`, which a request's entries log as its HTTP
+  status. A replaced process without an exit status, as one that a signal ended, has no
+  `exit_status`, where it had the text `no exit status set`, and no `stopsig` or `termsig` when it
+  has none.
 - The default file appender no longer gives its formatter, color by default, to the file and IO
   appenders that the application added before Rails initialized, through
   `config.semantic_logger.add_appender`: each keeps the formatter it was given, such as `:json`.
@@ -666,10 +682,11 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   job's own included, has the named tags `job_class`, `job_id` and `queue`, so that the Logs
   dashboard's job and job id filters find them. For a job that Active Job wraps, `job_class` is the
   Active Job class, `job_id` its Active Job id, which Active Job's own tags repeat, and
-  `provider_job_id` the Delayed Job id. The worker's own messages lose their timestamp and worker
-  name, which is in the payload as `worker`, and the summary of each batch is `Jobs processed`, with
-  `processed` and `failed` in the payload and the batch's `duration`. A worker that is not quiet, as
-  under `rake jobs:work`, adds the server appenders in place of printing to stdout; one made with
+  `provider_job_id` the Delayed Job id. A Delayed Job id is tagged as a String, as Active Job's and
+  Sidekiq's ids are. The worker's own messages lose their timestamp and worker name, which is in the
+  payload as `worker`, and the summary of each batch is `Jobs processed`, with `processed_jobs` and
+  `failed_jobs` in the payload and the batch's `duration`. A worker that is not quiet, as under
+  `rake jobs:work`, adds the server appenders in place of printing to stdout; one made with
   `quiet: false` that never starts, such as one whose `work_off` a script calls, no longer prints to
   stdout, so a script that wants its output on the screen adds the server appenders. A failure hook
   that raises is logged as `Error when running failure callback`, and an error while reserving a job
@@ -714,14 +731,15 @@ This project adheres to [Semantic Versioning](http://semver.org/).
   `config.logger.level = :info`, with their assignments, rather than only the assignments, but keeps
   an assignment while a line left in place reads it. An environment that loads another one with
   `load`, `eval` or `instance_eval`, or by a path such as
-  `Rails.root.join("config/environments/production")`, gets no block of its own, as one that uses
-  `require_relative "production"` does, and a `require` that only names another environment in its
-  condition, such as `require "newrelic_rpm" if ENV["APP_ENV"] == "production"`, no longer counts as
-  loading it. A file in `config/environments` that has no `.configure do` block and loads no
-  environment, such as a shared helper, is left alone, rather than reported as an error. An
-  environment's `config.colorize_logging = true` overrides a `false` in `config/application.rb`, so
-  its log file stays in color. Each setting that it leaves in place is reported with what to do
-  about it, and the removal of a `RAILS_LOG_TO_STDOUT` block with how to log to standard output.
+  `Rails.root.join("config/environments/production")` or `"#{__dir__}/production.rb"`, gets no block
+  of its own, as one that uses `require_relative "production"` does, and a `require` that only names
+  another environment in its condition, such as
+  `require "newrelic_rpm" if ENV["APP_ENV"] == "production"`, no longer counts as loading it. A file
+  in `config/environments` that has no `.configure do` block and loads no environment, such as a
+  shared helper, is left alone, rather than reported as an error. An environment's
+  `config.colorize_logging = true` overrides a `false` in `config/application.rb`, so its log file
+  stays in color. Each setting that it leaves in place is reported with what to do about it, and the
+  removal of a `RAILS_LOG_TO_STDOUT` block with how to log to standard output.
 - Solid Queue: write the last log entries and metrics of each Solid Queue process as it shuts down
   gracefully. From Solid Queue 1.7.2, Solid Queue ends the processes that it forks, and Puma's
   plugin the supervisor that it forks, with `exit!`, which skips Semantic Logger's flush at exit, so

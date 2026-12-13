@@ -1256,7 +1256,13 @@ class InstallGeneratorTest < Rails::Generators::TestCase
     loads = [
       'require_relative "../environments/production"',
       'require Rails.root.join("config/environments/production")',
-      'load File.expand_path("production.rb", __dir__)'
+      'load File.expand_path("production.rb", __dir__)',
+      "load \"\#{__dir__}/production.rb\"",
+      "require \"\#{__dir__}/production\"",
+      "eval File.read(\"\#{__dir__}/production.rb\")",
+      'require File.dirname(__FILE__) + "/production"',
+      'eval File.read(File.expand_path("production.rb", __dir__)), binding, File.expand_path("production.rb", __dir__)',
+      "instance_eval File.read(\"\#{__dir__}/production.rb\"), \"\#{__dir__}/production.rb\""
     ]
     loads.each do |load_line|
       write("config/environments/staging.rb", "#{load_line}\n\nRails.application.configure do\n  config.x = 1\nend\n")

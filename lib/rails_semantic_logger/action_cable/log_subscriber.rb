@@ -86,8 +86,10 @@ module RailsSemanticLogger
       end
 
       # A message was broadcast to every subscriber of a broadcasting. The message is logged, filtered
-      # and shortened (see LoggedData), as Action Cable logs it at :debug. A broadcast is made by the
-      # server, outside any connection, so it carries no connection's log tags.
+      # and shortened (see LoggedData), as Action Cable logs it at :debug, under "data", as the data that
+      # a channel transmits is: not "message", which the CSRF entries of Action Controller log as a
+      # String, as Rails names it. A broadcast is made by the server, outside any connection, so it
+      # carries no connection's log tags.
       def broadcast(event)
         return unless logger.debug?
 
@@ -96,7 +98,7 @@ module RailsSemanticLogger
           message:   "Broadcast",
           payload:   {
             broadcasting: payload[:broadcasting],
-            **LoggedData.payload(:message, payload[:message], filter)
+            **LoggedData.payload(:data, payload[:message], filter)
           }.compact,
           duration:  event.duration,
           call_site: call_site

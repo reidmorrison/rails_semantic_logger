@@ -25,17 +25,24 @@ module RailsSemanticLogger
       end
 
       # Returns [String|nil] the name of the environment whose file it loads, such as "production" for
-      # `require_relative "production"`, `load File.expand_path("production.rb", __dir__)` or
-      # `require Rails.root.join("config/environments/production")`. Not a file named after an
-      # environment elsewhere, such as `require "my_gem/production"`, nor a String of the statement's
-      # condition, as in `require "newrelic_rpm" if ENV["APP_ENV"] == "production"`.
+      # `require_relative "production"`, `load File.expand_path("production.rb", __dir__)`,
+      # `load "#{__dir__}/production.rb"` or `require Rails.root.join("config/environments/production")`.
+      # Not a file named after an environment elsewhere, such as `require "my_gem/production"`, nor a
+      # String of the statement's condition, as in `require "newrelic_rpm" if ENV["APP_ENV"] == "production"`.
+      # Only the first argument names the file: those after it are, for `eval`, a binding, the name of
+      # the file to report and a line, as in `eval File.read(path), binding, path`.
       def environment
         method, arguments = call(Ripper.sexp(@statement))
         return unless method
 
-        path      = strings(arguments).join("/").squeeze("/")
+        argument  = first_argument(arguments)
+        location  = location?(argument)
+        path      = strings(argument).join("/").squeeze("/")
+        # What follows the file's own location, as in "#{__dir__}/production.rb" or
+        # `File.dirname(__FILE__) + "/production"`, is relative to it.
+        path      = path.delete_prefix("/") if location
         directory = File.dirname(path)
-        beside    = (method == "require_relative" || location?(arguments)) && BESIDE.include?(directory)
+        beside    = (method == "require_relative" || location) && BESIDE.include?(directory)
         File.basename(path, ".rb") if beside || File.basename(directory) == "environments"
       end
 
@@ -65,6 +72,17 @@ module RailsSemanticLogger
                  when :method_add_arg then node[1][0] == :fcall ? node[1][1] : node[1][3]
                  end
         method[1] if method.is_a?(Array) && method[0] == :@ident
+      end
+
+      # The first argument in the arguments of a call, as Ripper gives them with or without parentheses.
+      def first_argument(node)
+        return node unless node.is_a?(Array)
+
+        case node[0]
+        when :arg_paren, :args_add_block then first_argument(node[1])
+        when Array                       then node[0]
+        else                                  node
+        end
       end
 
       # The contents of the Strings in the tree, in order.

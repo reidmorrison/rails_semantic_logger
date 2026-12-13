@@ -289,6 +289,10 @@ module RailsSemanticLogger
         # Standard payload shared by every event. enqueued_at, scheduled_at and aborted are only
         # present when applicable (the job has been enqueued, was scheduled, or a callback halted it),
         # so that handlers that do not have them never emit blank keys.
+        #
+        # provider_job_id, the id that the queue adapter gives the job, is a String, as Sidekiq's is,
+        # where Solid Queue and Delayed Job give an Integer, so that a store that maps the fields of
+        # every entry to one type each accepts it whatever the adapter.
         def payload
           {}.tap do |h|
             h[:event_name]      = event.name
@@ -296,7 +300,7 @@ module RailsSemanticLogger
             h[:queue]           = job.queue_name
             h[:job_class]       = job_class
             h[:job_id]          = job.job_id
-            h[:provider_job_id] = job.provider_job_id
+            h[:provider_job_id] = job.provider_job_id&.to_s
             h[:enqueued_at]     = job.enqueued_at if job.respond_to?(:enqueued_at) && job.enqueued_at.present?
             h[:scheduled_at]    = scheduled_at if job.scheduled_at
             h[:aborted]         = true if event.payload[:aborted]

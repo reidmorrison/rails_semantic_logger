@@ -198,7 +198,7 @@ class SolidQueueTest < Minitest::Test
           name:    "SolidQueue",
           message: "Error updating batch progress",
           metric:  :nil,
-          payload: {batch_id: "b1", job_id: 7}
+          payload: {batch_id: "b1", job_id: "7"}
         )
         assert_kind_of ArgumentError, messages[0].exception
       end
@@ -431,7 +431,7 @@ class SolidQueueTest < Minitest::Test
           level:            :info,
           name:             "SolidQueue",
           message:          "Release claimed job",
-          payload_includes: {job_id: 1, process_id: 42}
+          payload_includes: {job_id: "1", process_id: 42}
         )
       end
     end
@@ -473,7 +473,7 @@ class SolidQueueTest < Minitest::Test
           level:            :debug,
           name:             "SolidQueue",
           message:          "Retry failed job",
-          payload_includes: {job_id: 99}
+          payload_includes: {job_id: "99"}
         )
       end
     end
@@ -494,7 +494,7 @@ class SolidQueueTest < Minitest::Test
           level:            :debug,
           name:             "SolidQueue",
           message:          "Discard jobs",
-          payload_includes: {jobs_size: 10, size: 8, status: "failed"}
+          payload_includes: {jobs_size: 10, size: 8, job_status: "failed"}
         )
       end
     end
@@ -515,8 +515,9 @@ class SolidQueueTest < Minitest::Test
           level:            :debug,
           name:             "SolidQueue",
           message:          "Discard job",
-          payload_includes: {job_id: 99, status: "failed"}
+          payload_includes: {job_id: "99", job_status: "failed"}
         )
+        refute messages[0].payload.key?(:status), "status is a request's HTTP status, an Integer"
       end
     end
 
@@ -557,7 +558,7 @@ class SolidQueueTest < Minitest::Test
           level:            :debug,
           name:             "SolidQueue",
           message:          "Release blocked job",
-          payload_includes: {job_id: 99, concurrency_key: "key-1", released: false, failed: true}
+          payload_includes: {job_id: "99", concurrency_key: "key-1", released: false, failed: true}
         )
       end
     end
@@ -840,7 +841,7 @@ class SolidQueueTest < Minitest::Test
             message:          "Replaced terminated Worker",
             payload_includes: {
               pid:             4321,
-              status:          0,
+              exit_status:     0,
               pid_from_status: 4321,
               signaled:        false,
               hostname:        "host.local",
@@ -865,8 +866,22 @@ class SolidQueueTest < Minitest::Test
             level:            :warn,
             name:             "SolidQueue",
             message:          "Tried to replace forked process but it had already died",
-            payload_includes: {pid: 4321, status: 0, pid_from_status: 4321}
+            payload_includes: {pid: 4321, exit_status: 0, pid_from_status: 4321}
           )
+        end
+      end
+
+      describe "when the fork has no exit status, as a process that a signal ended" do
+        let(:status) { status_struct.new(nil, 4321, true, nil, 9) }
+        let(:payload) { {supervisor_pid: 1234, status: status, pid: 4321, fork: nil} }
+
+        it "leaves the exit status out, rather than logging text where an Integer goes" do
+          messages = semantic_logger_events do
+            subscriber.replace_fork(event)
+          end
+
+          assert_equal 1, messages.count, messages
+          assert_equal({pid: 4321, pid_from_status: 4321, signaled: true, termsig: 9}, messages[0].payload)
         end
       end
 

@@ -129,19 +129,37 @@ module RailsSemanticLogger
 
       def top_indentation
         @top_indentation ||= begin
-          opener = code_lines.index { |line| line.match?(CONFIGURE) || line.match?(APPLICATION_CLASS) }
+          opener = settings_opener
           first  = opener && ((opener + 1)...@lines.size).find { |index| !blank?(code_lines[index]) }
           code   = @lines.each_index.select { |index| code_lines[index].match?(/\A\s*config\./) }
           first ? indentation(@lines[first]) : (code.map { |index| indentation(@lines[index]) }.min || 0)
         end
       end
 
+      # Returns [Integer|nil] the index of the line that opens the settings: the `.configure do` of an
+      # environment's file, or the `class Application < Rails::Application` of config/application.rb.
+      def settings_opener
+        return @settings_opener if defined?(@settings_opener)
+
+        @settings_opener = code_lines.index { |line| line.match?(CONFIGURE) || line.match?(APPLICATION_CLASS) }
+      end
+
       def indentation(line) = line[/\A[ \t]*/].size
 
-      # The source of a statement, without its comments.
+      # The source of a statement, without its comments or the spaces before them. Each comment keeps
+      # its line breaks, which Ripper gives in the comment's token, so that the lines around it stay
+      # apart: joined, a line that ends in a comment and the next one would not parse.
       def without_comments(source)
-        tokens = Ripper.lex(source).reject { |token| TextLines::COMMENT_TOKENS.include?(token[1]) }
-        tokens.map { |token| token[2] }.join.strip
+        text = +""
+        Ripper.lex(source).each do |(_, type, token)|
+          if TextLines::COMMENT_TOKENS.include?(type)
+            text.sub!(/[ \t]+\z/, "")
+            text << token.gsub(/[^\n]/, "")
+          else
+            text << token
+          end
+        end
+        text.strip
       end
 
       def blank?(line) = line.strip.empty?

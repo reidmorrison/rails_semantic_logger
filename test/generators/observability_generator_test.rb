@@ -814,11 +814,12 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     assert_includes run_generator, "development.rb may send development's metrics to OTLP only sometimes"
   end
 
-  test "adds nothing to an appenders block with a condition on its end" do
+  test "adds nothing to an appenders block with a condition on its end, and a comment inside" do
     conditional = <<~RUBY
       Rails.application.configure do
         config.rails_semantic_logger.appenders do |appenders|
-          appenders.add(io: $stdout, formatter: :json)
+          appenders.add(io: $stdout, formatter: :json) # for the log service
+          appenders.add(file_name: "log/development.log")
         end if ENV["JSON"]
       end
     RUBY
@@ -944,6 +945,242 @@ class ObservabilityGeneratorTest < Rails::Generators::TestCase
     run_generator
 
     assert_file "config/environments/development.rb", DEVELOPMENT
+  end
+
+  test "adds no OTLP appender of a kind that config/application.rb adds outside its application class" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+      SemanticLogger.add_appender(appender: :otlp)
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "appender: :otlp"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+  end
+
+  test "adds no OTLP appender that config/application.rb may add outside its application class, and says so" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+      SemanticLogger.add_appender(appender: :otlp) if ENV["OTLP"]
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    assert_includes output, "config/application.rb may send development's logs to OTLP only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "appender: :otlp"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+  end
+
+  test "adds the OTLP appenders when config/application.rb sends to OTLP outside its class only in production" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+      if Rails.env.production?
+        SemanticLogger.add_appender(appender: :otlp)
+      end
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+          config.semantic_logger.add_appender(metric: :otlp) if Rails.env.production?
+        end
+      end
+    RUBY
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      assert_includes config, "appenders.add(appender: :otlp)\n"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+  end
+
+  test "leaves development alone when a second configure block of its file already sends to OTLP" do
+    development = <<~RUBY
+      Rails.application.configure do
+        config.enable_reloading = true
+      end
+
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders do |appenders|
+          appenders.add(file_name: "log/development.log")
+          appenders.add(appender: :otlp)
+          appenders.add(metric: :otlp, internal_metrics: true)
+        end
+      end
+    RUBY
+    write("config/environments/development.rb", development)
+
+    output = run_generator
+
+    assert_includes output, "already sends its logs and metrics to OTLP"
+    refute_includes output, "only sometimes"
+    refute_includes output, "to the stack yet"
+    assert_file "config/environments/development.rb", development
+  end
+
+  test "adds no OTLP appender that a configure block after the application class of config/application.rb adds" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+        end
+      end
+
+      Rails.application.configure do
+        SemanticLogger.add_appender(appender: :otlp)
+      end
+    RUBY
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "appender: :otlp"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+  end
+
+  test "adds the OTLP appenders when a configure block after the application class sends to OTLP only in production" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1
+        end
+      end
+
+      Rails.application.configure do
+        SemanticLogger.add_appender(appender: :otlp)
+      end if Rails.env.production?
+    RUBY
+
+    output = run_generator
+
+    refute_includes output, "only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      assert_includes config, "appenders.add(appender: :otlp)\n"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
+  end
+
+  test "adds no OTLP appender that a configure block of development with a condition adds, and says so" do
+    development = <<~RUBY
+      Rails.application.configure do
+        config.enable_reloading = true
+      end
+
+      Rails.application.configure do
+        config.rails_semantic_logger.appenders do |appenders|
+          appenders.add(file_name: "log/development.log") # the log file
+          appenders.add(appender: :otlp)
+          appenders.add(metric: :otlp, internal_metrics: true)
+        end
+      end if ENV["OTLP"]
+    RUBY
+    write("config/environments/development.rb", development)
+
+    output = run_generator
+
+    assert_includes output, "development.rb may send development's logs and metrics to OTLP only sometimes"
+    refute_includes output, "already sends"
+    assert_file "config/environments/development.rb", development
+  end
+
+  test "adds no OTLP appender that development adds inside a condition around its settings, and says so" do
+    development = <<~RUBY
+      if ENV["OTLP"]
+        Rails.application.configure do
+          config.rails_semantic_logger.appenders do |appenders|
+            appenders.add(file_name: "log/development.log")
+            appenders.add(appender: :otlp)
+            appenders.add(metric: :otlp, internal_metrics: true)
+          end
+        end
+      end
+    RUBY
+    write("config/environments/development.rb", development)
+
+    output = run_generator
+
+    assert_includes output, "development.rb may send development's logs and metrics to OTLP only sometimes"
+    refute_includes output, "already sends"
+    assert_file "config/environments/development.rb", development
+  end
+
+  test "adds no OTLP appender that development adds in a module with a condition of its own, and says so" do
+    development = <<~RUBY
+      module DevelopmentSettings
+        Rails.application.configure do
+          config.rails_semantic_logger.appenders do |appenders|
+            appenders.add(file_name: "log/development.log") # the log file
+            appenders.add(appender: :otlp)
+            appenders.add(metric: :otlp, internal_metrics: true)
+          end
+        end
+      end if ENV["OTLP"]
+    RUBY
+    write("config/environments/development.rb", development)
+
+    output = run_generator
+
+    assert_includes output, "development.rb may send development's logs and metrics to OTLP only sometimes"
+    refute_includes output, "already sends"
+    assert_file "config/environments/development.rb", development
+  end
+
+  test "adds no OTLP appender that config/application.rb adds in a module with a condition of its own, and says so" do
+    write("config/application.rb", <<~RUBY)
+      require_relative "boot"
+      require "rails/all"
+      Bundler.require(*Rails.groups)
+
+      module Shop
+        class Application < Rails::Application
+          config.load_defaults 8.1 # the version that the application was made with
+          SemanticLogger.add_appender(appender: :otlp)
+        end
+      end if ENV["OTLP"]
+    RUBY
+
+    output = run_generator
+
+    assert_includes output, "config/application.rb may send development's logs to OTLP only sometimes"
+    assert_file "config/environments/development.rb" do |config|
+      refute_includes config, "appender: :otlp"
+      assert_includes config, "appenders.add(metric: :otlp, interval: 10)\n"
+    end
   end
 
   test "keeps the application name that config/application.rb sets" do

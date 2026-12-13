@@ -118,9 +118,12 @@ module RailsSemanticLogger
         # The driver gives the started event of a sensitive command, such as an authentication, an
         # empty command.
         add_command(payload, command, truncate) unless command.empty?
-        payload[:server]       = event.address.to_s
-        payload[:request_id]   = event.request_id
-        payload[:operation_id] = event.operation_id
+        payload[:server]             = event.address.to_s
+        # The driver's id of the command's message, which its text names `req`: not "request_id", which
+        # the entries of a request have as a String named tag, and which Semantic Logger's OpenTelemetry
+        # formatter writes in the same map of attributes as the payload, which would take its place.
+        payload[:command_request_id] = event.request_id
+        payload[:operation_id]       = event.operation_id
         connection(payload, started)
         payload
       end

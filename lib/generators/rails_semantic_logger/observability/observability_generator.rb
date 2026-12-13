@@ -122,7 +122,7 @@ module RailsSemanticLogger
         }
         @sometimes = mentions.values.flatten.uniq - always
         mentions.each { |path, kinds| warn_sometimes(path, kinds - always) }
-        OTLP_KINDS - mentions.values.flatten
+        OTLP_KINDS - always - mentions.values.flatten
       end
 
       def warn_sometimes(path, sometimes)

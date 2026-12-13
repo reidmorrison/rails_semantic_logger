@@ -8,8 +8,9 @@ module RailsSemanticLogger
     #   payload, rather than a timestamp and the name in the message. The text of the worker's own
     #   messages is fixed ("Starting job worker", "Exiting...", "No more jobs available. Exiting"),
     #   except for the summary after each batch of jobs, "<n> jobs processed at <rate> j/s, <m> failed",
-    #   which is logged as `Jobs processed`, with the counts in the payload and the batch's duration
-    #   (see #work_off).
+    #   which is logged as `Jobs processed`, with the counts in the payload, `processed_jobs` and
+    #   `failed_jobs` (not `failed`, which Solid Queue's entries log as a Boolean), and the batch's
+    #   duration (see #work_off).
     # - `failed` and `reserve_job`, copies of Delayed Job's, log the exception that a job's failure hook
     #   raised, or that reserving a job raised, as one entry with a fixed message and the exception,
     #   rather than through `say`, with the exception's message in the text, and for a failure hook, its
@@ -58,7 +59,7 @@ module RailsSemanticLogger
           logger.public_send(
             level,
             message:   "Jobs processed",
-            payload:   {worker: name, processed: success + failure, failed: failure},
+            payload:   {worker: name, processed_jobs: success + failure, failed_jobs: failure},
             duration:  batch[:duration],
             call_site: false
           )

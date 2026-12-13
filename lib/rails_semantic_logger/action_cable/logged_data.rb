@@ -78,11 +78,13 @@ module RailsSemanticLogger
       end
 
       # Returns [Hash] the command that a client sent and the identifier of the subscription it names,
-      # without its data, as the payload of an entry about the command. The command is logged under
-      # "command" only when it is a String of at most MAX_LENGTH characters, otherwise as text under
-      # "command_text", with the length of the whole text under "command_length" (see .payload), and
-      # the identifier as .subscription_identifier_payload logs it. Empty when the command is not a
-      # Hash, so that logging it cannot raise.
+      # without its data, as the payload of an entry about the command. The command's name, such as
+      # "subscribe", is logged under "command_name" only when it is a String of at most MAX_LENGTH
+      # characters, otherwise as text under "command_name_text", with the length of the whole text
+      # under "command_name_length" (see .payload), and the identifier as
+      # .subscription_identifier_payload logs it. Not named "command", which the MongoDB command log
+      # logs as a Hash (the whole command), so that a store that maps the fields of every entry to one
+      # type each accepts both. Empty when the command is not a Hash, so that logging it cannot raise.
       def self.command(command, filter)
         return {} unless command.is_a?(Hash)
 
@@ -95,9 +97,9 @@ module RailsSemanticLogger
       # The fields of the name of a command: a short String as it is, any other as text.
       def self.command_payload(name, filter)
         return {} if name.nil?
-        return {command: name} if name.is_a?(String) && name.length <= MAX_LENGTH
+        return {command_name: name} if name.is_a?(String) && name.length <= MAX_LENGTH
 
-        text_payload(:command, text(filtered(name, filter)))
+        text_payload(:command_name, text(filtered(name, filter)))
       end
 
       # Returns [Hash] the payload fields that log a name that a client sent, such as the channel that

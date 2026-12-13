@@ -328,7 +328,7 @@ class ActionCableTest < Minitest::Test
           events.first,
           level:   :error,
           message: "Ignoring message processed after the WebSocket was closed",
-          payload: {command: "message", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
+          payload: {command_name: "message", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
         )
         refute_secret(events)
       end
@@ -408,7 +408,7 @@ class ActionCableTest < Minitest::Test
           events.first,
           level:   :error,
           message: "Received unrecognized command",
-          payload: {command: "dance", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
+          payload: {command_name: "dance", subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}}
         )
         refute_secret(events)
       end
@@ -429,7 +429,7 @@ class ActionCableTest < Minitest::Test
       it "logs a subscription identifier that is not the JSON of a Hash as filtered text, without its length" do
         events = execute(connection, command: "dance", identifier: "secret")
 
-        assert_equal({command: "dance", subscription_identifier_text: "[FILTERED]"}, events.first.payload)
+        assert_equal({command_name: "dance", subscription_identifier_text: "[FILTERED]"}, events.first.payload)
       end
 
       it "never logs a subscription's identifier under identifier, which Action View logs as a String" do
@@ -450,9 +450,9 @@ class ActionCableTest < Minitest::Test
         payload = events.first.payload
 
         assert_equal "Received unrecognized command", events.first.message
-        assert_nil payload[:command]
-        assert_equal command.truncate(300), payload[:command_text]
-        assert_equal 1_000_000, payload[:command_length]
+        assert_nil payload[:command_name]
+        assert_equal command.truncate(300), payload[:command_name_text]
+        assert_equal 1_000_000, payload[:command_name_length]
       end
 
       it "logs a command that is not a String as the text of its inspect, filtered" do
@@ -462,9 +462,9 @@ class ActionCableTest < Minitest::Test
         payload = events.first.payload
         text    = {"name" => "dance", "password" => "[FILTERED]"}.inspect
 
-        assert_nil payload[:command]
-        assert_equal text, payload[:command_text]
-        assert_equal text.length, payload[:command_length]
+        assert_nil payload[:command_name]
+        assert_equal text, payload[:command_name_text]
+        assert_equal text.length, payload[:command_name_length]
         refute_secret(events)
       end
 
@@ -674,7 +674,7 @@ class ActionCableTest < Minitest::Test
             level:              :error,
             message:            "Could not execute command",
             payload:            {
-              command:                 "message",
+              command_name:            "message",
               subscription_identifier: {"channel" => "ChatChannel", "room" => "1"}
             },
             exception_includes: {message: "Too loud"}
@@ -868,10 +868,10 @@ class ActionCableTest < Minitest::Test
           events.first,
           level:   :debug,
           message: "Broadcast",
-          payload: {broadcasting: "chat_1", message: {text: "hello", password: "[FILTERED]"}}
+          payload: {broadcasting: "chat_1", data: {text: "hello", password: "[FILTERED]"}}
         )
-        assert_nil events.first.payload[:message_text]
-        assert_nil events.first.payload[:message_length]
+        assert_nil events.first.payload[:data_text]
+        assert_nil events.first.payload[:data_length]
         assert_kind_of Float, events.first.duration
         refute_secret(events)
       end
@@ -879,20 +879,20 @@ class ActionCableTest < Minitest::Test
       it "logs a String as text, cut short at 300 characters, with its length" do
         events = broadcast("<turbo-stream>#{'x' * 400}</turbo-stream>")
 
-        message = events.first.payload[:message_text]
+        message = events.first.payload[:data_text]
 
-        assert_nil events.first.payload[:message]
+        assert_nil events.first.payload[:data]
         assert_equal 300, message.length
         assert message.start_with?("<turbo-stream>xxx")
-        assert_equal 429, events.first.payload[:message_length]
+        assert_equal 429, events.first.payload[:data_length]
       end
 
       it "logs a short String as text too, with its length" do
         events = broadcast("hello")
 
-        assert_nil events.first.payload[:message]
-        assert_equal "hello", events.first.payload[:message_text]
-        assert_equal 5, events.first.payload[:message_length]
+        assert_nil events.first.payload[:data]
+        assert_equal "hello", events.first.payload[:data_text]
+        assert_equal 5, events.first.payload[:data_length]
       end
 
       it "logs a small Array as the text of its inspect, with each of its values filtered" do
@@ -900,19 +900,19 @@ class ActionCableTest < Minitest::Test
 
         text = [{password: "[FILTERED]", text: "hi"}, "yes"].inspect
 
-        assert_nil events.first.payload[:message]
-        assert_equal text, events.first.payload[:message_text]
-        assert_equal text.length, events.first.payload[:message_length]
+        assert_nil events.first.payload[:data]
+        assert_equal text, events.first.payload[:data_text]
+        assert_equal text.length, events.first.payload[:data_length]
         refute_secret(events)
       end
 
-      it "logs a value alone as the text of its inspect, so that message only ever holds a Hash" do
+      it "logs a value alone as the text of its inspect, so that data only ever holds a Hash" do
         [5, :ok, true].each do |value|
           events = broadcast(value)
 
-          assert_nil events.first.payload[:message]
-          assert_equal value.inspect, events.first.payload[:message_text]
-          assert_equal value.inspect.length, events.first.payload[:message_length]
+          assert_nil events.first.payload[:data]
+          assert_equal value.inspect, events.first.payload[:data_text]
+          assert_equal value.inspect.length, events.first.payload[:data_length]
         end
       end
 
@@ -920,34 +920,34 @@ class ActionCableTest < Minitest::Test
         message = {items: Array.new(10_000) { |i| {id: i} }}
         events  = broadcast(message)
 
-        logged = events.first.payload[:message_text]
+        logged = events.first.payload[:data_text]
 
-        assert_nil events.first.payload[:message]
+        assert_nil events.first.payload[:data]
         assert_equal 300, logged.length
         assert_equal message.inspect.truncate(300), logged
-        assert_equal message.inspect.length, events.first.payload[:message_length]
+        assert_equal message.inspect.length, events.first.payload[:data_length]
       end
 
       it "logs a message holding a String longer than 300 characters as text, cut short" do
         message = {text: "x" * 400}
         events  = broadcast(message)
 
-        assert_nil events.first.payload[:message]
-        assert_equal message.inspect.truncate(300), events.first.payload[:message_text]
-        assert_equal message.inspect.length, events.first.payload[:message_length]
+        assert_nil events.first.payload[:data]
+        assert_equal message.inspect.truncate(300), events.first.payload[:data_text]
+        assert_equal message.inspect.length, events.first.payload[:data_length]
       end
 
       it "logs a message holding an object other than plain data as the text of its inspect, filtered" do
         model   = Struct.new(:id, :name).new(1, "Jack")
         events  = broadcast({user: model, password: "secret"})
 
-        logged = events.first.payload[:message_text]
+        logged = events.first.payload[:data_text]
 
-        assert_nil events.first.payload[:message]
+        assert_nil events.first.payload[:data]
         assert_kind_of String, logged
         assert_includes logged, "Jack"
         assert_includes logged, "[FILTERED]"
-        assert_equal logged.length, events.first.payload[:message_length]
+        assert_equal logged.length, events.first.payload[:data_length]
         refute_secret(events)
       end
 
@@ -976,12 +976,12 @@ class ActionCableTest < Minitest::Test
         message = [{password: "secret"}, {items: Array.new(1_000) { |i| {password: "secret", id: i} }}]
         events  = broadcast(message)
 
-        logged = events.first.payload[:message_text]
+        logged = events.first.payload[:data_text]
 
-        assert_nil events.first.payload[:message]
+        assert_nil events.first.payload[:data]
         assert_kind_of String, logged
         assert_includes logged, "[FILTERED]"
-        assert_operator events.first.payload[:message_length], :>, 300
+        assert_operator events.first.payload[:data_length], :>, 300
         refute_secret(events)
       end
     end

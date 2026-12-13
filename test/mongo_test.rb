@@ -62,7 +62,7 @@ class MongoTest < Minitest::Test
           command_name:          "find",
           command:               {"find" => "articles", "filter" => {"title" => "Hello"}, "limit" => 1},
           server:                "db.example.com:27017",
-          request_id:            7,
+          command_request_id:    7,
           operation_id:          11,
           connection_generation: 1,
           connection_id:         3,

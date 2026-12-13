@@ -10,6 +10,7 @@ require "minitest/rails"
 require "amazing_print"
 
 require_relative "payload_collector"
+require_relative "field_types"
 
 # Include the complete backtrace?
 Minitest.backtrace_filter = Minitest::BacktraceFilter.new if ENV["BACKTRACE"].present?

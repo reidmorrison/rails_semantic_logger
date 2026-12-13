@@ -277,7 +277,7 @@ class SolidQueueTest < Minitest::Test
       let(:event_name) { "start_process.solid_queue" }
       let(:process_struct) { Struct.new(:pid, :hostname, :process_id, :name, :kind, :metadata) }
       let(:process) do
-        process_struct.new(1234, "host.local", "abc-123", "worker-1", "Worker",
+        process_struct.new(1234, "host.local", 42, "worker-1", "Worker",
                            {polling_interval: 0.1, queues: "default"})
       end
       let(:payload) { {process: process} }
@@ -297,7 +297,7 @@ class SolidQueueTest < Minitest::Test
           payload_includes: {
             pid:              1234,
             hostname:         "host.local",
-            process_id:       "abc-123",
+            process_id:       42,
             name:             "worker-1",
             polling_interval: 0.1,
             queues:           "default"
@@ -567,7 +567,7 @@ class SolidQueueTest < Minitest::Test
       let(:event_name) { "shutdown_process.solid_queue" }
       let(:process_struct) { Struct.new(:pid, :hostname, :process_id, :name, :kind, :metadata) }
       let(:process) do
-        process_struct.new(1234, "host.local", "abc-123", "worker-1", "Worker",
+        process_struct.new(1234, "host.local", 42, "worker-1", "Worker",
                            {polling_interval: 0.1, queues: "default"})
       end
       let(:payload) { {process: process} }
@@ -587,7 +587,7 @@ class SolidQueueTest < Minitest::Test
           payload_includes: {
             pid:              1234,
             hostname:         "host.local",
-            process_id:       "abc-123",
+            process_id:       42,
             name:             "worker-1",
             polling_interval: 0.1,
             queues:           "default"
@@ -600,7 +600,7 @@ class SolidQueueTest < Minitest::Test
       let(:event_name) { "register_process.solid_queue" }
 
       describe "on success" do
-        let(:payload) { {kind: "Worker", pid: 1234, hostname: "host.local", process_id: "abc-123", name: "worker-1"} }
+        let(:payload) { {kind: "Worker", pid: 1234, hostname: "host.local", process_id: 42, name: "worker-1"} }
 
         it "logs a debug event" do
           messages = semantic_logger_events do
@@ -614,14 +614,14 @@ class SolidQueueTest < Minitest::Test
             level:            :debug,
             name:             "SolidQueue",
             message:          "Register Worker",
-            payload_includes: {pid: 1234, hostname: "host.local", process_id: "abc-123", name: "worker-1"}
+            payload_includes: {pid: 1234, hostname: "host.local", process_id: 42, name: "worker-1"}
           )
         end
       end
 
       describe "on error" do
         let(:payload) do
-          {kind: "Worker", pid: 1234, hostname: "host.local", process_id: "abc-123", name: "worker-1",
+          {kind: "Worker", pid: 1234, hostname: "host.local", process_id: 42, name: "worker-1",
            error: ArgumentError.new("boom")}
         end
 
@@ -727,7 +727,7 @@ class SolidQueueTest < Minitest::Test
       let(:event_name) { "graceful_termination.solid_queue" }
 
       describe "when it completes in time" do
-        let(:payload) { {process_id: "abc-123", supervisor_pid: 1234, supervised_processes: [1, 2]} }
+        let(:payload) { {process_id: 42, supervisor_pid: 1234, supervised_processes: [1, 2]} }
 
         it "logs at info level" do
           messages = semantic_logger_events do
@@ -741,14 +741,14 @@ class SolidQueueTest < Minitest::Test
             level:            :info,
             name:             "SolidQueue",
             message:          "Supervisor terminated gracefully",
-            payload_includes: {process_id: "abc-123", supervisor_pid: 1234, supervised_processes: [1, 2]}
+            payload_includes: {process_id: 42, supervisor_pid: 1234, supervised_processes: [1, 2]}
           )
         end
       end
 
       describe "when the shutdown timeout is exceeded" do
         let(:payload) do
-          {process_id: "abc-123", supervisor_pid: 1234, supervised_processes: [1, 2], shutdown_timeout_exceeded: true}
+          {process_id: 42, supervisor_pid: 1234, supervised_processes: [1, 2], shutdown_timeout_exceeded: true}
         end
 
         it "logs at warn level" do
@@ -763,7 +763,7 @@ class SolidQueueTest < Minitest::Test
             level:            :warn,
             name:             "SolidQueue",
             message:          "Supervisor wasn't terminated gracefully - shutdown timeout exceeded",
-            payload_includes: {process_id: "abc-123", supervisor_pid: 1234}
+            payload_includes: {process_id: 42, supervisor_pid: 1234}
           )
         end
       end
@@ -771,7 +771,7 @@ class SolidQueueTest < Minitest::Test
 
     describe "#immediate_termination" do
       let(:event_name) { "immediate_termination.solid_queue" }
-      let(:payload) { {process_id: "abc-123", supervisor_pid: 1234, supervised_processes: [1, 2]} }
+      let(:payload) { {process_id: 42, supervisor_pid: 1234, supervised_processes: [1, 2]} }
 
       it "logs at info level" do
         messages = semantic_logger_events do
@@ -785,7 +785,7 @@ class SolidQueueTest < Minitest::Test
           level:            :info,
           name:             "SolidQueue",
           message:          "Supervisor terminated immediately",
-          payload_includes: {process_id: "abc-123", supervisor_pid: 1234, supervised_processes: [1, 2]}
+          payload_includes: {process_id: 42, supervisor_pid: 1234, supervised_processes: [1, 2]}
         )
       end
     end

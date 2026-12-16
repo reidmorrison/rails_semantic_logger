@@ -28,13 +28,27 @@ module Metrics
       end
     end
 
-    # Stands in for a Rails 8.2 Action Cable server, whose WebSocket server holds the worker pool.
+    # Stands in for a Rails 8.2 Action Cable server, whose WebSocket server holds the worker pool, and
+    # whose own #worker_pool is deprecated.
     class WebSocketServerOwner
       attr_reader :connections, :websocket_server
 
       def initialize(connections, executor)
         @connections      = connections
         @websocket_server = Server.new(connections, executor)
+      end
+
+      def worker_pool
+        raise "Asked the server for its deprecated worker pool"
+      end
+    end
+
+    # Stands in for a Rails 8.2 Action Cable server whose WebSocket server, which the application gave
+    # with `config.action_cable.websocket_server`, has no worker pool.
+    class PoollessWebSocketServerOwner < WebSocketServerOwner
+      def initialize(connections, _executor)
+        super
+        @websocket_server = Object.new
       end
     end
 
@@ -62,17 +76,19 @@ module Metrics
         {"rails.action_cable.worker_pool.thread.state" => value}
       end
 
+      # What a server with two connections reports, with the executor above.
+      def two_connections
+        {
+          ["rails.action_cable.connection.count", nil]                   => [2, "{connection}"],
+          ["rails.action_cable.worker_pool.pending_tasks", nil]          => [7, "{task}"],
+          ["rails.action_cable.worker_pool.thread.count", state("busy")] => [3, "{thread}"],
+          ["rails.action_cable.worker_pool.thread.count", state("idle")] => [1, "{thread}"],
+          ["rails.action_cable.worker_pool.thread.limit", nil]           => [8, "{thread}"]
+        }
+      end
+
       it "reports the connections, and the worker pool's pending tasks and threads" do
-        assert_equal(
-          {
-            ["rails.action_cable.connection.count", nil]                   => [2, "{connection}"],
-            ["rails.action_cable.worker_pool.pending_tasks", nil]          => [7, "{task}"],
-            ["rails.action_cable.worker_pool.thread.count", state("busy")] => [3, "{thread}"],
-            ["rails.action_cable.worker_pool.thread.count", state("idle")] => [1, "{thread}"],
-            ["rails.action_cable.worker_pool.thread.limit", nil]           => [8, "{thread}"]
-          },
-          report(2)
-        )
+        assert_equal two_connections, report(2)
       end
 
       it "reports no connections, and leaves the worker pool alone, while there are none" do
@@ -80,9 +96,12 @@ module Metrics
       end
 
       it "reports the worker pool of the server's WebSocket server, which holds it from Rails 8.2" do
-        reported = report(2, server_class: WebSocketServerOwner)
+        assert_equal two_connections, report(2, server_class: WebSocketServerOwner)
+      end
 
-        assert_equal [7, "{task}"], reported[["rails.action_cable.worker_pool.pending_tasks", nil]]
+      it "reports only the connections of a server whose WebSocket server has no worker pool" do
+        assert_equal({["rails.action_cable.connection.count", nil] => [2, "{connection}"]},
+                     report(2, server_class: PoollessWebSocketServerOwner))
       end
 
       it "leaves the WebSocket server's worker pool alone while there are no connections" do
@@ -121,6 +140,25 @@ module Metrics
           metrics = collect { 2.times { ::ActionCable::Server::Base.new } }
 
           assert_equal 1, connection_counts(metrics).size
+        end
+
+        it "reports the worker pool of a server with connections, without asking what Rails deprecated" do
+          server   = nil
+          behavior = ::ActionCable.deprecator.behavior
+          ::ActionCable.deprecator.behavior = :raise
+          metrics = collect do
+            server = ::ActionCable::Server::Base.new
+            server.define_singleton_method(:connections) { [Object.new] }
+          end
+
+          assert_metric(metrics, name:  "rails.action_cable.worker_pool.thread.limit", kind: :up_down_counter,
+                                 value: ::ActionCable::Server::Base.config.worker_pool_size, unit: "{thread}",
+                                 scope: "ActionCable")
+        ensure
+          ::ActionCable.deprecator.behavior = behavior
+          # The pool that the collection asked for: Rails 8.2's WebSocket server holds it.
+          owner = server.respond_to?(:websocket_server) ? server.websocket_server : server
+          owner&.worker_pool&.halt
         end
 
         it "reports its own copy of the server in a process forked from one that had no connections" do

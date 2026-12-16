@@ -17,8 +17,8 @@ Switching to structured logging, or logs in JSON format, makes centralized loggi
 Add to your `Gemfile`:
 
 ~~~ruby
-gem "rails_semantic_logger", "~> 6.0.0.beta1"
-gem "semantic_logger", "~> 6.0.0.beta1"
+gem "rails_semantic_logger", "~> 6.0"
+gem "semantic_logger", "~> 6.0"
 gem "amazing_print" # optional, colorizes the structured payload
 ~~~
 

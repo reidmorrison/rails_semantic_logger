@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Rails 8.2: read the Action Cable worker pool from the server's WebSocket server
+  (`ActionCable.server.websocket_server`), which holds it from Rails 8.2, as
+  `ActionCable.server.worker_pool` is deprecated: while a WebSocket connection was open, each
+  collection of the metrics logged Rails' deprecation warning. A WebSocket server that the
+  application gives with `config.action_cable.websocket_server`, and that has no worker pool, reports
+  only `rails.action_cable.connection.count`, rather than raising `NoMethodError`.
+
 ## [6.0.0.beta1] - 2026-12-12
 
 ### Breaking changes

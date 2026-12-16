@@ -27,9 +27,12 @@ module RailsSemanticLogger
     # asking a server for its pool creates one, threads included, in a process that serves no WebSocket,
     # such as a job worker. A server with a connection usually has its pool already, which it builds under
     # its own lock: Rails 7.2 to 8.1's connection asks the server for it as it is built, and Rails 8.2's
-    # socket as it is built, before it adds its connection. One without a pool, as on Rails 7.2 to 8.1
-    # after `ActionCable.server.restart`, which keeps listing the connections that it closed, builds a
-    # new one as it is read, under that lock.
+    # socket asks the server's WebSocket server, which holds the pool from Rails 8.2, as it is built,
+    # before it adds its connection. One without a pool, as on Rails 7.2 to 8.1 after
+    # `ActionCable.server.restart`, which keeps listing the connections that it closed, builds a new one
+    # as it is read, under that lock. From Rails 8.2 the pool belongs to the server's WebSocket server,
+    # which the application can replace (`config.action_cable.websocket_server`) with one that has no
+    # pool: then only the connections are reported.
     class ActionCableServer
       CONNECTIONS = "rails.action_cable.connection.count".freeze
       PENDING     = "rails.action_cable.worker_pool.pending_tasks".freeze
@@ -114,10 +117,22 @@ module RailsSemanticLogger
         list        = @server.connections
         connections = @inherited.empty? ? list.size : list.count { |connection| !@inherited.key?(connection) }
         metrics.up_down_counter(CONNECTIONS, connections, unit: "{connection}")
-        report_worker_pool(metrics, @server.worker_pool.executor) if connections.positive?
+        return unless connections.positive?
+
+        pool = worker_pool
+        report_worker_pool(metrics, pool.executor) if pool
       end
 
       private
+
+      # Returns the server's worker pool, or nil when its WebSocket server has none. Rails 8.2 moved the
+      # pool to the server's WebSocket server, and deprecated the server's own #worker_pool.
+      def worker_pool
+        return @server.worker_pool unless @server.respond_to?(:websocket_server)
+
+        websocket_server = @server.websocket_server
+        websocket_server.worker_pool if websocket_server.respond_to?(:worker_pool)
+      end
 
       # The pool is a Concurrent::ThreadPoolExecutor, each of whose readings takes its lock for a moment.
       def report_worker_pool(metrics, executor)

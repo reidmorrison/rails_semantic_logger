@@ -69,8 +69,13 @@ class ActionCableTest < Minitest::Test
       if owns_socket?
         ApplicationCable::Connection.new(ActionCable.server, env)
       else
-        ActionCable::Server::Socket.new(ActionCable.server, env)
+        new_socket(env)
       end
+    end
+
+    # A socket for the request, as Rails 8.2's WebSocket server builds one.
+    def new_socket(env = rack_env)
+      ActionCable::Server::Socket.new(ActionCable.server.websocket_server, env)
     end
 
     # A connection to the server, whose transmissions are kept rather than sent.
@@ -173,7 +178,7 @@ class ActionCableTest < Minitest::Test
           else
             # Minitest calls a callable stub, so the stub answers the callable that Rails calls.
             ActionCable.server.config.stub(:connection_class, proc { -> { klass } }) do
-              ActionCable::Server::Socket.new(ActionCable.server, rack_env)
+              new_socket
             end
           end
         events  = cable_events { handler.process }
@@ -192,7 +197,7 @@ class ActionCableTest < Minitest::Test
         delegate = Class.new { def initialize(_server, _socket) = nil }
         # Minitest calls a callable stub, so the stub answers the callable that Rails calls.
         socket   = ActionCable.server.config.stub(:connection_class, proc { -> { delegate } }) do
-          ActionCable::Server::Socket.new(ActionCable.server, rack_env)
+          new_socket
         end
         events = cable_events { socket.process }
 

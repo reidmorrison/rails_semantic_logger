@@ -23,9 +23,8 @@ Gem::Specification.new do |s|
   s.required_ruby_version = ">= 3.2"
   s.add_dependency "rack"
   s.add_dependency "railties", ">= 7.2"
-  # Any v6, its prereleases included, which "~> 6.0" leaves out. "~> 6.0.0.beta1" would leave out 6.1.
-  # Change it to "~> 6.0" for the release of 6.0.0.
-  s.add_dependency "semantic_logger", "~> 6.0.beta1"
+  # Any v6 from 6.0.0. Raise the minor version, such as to "~> 6.1", when a release needs a newer feature.
+  s.add_dependency "semantic_logger", "~> 6.0"
   s.metadata = {
     "bug_tracker_uri"       => "https://github.com/reidmorrison/rails_semantic_logger/issues",
     "documentation_uri"     => "https://logger.reidmorrison.com/rails",

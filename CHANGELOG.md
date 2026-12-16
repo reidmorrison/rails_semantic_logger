@@ -3,7 +3,16 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [6.0.0] - 2026-12-15
+
+The first release of v6: everything listed under 6.0.0.beta1 below, and the fixes since then listed
+here. See [Upgrading to v6](https://logger.reidmorrison.com/rails-upgrading.html#upgrading-to-v6).
+
+### Changed
+
+- Requires Semantic Logger 6.0.0 or later (`~> 6.0`), rather than 6.0.0.beta1 or later
+  (`~> 6.0.beta1`). Semantic Logger's [CHANGELOG](https://github.com/reidmorrison/semantic_logger/blob/main/CHANGELOG.md)
+  lists its fixes since 6.0.0.beta1.
 
 ### Fixed
 

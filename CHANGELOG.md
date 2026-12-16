@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Rails 8.2: report the worker pool of the Action Cable server, which Rails 8.2 moved to the server's
+  WebSocket server (`ActionCable.server.websocket_server`). While a WebSocket connection was open,
+  `rails.action_cable.connection.count` was reported but none of the
+  `rails.action_cable.worker_pool.*` metrics, and Semantic Logger reported the `NoMethodError` once.
+
 ## [6.0.0.beta1] - 2026-12-12
 
 ### Breaking changes

@@ -28,6 +28,16 @@ module Metrics
       end
     end
 
+    # Stands in for a Rails 8.2 Action Cable server, whose WebSocket server holds the worker pool.
+    class WebSocketServerOwner
+      attr_reader :connections, :websocket_server
+
+      def initialize(connections, executor)
+        @connections      = connections
+        @websocket_server = Server.new(connections, executor)
+      end
+    end
+
     # Stands in for the Concurrent::ThreadPoolExecutor of Action Cable's worker pool.
     class Executor
       attr_accessor :active_count, :length, :queue_length, :max_length
@@ -43,8 +53,8 @@ module Metrics
     describe RailsSemanticLogger::Metrics::ActionCableServer do
       let(:executor) { Executor.new(active_count: 3, length: 4, queue_length: 7, max_length: 8) }
 
-      def report(connections)
-        server = Server.new(Array.new(connections) { Object.new }, executor)
+      def report(connections, server_class: Server)
+        server = server_class.new(Array.new(connections) { Object.new }, executor)
         Reported.new.tap { |metrics| RailsSemanticLogger::Metrics::ActionCableServer.new(server).report(metrics) }
       end
 
@@ -67,6 +77,17 @@ module Metrics
 
       it "reports no connections, and leaves the worker pool alone, while there are none" do
         assert_equal({["rails.action_cable.connection.count", nil] => [0, "{connection}"]}, report(0))
+      end
+
+      it "reports the worker pool of the server's WebSocket server, which holds it from Rails 8.2" do
+        reported = report(2, server_class: WebSocketServerOwner)
+
+        assert_equal [7, "{task}"], reported[["rails.action_cable.worker_pool.pending_tasks", nil]]
+      end
+
+      it "leaves the WebSocket server's worker pool alone while there are no connections" do
+        assert_equal({["rails.action_cable.connection.count", nil] => [0, "{connection}"]},
+                     report(0, server_class: WebSocketServerOwner))
       end
 
       it "reports no idle threads below zero, when a thread starts between two readings" do
